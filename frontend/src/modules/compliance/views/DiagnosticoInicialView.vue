@@ -18,6 +18,7 @@ import { getCurrentAcademicPeriod, getPeriodLabel } from '../../../shared/utils/
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi } from '../api/complianceApi'
+import { buildOfficialDownloadFileName } from '../utils/templateCatalog'
 import { DeliverableStatusBadge } from '../components'
 import type {
   DeliverableTask,
@@ -256,11 +257,24 @@ async function handleExport(): Promise<void> {
   previewError.value = ''
 
   try {
-    const blob = await complianceApi.exportDeliverableTemplate(task.value.id, SHEET_KEY)
+    const snapshot: DeliverableTask = {
+      ...task.value,
+      formPayload: buildPayload() as unknown as Record<string, unknown>,
+    }
+    const blob = await complianceApi.exportDeliverableTemplate(
+      task.value.id,
+      SHEET_KEY,
+      task.value.formatKey,
+      snapshot,
+    )
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `DIAGNOSTICO-INICIAL_${task.value.docenteClave}.xlsx`
+    link.download = buildOfficialDownloadFileName(
+      task.value.formatKey,
+      task.value.periodoId,
+      task.value.docenteClave,
+    )
     document.body.appendChild(link)
     link.click()
     link.remove()

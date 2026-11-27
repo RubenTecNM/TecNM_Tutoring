@@ -569,11 +569,17 @@ async function handleExportTemplate(task: DeliverableTask, tabKey?: string): Pro
       task.id,
       tabKey,
       task.formatKey,
+      task,
     )
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = buildOfficialDownloadFileName(task.formatKey, task.docenteClave, tabKey)
+    link.download = buildOfficialDownloadFileName(
+      task.formatKey,
+      task.periodoId,
+      task.docenteClave,
+      tabKey,
+    )
     document.body.appendChild(link)
     link.click()
     link.remove()

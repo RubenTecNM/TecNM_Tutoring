@@ -17,6 +17,7 @@ import { sanitizePreviewUrl } from '../../../shared/utils/safePreviewUrl'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi } from '../api/complianceApi'
+import { buildOfficialDownloadFileName } from '../utils/templateCatalog'
 import { DeliverableStatusBadge } from '../components'
 import type {
   Anexo15Payload,
@@ -303,11 +304,24 @@ async function handleExport(): Promise<void> {
   previewError.value = ''
 
   try {
-    const blob = await complianceApi.exportDeliverableTemplate(task.value.id)
+    const snapshot: DeliverableTask = {
+      ...task.value,
+      formPayload: buildPayload() as unknown as Record<string, unknown>,
+    }
+    const blob = await complianceApi.exportDeliverableTemplate(
+      task.value.id,
+      undefined,
+      task.value.formatKey,
+      snapshot,
+    )
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `Anexo_15_${task.value.docenteClave}.docx`
+    link.download = buildOfficialDownloadFileName(
+      task.value.formatKey,
+      task.value.periodoId,
+      task.value.docenteClave,
+    )
     document.body.appendChild(link)
     link.click()
     link.remove()

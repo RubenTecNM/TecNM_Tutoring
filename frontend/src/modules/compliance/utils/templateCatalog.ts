@@ -1,3 +1,4 @@
+import { resolveAcademicPeriodById } from '../../../shared/utils/academicPeriod'
 import type { FormatKey } from '../types/compliance'
 
 export interface OfficialTemplateMeta {
@@ -88,13 +89,25 @@ export function getOfficialTemplateUrl(formatKey: FormatKey): string {
   return `/templates/${encodeURIComponent(meta.templateFileName)}`
 }
 
+function sanitizeFileSegment(raw: string): string {
+  return raw
+    .replace(/[<>:"/\\|?*]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 export function buildOfficialDownloadFileName(
   formatKey: FormatKey,
+  periodoId: number,
   docenteClave?: string,
   tabKey?: string,
 ): string {
   const meta = getOfficialTemplateMeta(formatKey)
-  const baseName = meta.templateFileName.replace(/\.(docx|xlsx)$/i, '')
-  const suffixParts = [docenteClave, tabKey].filter(Boolean).join('_')
-  return suffixParts ? `${baseName}_${suffixParts}.${meta.extension}` : meta.templateFileName
+  const period = resolveAcademicPeriodById(periodoId)
+  const termRange = period.term === 1 ? 'Enero-Julio' : 'Agosto-Diciembre'
+  const cleanTitle = sanitizeFileSegment(meta.title.replace(/\s*\(\d+\s*hojas\)$/i, ''))
+  const parts = [cleanTitle, termRange, String(period.year), docenteClave, tabKey]
+    .filter((p): p is string => Boolean(p && p.trim()))
+    .map((p) => sanitizeFileSegment(p))
+  return `${parts.join('_')}.${meta.extension}`
 }

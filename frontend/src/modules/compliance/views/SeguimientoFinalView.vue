@@ -18,6 +18,7 @@ import { normalizeApiError } from '../../../shared/api/apiErrors'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi } from '../api/complianceApi'
+import { buildOfficialDownloadFileName } from '../utils/templateCatalog'
 import { DeliverableStatusBadge } from '../components'
 import type {
   DeliverableTask,
@@ -743,11 +744,28 @@ async function handleExport(): Promise<void> {
   previewError.value = ''
 
   try {
-    const blob = await complianceApi.exportDeliverableTemplate(task.value.id, activeTabKey.value)
+    const mergedTabs = {
+      ...((task.value.formPayload?.tabs as Record<string, unknown> | undefined) ?? {}),
+      [activeTabKey.value]: getTabPayload(activeTabKey.value),
+    }
+    const snapshot: DeliverableTask = {
+      ...task.value,
+      formPayload: { ...task.value.formPayload, tabs: mergedTabs },
+    }
+    const blob = await complianceApi.exportDeliverableTemplate(
+      task.value.id,
+      activeTabKey.value,
+      task.value.formatKey,
+      snapshot,
+    )
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `Seguimiento_Final_${task.value.docenteClave}.xlsx`
+    link.download = buildOfficialDownloadFileName(
+      task.value.formatKey,
+      task.value.periodoId,
+      task.value.docenteClave,
+    )
     document.body.appendChild(link)
     link.click()
     link.remove()

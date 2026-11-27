@@ -6,6 +6,7 @@ import {
   getOfficialTemplateUrl,
   OFFICIAL_FORMAT_TEMPLATES,
 } from '../utils/templateCatalog'
+import { fillOfficialTemplate } from '../utils/templateFiller'
 import type {
   ComplianceFilters,
   DeliverableStatus,
@@ -426,6 +427,7 @@ export const complianceApi = {
     deliverableId: string,
     tabKey?: string,
     formatKey?: FormatKey,
+    taskSnapshot?: DeliverableTask,
   ): Promise<Blob> {
     try {
       const { data } = await http.get<Blob>(`/compliance/tasks/${deliverableId}/export`, {
@@ -435,13 +437,16 @@ export const complianceApi = {
       return data
     } catch (error) {
       if (!shouldFallbackToLocal(error)) throw error
+      const task = taskSnapshot ?? findTaskInMockStore(deliverableId)
       const resolvedFormatKey =
-        formatKey ?? resolveFormatKeyFromId(deliverableId)
+        task?.formatKey ?? formatKey ?? resolveFormatKeyFromId(deliverableId)
       if (!resolvedFormatKey) throw error
 
       const templateRes = await fetch(getOfficialTemplateUrl(resolvedFormatKey))
       if (!templateRes.ok) throw error
-      return await templateRes.blob()
+      const rawTemplate = await templateRes.blob()
+      if (!task) return rawTemplate
+      return await fillOfficialTemplate(rawTemplate, task)
     }
   },
 
@@ -509,6 +514,15 @@ export const complianceApi = {
       })
     }
   },
+}
+
+function findTaskInMockStore(deliverableId: string): DeliverableTask | undefined {
+  const store = loadMockStore()
+  for (const key of Object.keys(store)) {
+    const found = store[key].find((t) => t.id === deliverableId)
+    if (found) return found
+  }
+  return undefined
 }
 
 function resolveFormatKeyFromId(deliverableId: string): FormatKey | undefined {
