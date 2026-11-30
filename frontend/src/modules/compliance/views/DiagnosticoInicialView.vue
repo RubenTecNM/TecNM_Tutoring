@@ -18,8 +18,9 @@ import { getCurrentAcademicPeriod, getPeriodLabel } from '../../../shared/utils/
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi } from '../api/complianceApi'
+import { resolveTaskDeliveryContext } from '../utils/deliverySchedule'
 import { buildOfficialDownloadFileName } from '../utils/templateCatalog'
-import { DeliverableStatusBadge } from '../components'
+import { DeliverableStatusBadge, DeliveryContextBanner } from '../components'
 import type {
   DeliverableTask,
   DiagnosticoInicialPayload,
@@ -67,7 +68,8 @@ const approvedInput = ref('0')
 const failedInput = ref('0')
 const groupCharacteristics = ref('')
 
-const isReadOnly = computed(() => currentUser.value?.role === 'Admin')
+const deliveryLockReason = ref('')
+const isReadOnly = computed(() => currentUser.value?.role === 'Admin' || Boolean(deliveryLockReason.value))
 
 const totalReceived = computed(() => Number(totalReceivedInput.value))
 const droppedOut = computed(() => Number(droppedOutInput.value))
@@ -125,6 +127,7 @@ function buildPayload(): DiagnosticoInicialPayload {
     approvedCount: Number(approvedInput.value),
     failedCount: Number(failedInput.value),
     groupCharacteristics: groupCharacteristics.value.trim(),
+    deliveryContext: task.value ? resolveTaskDeliveryContext(task.value) : undefined,
   }
 }
 
@@ -176,6 +179,7 @@ async function loadDiagnostico(): Promise<void> {
     const deliverableId = String(route.params.deliverableId ?? '')
     const loaded = await complianceApi.getDeliverableForm(deliverableId)
     task.value = loaded
+    deliveryLockReason.value = await complianceApi.getDeliverableLockReason(loaded, currentUser.value?.role)
     hydrateForm(loaded, currentUser.value)
   } catch (error) {
     errorMessage.value = normalizeApiError(error).message
@@ -198,8 +202,10 @@ async function handleSave(submit: boolean): Promise<void> {
   successMessage.value = ''
 
   try {
+    const deliveryContext = resolveTaskDeliveryContext(task.value)
     const updated = await complianceApi.saveDeliverableForm(task.value.id, {
       formPayload: buildPayload() as unknown as Record<string, unknown>,
+      deliveryContext,
       submit,
     })
     task.value = updated
@@ -274,6 +280,8 @@ async function handleExport(): Promise<void> {
       task.value.formatKey,
       task.value.periodoId,
       task.value.docenteClave,
+      undefined,
+      task.value.entregaNumero,
     )
     document.body.appendChild(link)
     link.click()
@@ -362,6 +370,7 @@ onMounted(() => {
     <UiAlert v-if="isLoading" tone="info" title="Cargando Diagnóstico Inicial..." />
 
     <template v-else-if="task">
+      <DeliveryContextBanner :task="task" :lock-reason="deliveryLockReason" />
       <!-- 1. Encabezado y Datos Generales -->
       <div class="diag-block">
         <UiCard

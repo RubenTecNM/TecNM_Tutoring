@@ -1,4 +1,7 @@
+import type { EntregaNumero } from '../../../shared/utils/academicPeriod'
 import type { PaginatedResponse, PreviewFormat } from '../../compliance/types/compliance'
+
+export type { EntregaNumero }
 
 export type CoordinatorFormatKey =
   | 'ReporteSemestralCoordinador'
@@ -60,6 +63,7 @@ export interface SaveCoordinatorTabPayload {
 export interface FailureReportItem {
   id: string
   periodoId: number
+  entregaNumero?: EntregaNumero
   docenteClave: string
   docenteName?: string
   claveMateria: string
@@ -78,6 +82,7 @@ export interface FailureReportItem {
 
 export interface CreateFailureReportRequest {
   periodoId: number
+  entregaNumero?: EntregaNumero
   claveMateria: string
   subjectName?: string
   grupo: string
@@ -90,9 +95,44 @@ export interface CreateFailureReportRequest {
 
 export interface MetricsFilters {
   periodoId: number
+  entregaNumero?: EntregaNumero
   month?: number
   riskLevel?: RiskLevel
   search?: string
+}
+
+export interface MonthlyComparisonPoint {
+  month: number
+  monthLabel: string
+  shortLabel: string
+  entregaNumero: EntregaNumero
+  reportLabel: string
+  failurePercentage: number
+  referralPercentage: number
+  totalStudents: number
+  failedStudents: number
+  referredStudents: number
+  sourcesCount: number
+}
+
+export interface ReferralAreaMetric {
+  areaCode: string
+  areaLabel: string
+  count: number
+  percentage: number
+}
+
+export interface ReportsMetricsAnalytics {
+  periodoId: number
+  periodLabel: string
+  entregaNumero?: EntregaNumero
+  month?: number
+  contributingReportsCount: number
+  monthlySeries: MonthlyComparisonPoint[]
+  referralAreas: ReferralAreaMetric[]
+  averageFailurePercentage: number
+  averageReferralPercentage: number
+  totalReferrals: number
 }
 
 export interface UnitResultsImportResponse {

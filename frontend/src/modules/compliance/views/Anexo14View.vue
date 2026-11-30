@@ -14,12 +14,17 @@ import {
 } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
 import { sanitizePreviewUrl } from '../../../shared/utils/safePreviewUrl'
-import { getDefaultMonthLabelForPeriodo } from '../../../shared/utils/academicPeriod'
+import {
+  getDefaultMonthLabelForPeriodo,
+  getMonthName,
+  resolveAcademicPeriodById,
+} from '../../../shared/utils/academicPeriod'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi } from '../api/complianceApi'
+import { resolveTaskDeliveryContext } from '../utils/deliverySchedule'
 import { buildOfficialDownloadFileName } from '../utils/templateCatalog'
-import { DeliverableStatusBadge } from '../components'
+import { DeliverableStatusBadge, DeliveryContextBanner } from '../components'
 import type {
   Anexo14IncidenceCode,
   Anexo14Payload,
@@ -73,17 +78,13 @@ const CAREER_OPTIONS = [
   { value: 'Ingeniería Informática', label: 'Ingeniería Informática' },
 ]
 
-const MONTH_OPTIONS = [
-  { value: 'Febrero', label: 'Febrero' },
-  { value: 'Marzo', label: 'Marzo' },
-  { value: 'Abril', label: 'Abril' },
-  { value: 'Mayo', label: 'Mayo' },
-  { value: 'Junio', label: 'Junio' },
-  { value: 'Septiembre', label: 'Septiembre' },
-  { value: 'Octubre', label: 'Octubre' },
-  { value: 'Noviembre', label: 'Noviembre' },
-  { value: 'Diciembre', label: 'Diciembre' },
-]
+const MONTH_OPTIONS = computed(() => {
+  const period = resolveAcademicPeriodById(task.value?.periodoId)
+  return period.reportingMonths.map((m) => {
+    const label = getMonthName(m)
+    return { value: label, label }
+  })
+})
 
 const EVALUATION_OPTIONS = [
   { value: '1ra Evaluación Parcial', label: '1ra Evaluación Parcial' },
@@ -142,7 +143,8 @@ const signatureMode = ref<PlanTrabajoSignatureMode>('name_confirmation')
 const signatureDataUrl = ref<string | undefined>(undefined)
 const coordinatorName = ref('Lic. María Fernanda López Garza')
 
-const isReadOnly = computed(() => currentUser.value?.role === 'Admin')
+const deliveryLockReason = ref('')
+const isReadOnly = computed(() => currentUser.value?.role === 'Admin' || Boolean(deliveryLockReason.value))
 
 const totalMarkedIncidences = computed(() =>
   students.value.reduce((acc, row) => {
@@ -272,6 +274,7 @@ function buildPayload(): Anexo14Payload {
     signatureMode: signatureMode.value,
     signatureDataUrl: signatureDataUrl.value,
     coordinatorName: coordinatorName.value.trim(),
+    deliveryContext: task.value ? resolveTaskDeliveryContext(task.value) : undefined,
   }
 }
 
@@ -309,6 +312,7 @@ async function loadAnexo14(): Promise<void> {
     const deliverableId = String(route.params.deliverableId ?? '')
     const loaded = await complianceApi.getDeliverableForm(deliverableId)
     task.value = loaded
+    deliveryLockReason.value = await complianceApi.getDeliverableLockReason(loaded, currentUser.value?.role)
     hydrateForm(loaded, currentUser.value)
   } catch (error) {
     errorMessage.value = normalizeApiError(error).message
@@ -331,8 +335,10 @@ async function handleSave(submit: boolean): Promise<void> {
   successMessage.value = ''
 
   try {
+    const deliveryContext = resolveTaskDeliveryContext(task.value)
     const updated = await complianceApi.saveDeliverableForm(task.value.id, {
       formPayload: buildPayload() as unknown as Record<string, unknown>,
+      deliveryContext,
       submit,
     })
     task.value = updated
@@ -460,6 +466,8 @@ async function handleExport(): Promise<void> {
       task.value.formatKey,
       task.value.periodoId,
       task.value.docenteClave,
+      undefined,
+      task.value.entregaNumero,
     )
     document.body.appendChild(link)
     link.click()
@@ -548,6 +556,7 @@ onMounted(() => {
     <UiAlert v-if="isLoading" tone="info" title="Cargando Anexo 14..." />
 
     <template v-else-if="task">
+      <DeliveryContextBanner :task="task" :lock-reason="deliveryLockReason" />
       <!-- 1. Encabezado y Datos Generales -->
       <div class="anexo-block">
         <UiCard

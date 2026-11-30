@@ -25,6 +25,7 @@ import { metricsApi } from '../api/metricsApi'
 import {
   FailureRiskBadge,
   MetricsFiltersBar,
+  MetricsReportsCharts,
   ReadinessThresholdBanner,
   UnitFailureTrackingPanel,
 } from '../components'
@@ -33,6 +34,7 @@ import type {
   FailureReportItem,
   FinalReportReadiness,
   MetricsFilters,
+  ReportsMetricsAnalytics,
 } from '../types/metrics'
 
 const currentUser = ref<UserResponse | null>(null)
@@ -47,6 +49,7 @@ const activePeriod = getCurrentAcademicPeriod()
 // Filtros y paginación de reportes de reprobación
 const filters = ref<MetricsFilters>({
   periodoId: activePeriod.id,
+  entregaNumero: undefined,
   month: undefined,
   riskLevel: undefined,
   search: undefined,
@@ -58,6 +61,7 @@ const totalItems = ref(0)
 const totalPages = computed(() => Math.max(1, Math.ceil(totalItems.value / limit.value)))
 
 const failureReports = ref<FailureReportItem[]>([])
+const reportsAnalytics = ref<ReportsMetricsAnalytics | null>(null)
 const readiness = ref<FinalReportReadiness>({
   periodoId: activePeriod.id,
   totalTutors: 0,
@@ -86,18 +90,6 @@ const newFailure = ref({
   failedUnits: '',
   preventiveActions: '',
 })
-
-const monthNames: Record<number, string> = {
-  2: 'Febrero',
-  3: 'Marzo',
-  4: 'Abril',
-  5: 'Mayo',
-  6: 'Junio',
-  9: 'Septiembre',
-  10: 'Octubre',
-  11: 'Noviembre',
-  12: 'Diciembre',
-}
 
 const failureColumns: { key: keyof FailureReportItem & string; label: string }[] = [
   { key: 'claveMateria', label: 'Materia / Grupo' },
@@ -145,14 +137,20 @@ async function loadData(): Promise<void> {
       currentUser.value = await me()
     }
 
-    const [failuresRes, readinessRes] = await Promise.all([
+    const [failuresRes, readinessRes, analyticsRes] = await Promise.all([
       metricsApi.getFailureReports(filters.value, page.value, limit.value),
       metricsApi.getReadiness(filters.value.periodoId),
+      metricsApi.getReportsAnalytics({
+        periodoId: filters.value.periodoId,
+        entregaNumero: filters.value.entregaNumero,
+        month: filters.value.month,
+      }),
     ])
 
     failureReports.value = failuresRes.data
     totalItems.value = failuresRes.total
     readiness.value = readinessRes
+    reportsAnalytics.value = analyticsRes
 
     if (isAdmin.value) {
       await loadFinalReportStatus()
@@ -221,6 +219,7 @@ async function handleCreateFailure(): Promise<void> {
     await metricsApi.createFailureReport(
       {
         periodoId: filters.value.periodoId,
+        entregaNumero: filters.value.entregaNumero,
         claveMateria: newFailure.value.claveMateria,
         subjectName: newFailure.value.subjectName,
         grupo: newFailure.value.grupo,
@@ -340,12 +339,17 @@ onMounted(() => {
       <UnitFailureTrackingPanel :periodo-id="filters.periodoId" />
     </div>
 
-    <!-- Bloque 4: Filtros de Reprobación -->
+    <!-- Bloque 4: Filtros de Métricas y Gráficas -->
     <div class="metrics-block">
       <MetricsFiltersBar v-model="filters" />
     </div>
 
-    <!-- Bloque 4: Tarjetas KPI -->
+    <!-- Bloque 4B: Gráficas alimentadas por los 4 informes -->
+    <div class="metrics-block">
+      <MetricsReportsCharts :analytics="reportsAnalytics" :loading="isLoading" />
+    </div>
+
+    <!-- Bloque 5: Tarjetas KPI -->
     <div class="metrics-block">
       <div class="kpi-grid">
         <UiCard metric class="kpi-card primary">

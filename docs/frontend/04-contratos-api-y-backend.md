@@ -1,6 +1,6 @@
 # 04 — Contratos API, Payloads, Errores y Verificación (Guía Backend)
 
-Referencia directa de lo que el frontend consume hoy en `complianceApi.ts`, `metricsApi.ts` y `referralsApi.ts` para alinear controladores y servicios en **.NET 10**.
+Referencia directa de lo que el frontend consume en `complianceApi.ts`, `metricsApi.ts` y `referralsApi.ts` para alinear controladores y servicios en **.NET 10**.
 
 ---
 
@@ -13,75 +13,137 @@ Referencia directa de lo que el frontend consume hoy en `complianceApi.ts`, `met
 
 | Método | Ruta | Query / Body | Respuesta |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/compliance/{docenteClave}/{periodoId}` | `page, limit, month?, formatKey?, status?` | `PaginatedResponse<DeliverableTask>` |
-| `GET` | `/compliance/summary` | `periodoId, month?, formatKey?, status?, search?, page, limit` | `PaginatedResponse<DocenteComplianceSummary>` |
-| `GET` | `/compliance/tasks/{deliverableId}` | `tabKey?` | `DeliverableTask` (incluye `prefilledData` y `formPayload`) |
-| `PUT` | `/compliance/tasks/{deliverableId}/form` | `{ tabKey?, formPayload, submit }` | `DeliverableTask` actualizado |
-| `POST` | `/compliance/tasks/{deliverableId}/form` | `multipart/form-data` (`formPayload` JSON, `tabKey?`, `submit`, `photoEvidenceFiles[]`) | `DeliverableTask` actualizado |
+| `GET` | `/compliance/{docenteClave}/{periodoId}` | `page, limit, entregaNumero?, month?, formatKey?, status?` | `PaginatedResponse<DeliverableTask>` |
+| `GET` | `/compliance/summary` | `periodoId, entregaNumero?, month?, formatKey?, status?, search?, page, limit` | `PaginatedResponse<DocenteComplianceSummary>` |
+| `GET` | `/compliance/formats/overview` | `periodoId, entregaNumero?` | `FormatComplianceOverview[]` |
+| `GET` | `/compliance/formats/{formatKey}/tutors` | `periodoId, entregaNumero?` | `FormatTutorEntry[]` |
+| `GET` | `/compliance/tasks/{deliverableId}` | `tabKey?` | `DeliverableTask` (incluye `prefilledData`, `formPayload` y `deliveryContext`) |
+| `PUT` | `/compliance/tasks/{deliverableId}/form` | `{ tabKey?, formPayload, deliveryContext?, submit }` | `DeliverableTask` actualizado o `409 DELIVERY_LOCKED` |
+| `POST` | `/compliance/tasks/{deliverableId}/form` | `multipart/form-data` (`formPayload` JSON, `tabKey?`, `deliveryContext?`, `submit`, `photoEvidenceFiles[]`) | `DeliverableTask` actualizado o `409 DELIVERY_LOCKED` |
 | `GET` | `/compliance/tasks/{deliverableId}/preview` | `tabKey?, format=pdf\|xlsx` | `TemplatePreviewResult` |
 | `GET` | `/compliance/tasks/{deliverableId}/export` | `tabKey?` (`responseType: 'blob'`) | Binario `.docx` / `.xlsx` |
 
-**Notas de contrato `DeliverableTask`:**
-- `formatKey`: `'PlanTrabajo' | 'DiagnosticoInicial' | 'Anexo14' | 'Anexo15' | 'Anexo19AMensual' | 'SeguimientoMensual' | 'SeguimientoFinal'`.
-- Libros multi-pestaña (`hasTabs: true`) guardan cada hoja en `formPayload.tabs[tabKey]`, incluyendo `sheetKey`, `excelSheetName`, `header` y (cuando aplica) `signature`.
-- En `prefilledData`, el frontend lee llaves `snake_case`: `docente_clave`, `docente_nombre`, `periodo_id`, `plantel`, `carrera`, `semestre`, `grupo`, `turno`.
+#### Contrato actualizado de `DeliverableTask` y `deliveryContext`
+
+```json
+{
+  "id": "D0001-E2-Anexo15-20262",
+  "docenteClave": "D0001",
+  "periodoId": 20262,
+  "entregaNumero": 2,
+  "itemKey": "Anexo15",
+  "orderInDelivery": 2,
+  "formatKey": "Anexo15",
+  "title": "Anexo 15 — Desempeño Académico",
+  "opcional": true,
+  "optionalNote": "Opcional: solo se proporciona a estudiantes cuando no conocen sus evaluaciones; su omisión no bloquea el cumplimiento de la entrega ni el avance al siguiente bimestre.",
+  "hasTabs": false,
+  "defaultTabKey": null,
+  "reportingMonth": 10,
+  "reportLabel": "Segundo reporte",
+  "bimesterLabel": "Septiembre – Octubre",
+  "elaborationWindowLabel": "Elaboración y entrega: Septiembre – Octubre 2026",
+  "deliveryContext": {
+    "entregaNumero": 2,
+    "deliveryLabel": "Segunda entrega",
+    "reportLabel": "Segundo reporte",
+    "bimesterLabel": "Septiembre – Octubre",
+    "elaborationWindowLabel": "Elaboración y entrega: Septiembre – Octubre 2026",
+    "periodoId": 20262,
+    "periodLabel": "Julio - Diciembre 2026",
+    "opcional": true,
+    "optionalNote": "Opcional: solo se proporciona a estudiantes cuando no conocen sus evaluaciones; su omisión no bloquea el cumplimiento de la entrega ni el avance al siguiente bimestre."
+  },
+  "status": "Pending",
+  "delayDays": 0
+}
+```
+
+**Reglas de negocio backend obligatorias:**
+1. **`entregaNumero: 1 | 2 | 3 | 4`**: validar secuencia en servidor; si existe algún formato con `opcional = false` en estado `Pending` dentro de la entrega `N-1`, rechazar `PUT`/`POST /compliance/tasks/{id}/form` con **`409 Conflict`** y `{ code: "DELIVERY_LOCKED", message: "..." }`.
+2. **`opcional: true` (Anexo 15)**: nunca bloquea el avance a la entrega `N+1` ni se cuenta en el denominador del umbral del 90% (`GET /metrics/readiness`).
+3. **Libros multi-pestaña (`hasTabs: true`)**: guardan cada hoja en `formPayload.tabs[tabKey]` incluyendo `sheetKey`, `excelSheetName`, `header`, `deliveryContext` y `signature`.
+4. **`periodoId`**: formato `YYYYT` (`1` = Enero–Junio, `2` = Julio–Diciembre; ej. `20261`, `20262`, `20271`).
+
+---
 
 ### 1.3 Metrics (`metricsApi.ts`)
 
 | Método | Ruta | Query / Body | Respuesta |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/metrics/readiness` | `periodoId` | `FinalReportReadiness` (`compliancePercentage`, `requiredThresholdPercentage: 90`, `canGenerateFinalReport`) |
-| `GET` | `/metrics/failures` | `periodoId, month?, riskLevel?, search?, page, limit` | `PaginatedResponse<FailureReportItem>` |
-| `POST` | `/metrics/failures` | `CreateFailureReportRequest` | `FailureReportItem` |
-| `GET` | `/metrics/unit-failure-tracking` | `periodoId` | `UnitFailureTrackingPayload` (`{ periodoId, rows[], comments, updatedAt? }`) |
+| `GET` | `/metrics/readiness` | `periodoId` | `FinalReportReadiness` (calculado sobre obligatorios; umbral `90%`) |
+| `GET` | `/metrics/analytics/reports` | `periodoId, entregaNumero?, month?` | `ReportsMetricsAnalytics` (alimenta las 3 gráficas SVG desde los 4 informes) |
+| `GET` | `/metrics/failures` | `periodoId, entregaNumero?, month?, riskLevel?, search?, page, limit` | `PaginatedResponse<FailureReportItem>` |
+| `POST` | `/metrics/failures` | `CreateFailureReportRequest` *(acepta `entregaNumero?`)* | `FailureReportItem` |
+| `GET` | `/metrics/unit-failure-tracking` | `periodoId` | `UnitFailureTrackingPayload` |
 | `PUT` | `/metrics/unit-failure-tracking` | `UnitFailureTrackingPayload` | `UnitFailureTrackingPayload` |
-| `GET` | `/metrics/workbooks/{formatKey}` | `periodoId, tabKey?` | `CoordinatorWorkbook` (`tabs[]` con `rowVersion` por hoja) |
-| `PUT` | `/metrics/workbooks/{workbookId}/tabs` | `{ tabKey, tabPayload, rowVersion, markCompleted? }` | `CoordinatorWorkbook` (incrementar `rowVersion`) |
-| `POST` | `/metrics/final-report/finalize` | `{ periodoId }` | `CoordinatorWorkbook` (`status: 'Finalized'`) o `409 THRESHOLD_NOT_MET` |
+| `GET` | `/metrics/workbooks/{formatKey}` | `periodoId, tabKey?` | `CoordinatorWorkbook` |
+| `PUT` | `/metrics/workbooks/{workbookId}/tabs` | `{ tabKey, tabPayload, rowVersion, markCompleted? }` | `CoordinatorWorkbook` |
+| `POST` | `/metrics/final-report/finalize` | `{ periodoId }` | `CoordinatorWorkbook` o `409 THRESHOLD_NOT_MET` |
 | `GET` | `/metrics/workbooks/{workbookId}/preview` | `tabKey?, format=pdf\|xlsx` | `WorkbookPreviewResult` |
 | `GET` | `/metrics/workbooks/{workbookId}/export` | `tabKey?` (`responseType: 'blob'`) | Binario `.xlsx` |
-| `POST` | `/metrics/imports/unit-results` *(opcional/legado)* | `multipart/form-data` (`periodoId`, `file`) | `UnitResultsImportResponse` |
+
+#### Contrato de respuesta `GET /metrics/analytics/reports`
+
+```json
+{
+  "periodoId": 20262,
+  "periodLabel": "Julio - Diciembre 2026",
+  "entregaNumero": 2,
+  "month": null,
+  "contributingReportsCount": 4,
+  "averageFailurePercentage": 26.6,
+  "averageReferralPercentage": 19.3,
+  "totalReferrals": 113,
+  "monthlySeries": [
+    {
+      "month": 9,
+      "monthLabel": "Septiembre",
+      "shortLabel": "Sep",
+      "entregaNumero": 2,
+      "reportLabel": "Segundo reporte",
+      "failurePercentage": 31.2,
+      "referralPercentage": 22.8,
+      "totalStudents": 120,
+      "failedStudents": 37,
+      "referredStudents": 27,
+      "sourcesCount": 3
+    }
+  ],
+  "referralAreas": [
+    { "areaCode": "AA", "areaLabel": "Asesoría Académica", "count": 28, "percentage": 24.8 },
+    { "areaCode": "SP", "areaLabel": "Servicios Psicológicos", "count": 24, "percentage": 21.2 },
+    { "areaCode": "APAA", "areaLabel": "Apoyo Académico / Tutorías", "count": 19, "percentage": 16.8 },
+    { "areaCode": "AS", "areaLabel": "Asistencia / Trabajo Social", "count": 14, "percentage": 12.4 },
+    { "areaCode": "SS", "areaLabel": "Servicio de Salud / Enfermería", "count": 9, "percentage": 8.0 },
+    { "areaCode": "BM", "areaLabel": "Beca Manutención", "count": 7, "percentage": 6.2 },
+    { "areaCode": "BT", "areaLabel": "Beca Transporte", "count": 5, "percentage": 4.4 },
+    { "areaCode": "BA", "areaLabel": "Beca Alimenticia", "count": 4, "percentage": 3.5 },
+    { "areaCode": "AD", "areaLabel": "Actividades Deportivas", "count": 3, "percentage": 2.7 }
+  ]
+}
+```
 
 ### 1.4 Referrals (`referralsApi.ts`)
-
-| Método | Ruta | Uso |
-| :--- | :--- | :--- |
-| `GET` | `/students/{matricula}` | Lookup alumno (`^[A-Z]\d{8}$`) |
-| `GET` | `/teachers?q=...` | Autocompletado de docentes |
-| `GET` | `/referrals` | Listado filtrado (`periodoId`, `supportArea`, `referralReason`, `status`, `tutorClave`) |
-| `POST` | `/referrals` | Crear canalización |
-| `PUT` | `/referrals/{id}` | Editar (solo antes de ser leída/atendida) |
-| `PATCH` | `/referrals/{id}/status` | Cambio de estatus y notas de coordinación |
-| `DELETE` | `/referrals/{id}` | Soft-delete (`is_deleted = true`) |
+- `GET /students/{matricula}` · `GET /teachers?q=...` · `GET /referrals` · `POST /referrals` · `PUT /referrals/{id}` · `PATCH /referrals/{id}/status` · `DELETE /referrals/{id}`.
 
 ---
 
-## 2. Concurrencia Optimista (`rowVersion`)
+## 2. Concurrencia Optimista (`rowVersion`) y Errores HTTP
 
-- Cada libro de coordinación (`CoordinatorWorkbook`) y cada pestaña (`CoordinatorWorkbookTab`) transportan `rowVersion: number`.
-- Al guardar una pestaña (`PUT /metrics/workbooks/{workbookId}/tabs`), el frontend envía el `rowVersion` vigente de esa pestaña.
-- Si otro usuario modificó la pestaña, el backend debe responder **`409 Conflict`** con `{ code: 'CONFLICT', message: '...' }`. El frontend nunca oculta ese `409` tras fallback mock.
-
----
-
-## 3. Manejo de Errores HTTP (`shared/api/apiErrors.ts`)
-
-`normalizeApiError(error)` estandariza los códigos de negocio y los servicios API **relanzan sin caer en fallback local** cuando reciben cualquiera de estos 4 códigos:
-
-| Código | `code` por defecto | Comportamiento frontend |
+| Código | `code` | Comportamiento frontend (sin fallback mock) |
 | :---: | :--- | :--- |
-| `409` | `CONFLICT` / `THRESHOLD_NOT_MET` | Muestra alerta de conflicto de concurrencia, duplicado o umbral `< 90%` |
-| `413` | `PAYLOAD_TOO_LARGE` | Informa exceso de tamaño permitido (firmas `2 MB`, fotos `5 MB`, Excel `10 MB`) |
-| `415` | `UNSUPPORTED_MEDIA_TYPE` | Informa extensión/MIME no permitido |
-| `422` | `VALIDATION_ERROR` | Muestra mensaje de validación y `fieldErrors[]` |
+| `409` | `DELIVERY_LOCKED` | Bloquea guardado/envío si la entrega anterior tiene obligatorios pendientes |
+| `409` | `CONFLICT` / `THRESHOLD_NOT_MET` | Muestra alerta de conflicto de `rowVersion`, duplicado o umbral `< 90%` |
+| `413` | `PAYLOAD_TOO_LARGE` | Exceso de tamaño (firmas `2 MB`, fotos `5 MB`) |
+| `415` | `UNSUPPORTED_MEDIA_TYPE` | Extensión o MIME no permitido |
+| `422` | `VALIDATION_ERROR` | Mensaje de validación y `fieldErrors[]` |
 
-> **Política de fallback local (solo desarrollo):** cuando el endpoint backend aún no existe (`404` / error de red `0`), `complianceApi`, `metricsApi` y `referralsApi` persisten en `localStorage` (`tecnm_compliance_tasks_v3`, `tecnm_metrics_*`, `tecnm_referrals_mock_v5`) para permitir validación visual completa. En cuanto el endpoint backend responda `2xx` o `409/413/415/422`, opera directo contra PostgreSQL sin cambios en frontend.
+> **Fallback local (solo dev/offline cuando backend retorna `404`/`502`/`503`/`504` o red caída):** persiste en `localStorage` bajo `tecnm_compliance_tasks_v4`, `tecnm_metrics_*`, `tecnm_referrals_mock_v5` y `tecnm_academic_period_overrides_v1`.
 
 ---
 
-## 4. Claves Exactas de Hojas Excel para el Motor de Exportación Backend
-
-Respetar literalmente (incluidos espacios finales) al abrir con ClosedXML / EPPlus / OpenXML:
+## 3. Claves Exactas de Hojas Excel para Exportación
 
 | Formato | `tabKey` | Nombre exacto de hoja en `.xlsx` |
 | :--- | :--- | :--- |
@@ -92,24 +154,13 @@ Respetar literalmente (incluidos espacios finales) al abrir con ClosedXML / EPPl
 | `SeguimientoMensual` | `anexo_19a_mensual_tutor` | `'Anexo 19A Mensual del tutor'` |
 | `SeguimientoMensual` | `seguimiento_individual` | `'SEGUIMIENTO INDIVIDUAL'` |
 | `SeguimientoMensual` | `lista_asistencia` | `'LISTA DE ASISTENCIA'` |
+| `SeguimientoFinal` | `caracteristicas_gpo` | `'CARACTERISTICAS DEL GPO.'` |
+| `SeguimientoFinal` | `resultados_indice_reprob` | `'RESULTADOS DE INDICE DE REPROB.'` |
 | `SeguimientoFinal` | `anexo_19_reporte_semestral` | `'Anexo 19 Reporte Semestral'` |
 | `SeguimientoFinal` | `informe_final_tutores` | `'informe final de tutores'` |
-| `SeguimientoFinal` | `resultados_indice_reprob` | `'RESULTADOS DE INDICE DE REPROB.'` |
-| `SeguimientoFinal` | `caracteristicas_gpo` | `'CARACTERISTICAS DEL GPO.'` |
 | `ReporteSemestralCoordinador` | `hoja1` | `'Hoja1'` |
 | `ReporteSemestralCoordinador` | `hoja2` | `'Hoja2'` |
 | `MatrizControlCoordinacion` | `actividades` | `'actividades '` *(espacio al final)* |
 | `MatrizControlCoordinacion` | `asesores` | `'asesores'` |
 | `MatrizControlCoordinacion` | `primero_y_tercero` | `'1°Y 3°'` |
 | `MatrizControlCoordinacion` | `quinto_y_septimo` | `'5° Y 7°'` |
-
----
-
-## 5. Verificaciones Ejecutadas
-
-- **Compilación y tipado estricto:** `npm --prefix frontend run build` (`vue-tsc --noEmit && vite build`) → **`0` errores** en todas las vistas y chunks lazy.
-- **Despliegue en contenedor:** `docker-compose up -d --build --no-deps frontend` (puerto `6100 -> 80/tcp`, Nginx sirviendo `/dist`).
-- **Pendientes backend para cierre integral:**
-  1. Implementar endpoints `/compliance/*`, `/metrics/*` y `/referrals/*` según §1.
-  2. Implementar inyección en plantillas `.docx` / `.xlsx` (`docs/formats/templates/`) respetando celdas combinadas, estilos y fórmulas de §4.
-  3. Validar regla `>= 90%` server-side en `POST /metrics/final-report/finalize`.

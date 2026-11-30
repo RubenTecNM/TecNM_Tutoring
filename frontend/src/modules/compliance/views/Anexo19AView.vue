@@ -17,8 +17,9 @@ import { sanitizePreviewUrl } from '../../../shared/utils/safePreviewUrl'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi } from '../api/complianceApi'
+import { resolveTaskDeliveryContext } from '../utils/deliverySchedule'
 import { buildOfficialDownloadFileName } from '../utils/templateCatalog'
-import { DeliverableStatusBadge } from '../components'
+import { DeliverableStatusBadge, DeliveryContextBanner } from '../components'
 import type {
   Anexo19APayload,
   Anexo19AStudentRow,
@@ -130,7 +131,8 @@ const signatureDataUrl = ref<string | undefined>(undefined)
 const coordinatorName = ref('Lic. María Fernanda López Garza')
 const departmentHeadName = ref('M.C. Jefe de Departamento Académico')
 
-const isReadOnly = computed(() => currentUser.value?.role === 'Admin')
+const deliveryLockReason = ref('')
+const isReadOnly = computed(() => currentUser.value?.role === 'Admin' || Boolean(deliveryLockReason.value))
 
 const totals = computed(() => {
   let activeStudents = 0
@@ -226,6 +228,7 @@ function buildPayload(): Anexo19APayload {
     signatureDataUrl: signatureDataUrl.value,
     coordinatorName: toText(coordinatorName.value),
     departmentHeadName: toText(departmentHeadName.value),
+    deliveryContext: task.value ? resolveTaskDeliveryContext(task.value) : undefined,
   }
 }
 
@@ -269,6 +272,7 @@ async function loadAnexo19A(): Promise<void> {
     const deliverableId = String(route.params.deliverableId ?? '')
     const loaded = await complianceApi.getDeliverableForm(deliverableId)
     task.value = loaded
+    deliveryLockReason.value = await complianceApi.getDeliverableLockReason(loaded, currentUser.value?.role)
     hydrateForm(loaded, currentUser.value)
   } catch (error) {
     errorMessage.value = normalizeApiError(error).message
@@ -291,8 +295,10 @@ async function handleSave(submit: boolean): Promise<void> {
   successMessage.value = ''
 
   try {
+    const deliveryContext = resolveTaskDeliveryContext(task.value)
     const updated = await complianceApi.saveDeliverableForm(task.value.id, {
       formPayload: buildPayload() as unknown as Record<string, unknown>,
+      deliveryContext,
       submit,
     })
     task.value = updated
@@ -420,6 +426,8 @@ async function handleExport(): Promise<void> {
       task.value.formatKey,
       task.value.periodoId,
       task.value.docenteClave,
+      undefined,
+      task.value.entregaNumero,
     )
     document.body.appendChild(link)
     link.click()
@@ -508,6 +516,7 @@ onMounted(() => {
     <UiAlert v-if="isLoading" tone="info" title="Cargando Anexo 19-A..." />
 
     <template v-else-if="task">
+      <DeliveryContextBanner :task="task" :lock-reason="deliveryLockReason" />
       <!-- 1. Encabezado y Datos Generales -->
       <div class="anexo-block">
         <UiCard

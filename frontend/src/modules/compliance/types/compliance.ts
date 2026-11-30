@@ -1,3 +1,7 @@
+import type { EntregaNumero } from '../../../shared/utils/academicPeriod'
+
+export type { EntregaNumero }
+
 export type FormatKey =
   | 'PlanTrabajo'
   | 'DiagnosticoInicial'
@@ -31,17 +35,41 @@ export interface PrefilledFieldValue {
   value: string | number | boolean | null
 }
 
+export interface DeliveryContextMetadata {
+  entregaNumero: EntregaNumero
+  deliveryLabel: string
+  reportLabel: string
+  bimesterLabel: string
+  elaborationWindowLabel: string
+  finalReportNote?: string
+  periodoId: number
+  periodLabel: string
+  opcional?: boolean
+  optionalNote?: string
+}
+
 export interface DeliverableTask {
   id: string
   docenteClave: string
   periodoId: number
+  entregaNumero: EntregaNumero
+  itemKey: string
+  orderInDelivery: number
   formatKey: FormatKey
   reportType?: ReportType
   title: string
+  opcional?: boolean
+  optionalNote?: string
   hasTabs: boolean
   tabs?: FormatTabDefinition[]
   activeTabKey?: string
+  defaultTabKey?: string
   reportingMonth?: number
+  reportLabel?: string
+  bimesterLabel?: string
+  elaborationWindowLabel?: string
+  finalReportNote?: string
+  deliveryContext?: DeliveryContextMetadata
   status: DeliverableStatus
   delayDays: number
   requiresPhotoEvidence: boolean
@@ -62,6 +90,7 @@ export interface DocenteComplianceSummary {
   docenteClave: string
   docenteName: string
   totalDeliverables: number
+  mandatoryDeliverables?: number
   pending: number
   onTime: number
   late: number
@@ -77,6 +106,8 @@ export interface FormatComplianceOverview {
   hasTabs: boolean
   tabsCount: number
   description: string
+  deliveries: EntregaNumero[]
+  opcional?: boolean
   totalTutors: number
   updatedCount: number
   deliveredCount: number
@@ -95,6 +126,7 @@ export interface FormatTutorEntry {
 
 export interface ComplianceFilters {
   periodoId: number
+  entregaNumero?: EntregaNumero
   month?: number
   formatKey?: FormatKey
   reportType?: ReportType
@@ -140,6 +172,7 @@ export interface PlanTrabajoPayload {
   tutorSignatureConfirmed: boolean
   signatureMode: PlanTrabajoSignatureMode
   signatureDataUrl?: string
+  deliveryContext?: DeliveryContextMetadata
 }
 
 export interface DiagnosticoInicialPayload {
@@ -156,6 +189,7 @@ export interface DiagnosticoInicialPayload {
   approvedCount: number
   failedCount: number
   groupCharacteristics: string
+  deliveryContext?: DeliveryContextMetadata
 }
 
 export type Anexo14IncidenceCode = 1 | 2 | 3 | 4 | 5 | 6 | 7
@@ -187,6 +221,7 @@ export interface Anexo14Payload {
   signatureMode: PlanTrabajoSignatureMode
   signatureDataUrl?: string
   coordinatorName: string
+  deliveryContext?: DeliveryContextMetadata
 }
 
 export interface Anexo15SubjectRow {
@@ -203,6 +238,8 @@ export interface Anexo15Payload {
   studentName: string
   passingGrade: number
   subjects: Anexo15SubjectRow[]
+  opcional?: boolean
+  deliveryContext?: DeliveryContextMetadata
 }
 
 export interface Anexo19AStudentRow {
@@ -230,6 +267,7 @@ export interface Anexo19APayload {
   signatureDataUrl?: string
   coordinatorName: string
   departmentHeadName: string
+  deliveryContext?: DeliveryContextMetadata
 }
 
 export type SeguimientoMensualTabKey =

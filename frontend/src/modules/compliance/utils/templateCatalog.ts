@@ -1,4 +1,7 @@
-import { resolveAcademicPeriodById } from '../../../shared/utils/academicPeriod'
+import {
+  resolveAcademicPeriodById,
+  type EntregaNumero,
+} from '../../../shared/utils/academicPeriod'
 import type { FormatKey } from '../types/compliance'
 
 export interface OfficialTemplateMeta {
@@ -8,6 +11,8 @@ export interface OfficialTemplateMeta {
   extension: 'docx' | 'xlsx'
   hasTabs: boolean
   tabsCount: number
+  deliveries: EntregaNumero[]
+  opcional?: boolean
   description: string
 }
 
@@ -19,7 +24,8 @@ export const OFFICIAL_FORMAT_TEMPLATES: OfficialTemplateMeta[] = [
     extension: 'docx',
     hasTabs: false,
     tabsCount: 1,
-    description: '16 sesiones semanales, actividades mensuales normativas y firma del tutor.',
+    deliveries: [1],
+    description: '16 sesiones semanales, actividades mensuales normativas y firma del tutor (Entrega 1).',
   },
   {
     formatKey: 'DiagnosticoInicial',
@@ -28,7 +34,8 @@ export const OFFICIAL_FORMAT_TEMPLATES: OfficialTemplateMeta[] = [
     extension: 'xlsx',
     hasTabs: false,
     tabsCount: 1,
-    description: 'Diagnóstico inicial del grupo tutorado (4 preguntas estructuradas).',
+    deliveries: [1],
+    description: 'Diagnóstico inicial del grupo tutorado en 4 preguntas estructuradas (Entrega 1).',
   },
   {
     formatKey: 'Anexo14',
@@ -37,7 +44,8 @@ export const OFFICIAL_FORMAT_TEMPLATES: OfficialTemplateMeta[] = [
     extension: 'docx',
     hasTabs: false,
     tabsCount: 1,
-    description: 'Matriz de estudiantes, 6 asignaturas e incidencias 1–7.',
+    deliveries: [1, 2, 3],
+    description: 'Matriz de estudiantes, 6 asignaturas e incidencias 1–7 (Entregas 1, 2 y 3).',
   },
   {
     formatKey: 'Anexo15',
@@ -46,7 +54,9 @@ export const OFFICIAL_FORMAT_TEMPLATES: OfficialTemplateMeta[] = [
     extension: 'docx',
     hasTabs: false,
     tabsCount: 1,
-    description: 'Registro de calificaciones por tema (I–VIII) y focos de alerta.',
+    deliveries: [1, 2, 3],
+    opcional: true,
+    description: 'Opcional: solo se entrega a estudiantes que no conocen sus evaluaciones; no bloquea avance.',
   },
   {
     formatKey: 'Anexo19AMensual',
@@ -55,7 +65,8 @@ export const OFFICIAL_FORMAT_TEMPLATES: OfficialTemplateMeta[] = [
     extension: 'docx',
     hasTabs: false,
     tabsCount: 1,
-    description: 'Atención grupal/individual, canalizaciones y áreas de apoyo.',
+    deliveries: [1, 2, 3],
+    description: 'Atención grupal/individual, canalizaciones y áreas de apoyo (Entregas 1, 2 y 3).',
   },
   {
     formatKey: 'SeguimientoMensual',
@@ -64,7 +75,8 @@ export const OFFICIAL_FORMAT_TEMPLATES: OfficialTemplateMeta[] = [
     extension: 'xlsx',
     hasTabs: true,
     tabsCount: 6,
-    description: 'Libro mensual: Anexo 14, Anexo 15, Reprobación, Anexo 19-A, Individual y Asistencia.',
+    deliveries: [1, 2, 3],
+    description: 'Libro bimestral: Lista de asistencia (E1–E3), Índice de reprobación (E2–E3) y anexos.',
   },
   {
     formatKey: 'SeguimientoFinal',
@@ -73,7 +85,8 @@ export const OFFICIAL_FORMAT_TEMPLATES: OfficialTemplateMeta[] = [
     extension: 'xlsx',
     hasTabs: true,
     tabsCount: 4,
-    description: 'Libro final: Anexo 19 Semestral, Informe Final, Índice Reprobación, Características y Evidencias.',
+    deliveries: [4],
+    description: 'Entrega 4 (Informe final): Características de grupo, Índice de reprobación, Anexo 19 Semestral e Informe final.',
   },
 ]
 
@@ -101,12 +114,14 @@ export function buildOfficialDownloadFileName(
   periodoId: number,
   docenteClave?: string,
   tabKey?: string,
+  entregaNumero?: EntregaNumero,
 ): string {
   const meta = getOfficialTemplateMeta(formatKey)
   const period = resolveAcademicPeriodById(periodoId)
-  const termRange = period.term === 1 ? 'Enero-Julio' : 'Agosto-Diciembre'
+  const termRange = period.term === 1 ? 'Enero-Junio' : 'Julio-Diciembre'
   const cleanTitle = sanitizeFileSegment(meta.title.replace(/\s*\(\d+\s*hojas\)$/i, ''))
-  const parts = [cleanTitle, termRange, String(period.year), docenteClave, tabKey]
+  const deliverySegment = entregaNumero ? `Entrega${entregaNumero}` : undefined
+  const parts = [cleanTitle, termRange, String(period.year), docenteClave, deliverySegment, tabKey]
     .filter((p): p is string => Boolean(p && p.trim()))
     .map((p) => sanitizeFileSegment(p))
   return `${parts.join('_')}.${meta.extension}`

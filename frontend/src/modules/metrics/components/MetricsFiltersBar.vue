@@ -4,7 +4,10 @@ import { UiButton, UiCard, UiField } from '../../../shared/components'
 import {
   getAvailableAcademicPeriods,
   getCurrentAcademicPeriod,
+  getEntregaOptionsForPeriodo,
   getMonthOptionsForPeriodo,
+  getMonthsForEntrega,
+  type EntregaNumero,
 } from '../../../shared/utils/academicPeriod'
 import type { MetricsFilters, RiskLevel } from '../types/metrics'
 
@@ -26,7 +29,11 @@ const periodoOptions = computed(() =>
   props.availablePeriodos.map((p) => ({ value: String(p.id), label: p.label })),
 )
 
-const monthOptions = computed(() => getMonthOptionsForPeriodo(props.modelValue.periodoId))
+const entregaOptions = computed(() => getEntregaOptionsForPeriodo(props.modelValue.periodoId))
+
+const monthOptions = computed(() =>
+  getMonthOptionsForPeriodo(props.modelValue.periodoId, props.modelValue.entregaNumero),
+)
 
 const riskOptions: { value: RiskLevel | ''; label: string }[] = [
   { value: '', label: 'Todos los riesgos' },
@@ -37,16 +44,44 @@ const riskOptions: { value: RiskLevel | ''; label: string }[] = [
 ]
 
 const hasActiveFilters = computed(() =>
-  Boolean(props.modelValue.month || props.modelValue.riskLevel || props.modelValue.search?.trim()),
+  Boolean(
+    props.modelValue.entregaNumero ||
+      props.modelValue.month ||
+      props.modelValue.riskLevel ||
+      props.modelValue.search?.trim(),
+  ),
 )
 
 function update(patch: Partial<MetricsFilters>) {
   emit('update:modelValue', { ...props.modelValue, ...patch })
 }
 
+function onPeriodoChange(val: string) {
+  const newPeriodoId = Number(val) || getCurrentAcademicPeriod().id
+  const validMonths = getMonthsForEntrega(newPeriodoId, props.modelValue.entregaNumero)
+  const keepMonth =
+    props.modelValue.month !== undefined && validMonths.includes(props.modelValue.month)
+  update({
+    periodoId: newPeriodoId,
+    month: keepMonth ? props.modelValue.month : undefined,
+  })
+}
+
+function onEntregaChange(val: string) {
+  const nextEntrega = val ? (Number(val) as EntregaNumero) : undefined
+  const validMonths = getMonthsForEntrega(props.modelValue.periodoId, nextEntrega)
+  const keepMonth =
+    props.modelValue.month !== undefined && validMonths.includes(props.modelValue.month)
+  update({
+    entregaNumero: nextEntrega,
+    month: keepMonth ? props.modelValue.month : undefined,
+  })
+}
+
 function clearFilters() {
   emit('update:modelValue', {
     periodoId: props.modelValue.periodoId,
+    entregaNumero: undefined,
     month: undefined,
     riskLevel: undefined,
     search: undefined,
@@ -55,14 +90,24 @@ function clearFilters() {
 </script>
 
 <template>
-  <UiCard title="Filtros de Métricas y Reprobación" description="Filtrar por periodo, mes, nivel de riesgo o materia/docente">
+  <UiCard
+    title="Filtros de Métricas, Gráficas y Reprobación"
+    description="Filtrar por periodo semestral, entrega/reporte, mes, nivel de riesgo o materia/docente"
+  >
     <div class="filters-grid">
       <UiField
         :model-value="String(modelValue.periodoId)"
-        label="Periodo escolar"
+        label="Periodo semestral"
         as="select"
         :options="periodoOptions"
-        @update:model-value="(val) => update({ periodoId: Number(val) || getCurrentAcademicPeriod().id, month: undefined })"
+        @update:model-value="onPeriodoChange"
+      />
+      <UiField
+        :model-value="modelValue.entregaNumero !== undefined ? String(modelValue.entregaNumero) : ''"
+        label="Entrega / Reporte"
+        as="select"
+        :options="entregaOptions"
+        @update:model-value="onEntregaChange"
       />
       <UiField
         :model-value="modelValue.month !== undefined ? String(modelValue.month) : ''"
@@ -97,7 +142,7 @@ function clearFilters() {
 <style scoped>
 .filters-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 1rem;
 }
 

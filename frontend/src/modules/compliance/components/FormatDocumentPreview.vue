@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { getPeriodLabel } from '../../../shared/utils/academicPeriod'
 import type { DeliverableTask } from '../types/compliance'
+import { resolveTaskDeliveryContext } from '../utils/deliverySchedule'
 import { getOfficialTemplateMeta } from '../utils/templateCatalog'
 
 const props = defineProps<{
@@ -10,6 +11,7 @@ const props = defineProps<{
 }>()
 
 const meta = computed(() => getOfficialTemplateMeta(props.task.formatKey))
+const deliveryCtx = computed(() => resolveTaskDeliveryContext(props.task))
 
 const sectionPayload = computed<Record<string, unknown>>(() => {
   if (props.task.hasTabs && props.tabKey) {
@@ -82,7 +84,13 @@ const visibleEntries = computed(() => {
       <div class="doc-meta-row">
         <span><strong>Tutor:</strong> {{ tutorName }} ({{ task.docenteClave }})</span>
         <span><strong>Periodo:</strong> {{ periodLabel }}</span>
+        <span><strong>Entrega:</strong> {{ deliveryCtx.deliveryLabel }} · {{ deliveryCtx.reportLabel }} ({{ deliveryCtx.bimesterLabel }})</span>
+        <span v-if="deliveryCtx.opcional"><strong>Carácter:</strong> Opcional</span>
         <span><strong>Última actualización:</strong> {{ formattedUpdatedAt }}</span>
+      </div>
+      <div class="doc-meta-row">
+        <span>{{ deliveryCtx.elaborationWindowLabel }}</span>
+        <span v-if="deliveryCtx.finalReportNote">{{ deliveryCtx.finalReportNote }}</span>
       </div>
     </div>
 

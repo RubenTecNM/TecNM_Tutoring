@@ -1,74 +1,97 @@
-# 01 — Arquitectura General, Navegación y Patrones UI
+# 01 — Arquitectura General, Parametrización de Periodos y Navegación
 
 ## 1. Estructura de Módulos (`frontend/src/`)
 
 ```text
 frontend/src/
 ├── app/
-│   ├── layouts/MainLayout.vue        ← Sidebar, tema, tarjeta usuario/rol y badge Referrals
-│   └── router/index.ts               ← Guard auth (sessionCookie) + rutas hijas por módulo
+│   ├── layouts/MainLayout.vue              ← Sidebar, tema, tarjeta usuario/rol, periodo y reporte activo
+│   └── router/index.ts                     ← Guard auth + roles + rutas hijas por módulo
 ├── shared/
-│   ├── api/http.ts                   ← Instancia Axios con credenciales (cookies HttpOnly)
-│   ├── api/apiErrors.ts              ← Normalizador único (409, 413, 415, 422)
-│   └── components/                   ← UiBasePage, UiCard, UiTable, UiField, UiButton, UiDialog, UiBadge, UiAlert
+│   ├── api/http.ts                         ← Axios con cookies HttpOnly, timeout 15s y X-Requested-With
+│   ├── api/apiErrors.ts                    ← Normalizador único (409, 413, 415, 422)
+│   ├── api/apiFallback.ts                  ← Fallback local solo en 404/502/503/504 o error de red
+│   ├── utils/academicPeriod.ts             ← Resolver parametrizado de periodos semestrales y 4 reportes
+│   ├── composables/useUnsavedChangesGuard.ts
+│   └── components/                         ← UiBasePage, UiCard, UiTable, UiField, UiButton, UiDialog, UiBadge, UiAlert
 └── modules/
     ├── auth/
-    ├── compliance/                   ← 1 dashboard + 7 vistas dedicadas por formato
-    ├── metrics/                      ← 1 dashboard + panel unidades I–VIII + 2 vistas Coordinación
-    └── referrals/                    ← Gestión canalizaciones Tutor / Admin
+    ├── compliance/                         ← 4 entregas bimestrales (deliverySchedule.ts) + 7 vistas + templateFiller.ts
+    ├── metrics/                            ← 3 gráficas SVG (MetricsReportsCharts.vue) + panel unidades + 2 vistas Admin
+    └── referrals/                          ← Gestión canalizaciones Tutor / Admin
 ```
 
 ---
 
-## 2. Mapa Completo de Rutas SPA
+## 2. Resolver Parametrizado de Periodos y Reportes (`academicPeriod.ts`)
+
+No existe ningún año fijo en lógica ni en fechas por defecto de formularios. Todo se deriva del par `(year, term)` o de `periodoId = year * 10 + term`:
+
+- **Primer periodo (`term = 1`, meses `1..6`):** `Enero - Junio <año>` (`id = <año>1`, ej. `20261`, `20271`)
+  - **Entrega 1 (Primer reporte):** Enero – Febrero (`months: [1, 2]`)
+  - **Entrega 2 (Segundo reporte):** Marzo – Abril (`months: [3, 4]`)
+  - **Entrega 3 (Tercer reporte):** Mayo – Junio (`months: [5, 6]`, nota de elaboración de informe final en Junio)
+  - **Entrega 4 (Cuarto reporte / Informe final):** Junio (`months: [6]`)
+- **Segundo periodo (`term = 2`, meses `7..12`):** `Julio - Diciembre <año>` (`id = <año>2`, ej. `20262`, `20272`)
+  - **Entrega 1 (Primer reporte):** Julio – Agosto (`months: [7, 8]`)
+  - **Entrega 2 (Segundo reporte):** Septiembre – Octubre (`months: [9, 10]`)
+  - **Entrega 3 (Tercer reporte):** Noviembre – Diciembre (`months: [11, 12]`, nota de elaboración de informe final en Diciembre)
+  - **Entrega 4 (Cuarto reporte / Informe final):** Diciembre (`months: [12]`)
+
+### Sobreescritura de fechas y etiquetas por configuración
+
+`configureAcademicPeriodOverrides(overrides, persist?)` permite ajustar fechas de inicio/cierre, etiquetas de periodo o ventanas de cualquiera de las 4 entregas (`reports[1..4]`) desde datos de configuración/API sin recompilar:
+
+```ts
+configureAcademicPeriodOverrides({
+  20262: {
+    reports: {
+      1: { elaborationWindowLabel: 'Elaboración y entrega: 15 Jul – 31 Ago 2026' },
+    },
+  },
+})
+```
+
+### Funciones clave exportadas
+- `buildAcademicPeriod(year, term, override?)`
+- `resolveAcademicPeriodById(periodoId, now?, override?)` *(compatible con IDs legados `1` y `2`)*
+- `resolveAcademicPeriodReports(periodoId, override?)`
+- `getReportWindowForEntrega(periodoId, entregaNumero, override?)`
+- `getEntregaOptionsForPeriodo(periodoId)` · `getMonthOptionsForPeriodo(periodoId, entregaNumero?)`
+- `useAcademicPeriod()` *(vigila cambios de fecha/semestre y expone `currentPeriod`, `currentReport`, `nextPeriod`, `currentStatus`)*
+
+---
+
+## 3. Mapa Completo de Rutas SPA
 
 Todas las rutas bajo `/` pasan por `MainLayout.vue` y requieren sesión activa (`meta.requiresAuth: true`).
 
-| Ruta | Nombre | Vista (lazy-loaded) | Rol |
-| :--- | :--- | :--- | :--- |
-| `/login` | `login` | `LoginView.vue` | Público |
-| `/session` | `session` | `SessionView.vue` | Autenticado |
-| `/compliance` | `compliance-dashboard` | `ComplianceView.vue` | Tutor / Admin |
-| `/compliance/plan-trabajo/:deliverableId` | `compliance-plan-trabajo` | `PlanTrabajoView.vue` | Tutor / Admin (lectura) |
-| `/compliance/diagnostico-inicial/:deliverableId` | `compliance-diagnostico-inicial` | `DiagnosticoInicialView.vue` | Tutor / Admin (lectura) |
-| `/compliance/anexo-14/:deliverableId` | `compliance-anexo-14` | `Anexo14View.vue` | Tutor / Admin (lectura) |
-| `/compliance/anexo-15/:deliverableId` | `compliance-anexo-15` | `Anexo15View.vue` | Tutor / Admin (lectura) |
-| `/compliance/anexo-19a/:deliverableId` | `compliance-anexo-19a` | `Anexo19AView.vue` | Tutor / Admin (lectura) |
-| `/compliance/seguimiento-mensual/:deliverableId` | `compliance-seguimiento-mensual` | `SeguimientoMensualView.vue` | Tutor / Admin (lectura) |
-| `/compliance/seguimiento-final/:deliverableId` | `compliance-seguimiento-final` | `SeguimientoFinalView.vue` | Tutor / Admin (lectura) |
-| `/referrals` | `referrals` | `ReferralsView.vue` | Tutor / Admin |
-| `/metrics` | `metrics-dashboard` | `MetricsView.vue` | Tutor / Admin |
-| `/metrics/reporte-semestral/:periodoId?` | `metrics-reporte-semestral` | `ReporteSemestralCoordinadorView.vue` | Admin |
-| `/metrics/matriz-control/:periodoId?` | `metrics-matriz-control` | `MatrizControlCoordinacionView.vue` | Admin |
+| Ruta | Nombre | Vista (lazy-loaded) | Query opcional | Rol |
+| :--- | :--- | :--- | :--- | :--- |
+| `/login` | `login` | `LoginView.vue` | — | Público |
+| `/session` | `session` | `SessionView.vue` | — | Autenticado |
+| `/compliance` | `compliance-dashboard` | `ComplianceView.vue` | — | Tutor / Admin |
+| `/compliance/plan-trabajo/:deliverableId` | `compliance-plan-trabajo` | `PlanTrabajoView.vue` | `entrega` | Tutor / Admin (lectura) |
+| `/compliance/diagnostico-inicial/:deliverableId` | `compliance-diagnostico-inicial` | `DiagnosticoInicialView.vue` | `entrega` | Tutor / Admin (lectura) |
+| `/compliance/anexo-14/:deliverableId` | `compliance-anexo-14` | `Anexo14View.vue` | `entrega` | Tutor / Admin (lectura) |
+| `/compliance/anexo-15/:deliverableId` | `compliance-anexo-15` | `Anexo15View.vue` | `entrega` | Tutor / Admin (lectura) |
+| `/compliance/anexo-19a/:deliverableId` | `compliance-anexo-19a` | `Anexo19AView.vue` | `entrega` | Tutor / Admin (lectura) |
+| `/compliance/seguimiento-mensual/:deliverableId` | `compliance-seguimiento-mensual` | `SeguimientoMensualView.vue` | `entrega`, `tabKey` | Tutor / Admin (lectura) |
+| `/compliance/seguimiento-final/:deliverableId` | `compliance-seguimiento-final` | `SeguimientoFinalView.vue` | `entrega`, `tabKey` | Tutor / Admin (lectura) |
+| `/referrals` | `referrals` | `ReferralsView.vue` | — | Tutor / Admin |
+| `/metrics` | `metrics-dashboard` | `MetricsView.vue` | — | Tutor / Admin |
+| `/metrics/reporte-semestral/:periodoId?` | `metrics-reporte-semestral` | `ReporteSemestralCoordinadorView.vue` | — | Admin |
+| `/metrics/matriz-control/:periodoId?` | `metrics-matriz-control` | `MatrizControlCoordinacionView.vue` | — | Admin |
 
 ---
 
-## 3. Principio de Flujo: Formularios en Sistema (Sin Subida de Archivos)
+## 4. Vista Previa, Exportación Oficial y Patrones UI Globales
 
-- **Antes (flujo legado eliminado):** Compliance exigía subir archivos genéricos y Metrics dependía de cargar `.xls`.
-- **Actual:**
-  - Los 7 entregables del tutor y los 2 libros de coordinación se capturan **100% en formularios estructurados dedicados**, pre-rellenados desde BD (`prefilledData`).
-  - El seguimiento de reprobación por unidad (unidades `I` a `VIII`) se captura y persiste directo en `MetricsView.vue` vía `UnitFailureTrackingPanel.vue` sin requerir carga de `.xls`.
-  - La salida documental ocurre al revés: **sistema → plantilla oficial** (vista previa PDF/XLSX + exportación `.docx`/`.xlsx` respetando celdas combinadas, estilos y fórmulas).
-
----
-
-## 4. Patrón de Vista Previa y Exportación
-
-Todas las vistas dedicadas implementan:
-1. **Botón `Vista previa`** → abre `UiDialog` con selector `PDF` / `XLSX` (`previewDeliverableTemplate` o `previewWorkbook`).
-   - Si el backend devuelve URL/contenido renderizado (`previewUrlOrContent`), se incrusta en `<iframe>`.
-   - Mientras backend no expone el renderizador, muestra el JSON estructurado exacto de la pestaña/formato (`<pre>`) para depuración del contrato.
-2. **Botón `Exportar .docx` / `Exportar .xlsx`** → consume endpoint con `responseType: 'blob'` y dispara descarga con nombre institucional. Si backend devuelve `404`/`0`, informa claramente sin romper la UI.
-
----
-
-## 5. Correcciones Técnicas Globales Aplicadas
-
-| Problema detectado | Causa raíz | Solución aplicada en todas las vistas |
-| :--- | :--- | :--- |
-| Desaparición de tabla al editar números (detectado en `Anexo15View.vue`) | `v-model` en `<input type="number">` en Vue 3 convierte a `number`; helpers con `.trim()` lanzaban `TypeError` durante render | Uso de `:value` + `@input` + helper `toText(raw)` (`String(raw ?? '').trim()`). Ninguna tabla depende de `v-if` frágil al editar |
-| Números cortados o tapados por flechas nativas en celdas compactas | Spinners nativos del navegador sobre celdas de 60–84px | `appearance: textfield; -moz-appearance: textfield;` + `::-webkit-inner-spin-button / ::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }` + `min-width: 64–68px` y `font-variant-numeric: tabular-nums` |
-| Pérdida accidental de cambios en libros multi-pestaña | Cambio de pestaña o navegación sin aviso | Estado `isTabDirty`, confirmación al cambiar pestaña (`switchTab`) y `onBeforeRouteLeave` |
-| Doble envío por clics repetidos | Reentrancia en botones de guardado/exportación | Guards booleanos (`isSaving`, `isPreviewing`, `isExporting`, `isFinalizing`) ligados a `:loading` y `:disabled` |
-| Búsqueda sensible a acentos | Comparación directa `.toLowerCase()` | Normalización `NFD` (`normalize('NFD').replace(/[\u0300-\u036f]/g, '')`) en Referrals y Metrics |
+- **Exportación rellenada desde plantilla oficial:** cuando backend aún no responde `/export`, `templateFiller.ts` (`jszip`) inyecta los datos capturados directamente sobre el `.docx`/`.xlsx` en `frontend/public/templates/`, conservando estilos, bordes, celdas combinadas y fórmulas.
+- **Nombre de archivo estandarizado (`buildOfficialDownloadFileName`):**
+  `<Título del formato>_<Periodo>_<Año>_<ClaveMaestro>_Entrega<N>[_<tabKey>].<ext>`
+  Ejemplo: `Anexo 14 — Trayectoria Académica_Julio-Diciembre_2026_D0001_Entrega2.docx`.
+- **Resiliencia UI en tablas y formularios:**
+  - Inputs numéricos con `:value` + `@input` + `toText()` (tablas siempre visibles al editar) y spinners ocultos (`appearance: textfield`).
+  - Guards `useUnsavedChangesGuard` (`beforeunload` + `onBeforeRouteLeave`) y `switchTab` con confirmación.
+  - Botones mutativos con guards `isSaving` / `isExporting` / `isFinalizing`.

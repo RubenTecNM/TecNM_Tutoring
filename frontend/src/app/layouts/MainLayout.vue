@@ -12,7 +12,7 @@ import { useAcademicPeriod } from '../../shared/utils/academicPeriod'
 import { headerNavigation, mainLayoutConfig, sidebarNavigation } from './mainLayout.config'
 
 const { dark } = useTheme()
-const { currentPeriod, nextPeriod, currentStatus, isClosingSoon } = useAcademicPeriod()
+const { currentPeriod, currentReport, nextPeriod, currentStatus, isClosingSoon } = useAcademicPeriod()
 const { unreadReferralsCount, refreshUnreadCount, clearUnreadCount } = useReferralNotifications()
 const currentUser = ref<UserResponse | null>(null)
 const isAdmin = computed(() => currentUser.value?.role === 'Admin')
@@ -91,6 +91,7 @@ onMounted(async () => {
       <div class="period-pill" :class="{ closing: isClosingSoon }">
         <span class="period-current">
           Periodo actual: <strong>{{ currentPeriod.label }}</strong>
+          · {{ currentReport.reportLabel }} ({{ currentReport.bimesterLabel }})
         </span>
         <span class="period-meta">
           <template v-if="currentStatus.daysRemaining === 0">Último día del periodo</template>

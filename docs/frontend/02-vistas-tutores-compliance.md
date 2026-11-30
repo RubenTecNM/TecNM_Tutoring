@@ -1,100 +1,63 @@
-# 02 — Vistas de Tutores (Módulo Compliance)
+# 02 — Vistas de Tutores y Reglas de Entregas (Módulo Compliance)
 
-El dashboard [`ComplianceView.vue`](../../frontend/src/modules/compliance/views/ComplianceView.vue) despacha cada tarea en `openTaskForm()` a su vista dedicada según `task.formatKey`. Ninguno de los 7 formatos usa ya el modal genérico.
-
----
-
-## 1. Catálogo de Vistas Individuales (5 Formatos)
-
-### 1.1 `PlanTrabajo` — Plan de Trabajo de Tutorías
-- **Vista:** [`PlanTrabajoView.vue`](../../frontend/src/modules/compliance/views/PlanTrabajoView.vue) · **Ruta:** `/compliance/plan-trabajo/:deliverableId`
-- **Plantilla:** `FORMATO PLAN DE TRABAJO TUTORIAS ene-junio-26.docx`
-- **Estructura:**
-  - Encabezado pre-rellenado: periodo/semestre, grupo/semestre, carrera, turno (`Matutino`/`Vespertino`) y objetivo general del curso.
-  - Tabla fija de **16 sesiones semanales** (`Sesión 1` a `Sesión 16`): rango de fechas, título, objetivo y actividades estratégicas.
-  - Bloque explícito de **actividades mensuales normativas** + confirmación y notas.
-  - Firma provisional del tutor (ver §3).
-
-### 1.2 `DiagnosticoInicial` — Análisis del Diagnóstico Inicial
-- **Vista:** [`DiagnosticoInicialView.vue`](../../frontend/src/modules/compliance/views/DiagnosticoInicialView.vue) · **Ruta:** `/compliance/diagnostico-inicial/:deliverableId`
-- **Plantilla:** `DIAGNOSTICO-INICIAL TUTORIAS - FJ-26.xlsx` · **Hoja:** `informe_del_diagnostico`
-- **Estructura:**
-  - Encabezado institucional: Tutor, Fecha, Grupo, Turno, Período.
-  - **4 preguntas estructuradas:**
-    1. Total de alumnos recibidos (`>= 0`).
-    2. Cantidad de desertores (`>= 0`) + descripción de motivos.
-    3. Aprobados (`>= 0`) y reprobados (`>= 0`) con porcentajes en vivo.
-    4. Características generales del grupo.
-- **Validaciones:** enteros `>= 0`; desertores `<= total`; `aprobados + reprobados <= total`.
-
-### 1.3 `Anexo14` — Seguimiento de la Trayectoria Académica
-- **Vista:** [`Anexo14View.vue`](../../frontend/src/modules/compliance/views/Anexo14View.vue) · **Ruta:** `/compliance/anexo-14/:deliverableId`
-- **Plantilla:** `Anexo 14.docx`
-- **Estructura:**
-  - Encabezado: Instituto, Carrera, Semestre, Mes, Tutor, Grupo, Aula, Evaluación parcial.
-  - Matriz dinámica de estudiantes (`No. Control`, `Nombre`) × **6 asignaturas** (nombres editables) × **7 códigos de incidencia** (`1`–`7`, selección múltiple vía botones pill).
-  - Conteo de sesiones individuales y grupales (`>= 0`), observaciones, fecha, firma del tutor y nombre de coordinador.
-
-### 1.4 `Anexo15` — Registro para Desempeño Académico
-- **Vista:** [`Anexo15View.vue`](../../frontend/src/modules/compliance/views/Anexo15View.vue) · **Ruta:** `/compliance/anexo-15/:deliverableId`
-- **Plantilla:** `Anexo 15.docx`
-- **Estructura:**
-  - Encabezado: Semestre, Estudiante (`No. Control` + nombre).
-  - Tabla de **7 asignaturas** × **8 temas (`I` a `VIII`)** + `Observaciones`.
-  - Instrucciones oficiales y nota de apoyo con tutor o Coordinador de Tutorías.
-- **Reglas de alerta:**
-  - Calificación `0–100`; `< 70` resaltada en tinta/fondo rojo (`.failing`).
-  - Más de 1 tema reprobado (`> 1`) en una asignatura activa fila en alerta (`.row-alert`) y badge `Foco de alerta`.
-- **Correcciones aplicadas:**
-  - Eliminado `TypeError` (`raw.trim is not a function`) cambiando `v-model` numérico por `:value` + `@input` + `toText()`.
-  - Ocultados spinners nativos y ampliadas celdas `.col-topic` (`min-width: 84px`) y `.grade-input` (`min-width: 68px`) para 2–3 dígitos/decimales legibles.
-
-### 1.5 `Anexo19AMensual` — Reporte Mensual del Tutor
-- **Vista:** [`Anexo19AView.vue`](../../frontend/src/modules/compliance/views/Anexo19AView.vue) · **Ruta:** `/compliance/anexo-19a/:deliverableId`
-- **Plantilla:** `Anexo 19-A.docx`
-- **Estructura:**
-  - Encabezado: Instituto, Nombre del Tutor, Fecha, Programa educativo, Grupo, Hora.
-  - Tabla fija de **25 estudiantes** (`1`–`25`): Nombre, Tutoría Grupal, Tutoría Individual, Canalizados y Área canalizada (`Psicología`, `Trabajo Social`, `Enfermería`, `Tutorías`, `Académico`, `Desempeño`).
-  - Fila de totales calculados en vivo, instructivo oficial, observaciones, fecha de entrega y firmas (Tutor, Coordinador, Jefe de Departamento).
+El dashboard [`ComplianceView.vue`](../../frontend/src/modules/compliance/views/ComplianceView.vue) organiza la operación del tutor en **4 entregas bimestrales secuenciales** definidas en [`deliverySchedule.ts`](../../frontend/src/modules/compliance/utils/deliverySchedule.ts) y abre cada entregable en su vista dedicada propagando `entregaNumero`, `tabKey`, bimestre y periodo de elaboración y entrega.
 
 ---
 
-## 2. Libros Multi-Pestaña con Persistencia Independiente (2 Formatos)
+## 1. Agrupación y Orden Definitivo de las 4 Entregas
 
-Ambos libros comparten encabezado pre-rellenado, guardan por pestaña (`tabKey`), muestran progreso de pestañas guardadas y bloquean pérdida de cambios (`isTabDirty` + `switchTab` + `onBeforeRouteLeave`).
-
-### 2.1 `SeguimientoMensual` — 6 Pestañas
-- **Vista:** [`SeguimientoMensualView.vue`](../../frontend/src/modules/compliance/views/SeguimientoMensualView.vue) · **Ruta:** `/compliance/seguimiento-mensual/:deliverableId`
-- **Plantilla:** `Anexos Seguimiento de Tutorías-MENSUAL-FJ-26.xlsx`
-
-| # | `tabKey` / `sheet_key` | Nombre exacto hoja Excel | Captura y reglas clave |
-| :-: | :--- | :--- | :--- |
-| 1 | `anexo_14_trayectoria_academica` | `'ANEXO 14 Trayectoria Academica'` | Incidencias 1–7 por alumno + notas y observaciones |
-| 2 | `anexo_15_desempeno_acad` | `'ANEXO 15 desempeño acad '` *(espacio final)* | 7 asignaturas × temas I–VIII (`0–100`, `< 70` rojo, alerta `> 1` tema) |
-| 3 | `seguimiento_ind_reprob` | `'SEGUIMIENTO IND. REPROB.'` | Inscritos, reprobados (`<= inscritos`), `%` en vivo (rojo `> 30%`), unidades y acción preventiva |
-| 4 | `anexo_19a_mensual_tutor` | `'Anexo 19A Mensual del tutor'` | Atención grupal/individual, canalizados y área + observaciones |
-| 5 | `seguimiento_individual` | `'SEGUIMIENTO INDIVIDUAL'` | Bitácora por alumno, fecha, motivo, acuerdos y flag canalizado |
-| 6 | `lista_asistencia` | `'LISTA DE ASISTENCIA'` | 4 sesiones (`S1`–`S4`) con `%` asistencia calculado en vivo |
-
-### 2.2 `SeguimientoFinal` — 4 Pestañas
-- **Vista:** [`SeguimientoFinalView.vue`](../../frontend/src/modules/compliance/views/SeguimientoFinalView.vue) · **Ruta:** `/compliance/seguimiento-final/:deliverableId`
-- **Plantilla:** `Anexos Seguimiento de Tutorías-FINAL- FJ-26.xlsx`
-
-| # | `tabKey` / `sheet_key` | Nombre exacto hoja Excel | Captura y reglas clave |
-| :-: | :--- | :--- | :--- |
-| 1 | `anexo_19_reporte_semestral` | `'Anexo 19 Reporte Semestral'` | Estudiantes, atención grupal/individual, canalizados, área, totales, instructivo, observaciones y firmas |
-| 2 | `informe_final_tutores` | `'informe final de tutores'` | 6 preguntas oficiales: actividades, deserción y motivos, total/aprobados/reprobados (validación suma `<= total`), tabla de causas por materia, metas y retroalimentación |
-| 3 | `resultados_indice_reprob` | `'RESULTADOS DE INDICE DE REPROB.'` | Materia, docente, unidades `I–VIII` (`0–100%`, rojo `> 30%`), promedio por materia, `PROMEDIO FINAL DE REPROB.` y comentarios |
-| 4 | `caracteristicas_gpo` | `'CARACTERISTICAS DEL GPO.'` | Descripción principal del grupo + fortalezas, áreas de oportunidad y recomendaciones |
+| Entrega | Reporte | Bimestre (`Ene–Jun` / `Jul–Dic`) | Formatos en orden estricto | Obligatorios / Opcional |
+| :---: | :--- | :--- | :--- | :---: |
+| **1** | Primer reporte | Enero – Febrero / Julio – Agosto | 1. Plan de Trabajo (`PlanTrabajo`)<br>2. Informe Diagnóstico (`DiagnosticoInicial`)<br>3. Anexo 14 (`Anexo14`)<br>4. Anexo 15 (`Anexo15` — **opcional**)<br>5. Anexo 19-A (`Anexo19AMensual`)<br>6. Lista de asistencia (`SeguimientoMensual`, hoja `lista_asistencia`) | 5 oblig. + 1 opc. |
+| **2** | Segundo reporte | Marzo – Abril / Septiembre – Octubre | 1. Anexo 14 (`Anexo14`)<br>2. Anexo 15 (`Anexo15` — **opcional**)<br>3. Anexo 19-A (`Anexo19AMensual`)<br>4. Índice de reprobación (`SeguimientoMensual`, hoja `seguimiento_ind_reprob`)<br>5. Lista de asistencia (`SeguimientoMensual`, hoja `lista_asistencia`) | 4 oblig. + 1 opc. |
+| **3** | Tercer reporte | Mayo – Junio / Noviembre – Diciembre *(elaboración de informe final en Junio / Diciembre)* | 1. Anexo 14 (`Anexo14`)<br>2. Anexo 15 (`Anexo15` — **opcional**)<br>3. Anexo 19-A (`Anexo19AMensual`)<br>4. Índice de reprobación (`SeguimientoMensual`, hoja `seguimiento_ind_reprob`)<br>5. Lista de asistencia (`SeguimientoMensual`, hoja `lista_asistencia`) | 4 oblig. + 1 opc. |
+| **4** | Cuarto reporte / Informe final | Junio / Diciembre (cierre de periodo) | 1. Características de grupo (`SeguimientoFinal`, hoja `caracteristicas_gpo`)<br>2. Índice de reprobación (`SeguimientoFinal`, hoja `resultados_indice_reprob`)<br>3. Anexo 19 Reporte semestral (`SeguimientoFinal`, hoja `anexo_19_reporte_semestral`)<br>4. Informe final de tutores (`SeguimientoFinal`, hoja `informe_final_tutores`, con evidencia fotográfica) | 4 oblig. |
 
 ---
 
-## 3. Manejo Provisional de Firma del Tutor
+## 2. Reglas de Bloqueo Secuencial y Anexo 15 Opcional
 
-Implementado de forma uniforme en `PlanTrabajo`, `Anexo14`, `Anexo19A`, `SeguimientoMensual` y `SeguimientoFinal`:
+1. **Candado secuencial (`computeDeliveryGroups` / `getTaskLockState`):**
+   - Mientras falte por enviar (`status !== 'OnTime' && status !== 'Late'`) cualquier formato **obligatorio** de la entrega `N`, la entrega `N+1` (y posteriores) permanece bloqueada.
+   - En UI (`ComplianceView.vue`): el bloque muestra badge `Bloqueada`, lista exacta de formatos obligatorios faltantes en `Entrega N-1` y botón `Bloqueada` deshabilitado.
+   - En vistas dedicadas (`DeliveryContextBanner.vue` + `complianceApi.getDeliverableLockReason`): si un tutor intenta abrir directamente por URL un formato de una entrega bloqueada, la vista entra en modo solo lectura (`isReadOnly = true`) y muestra el aviso de bloqueo.
+   - En capa API (`complianceApi.saveDeliverableForm`): rechaza con `409 DELIVERY_LOCKED` cualquier intento de guardado/envío sobre una entrega bloqueada.
+2. **Anexo 15 opcional (`opcional: true`):**
+   - Muestra badge `Opcional` y aviso explícito tanto en el bloque de entrega como en `DeliveryContextBanner.vue`:
+     > *"Opcional: solo se proporciona a estudiantes cuando no conocen sus evaluaciones; su omisión no bloquea el cumplimiento de la entrega ni el avance al siguiente bimestre."*
+   - Excluido del conteo de pendientes obligatorios, del candado secuencial y del umbral del 90% de Coordinación.
 
-- **Modalidad por defecto (`name_confirmation`):** checkbox de confirmación vinculada al nombre autenticado del tutor (`header.tutorName`) que sella fecha/hora local (`tutorSignedAt`, formato `es-MX`). Requerida para entregar (`submit: true`).
-- **Extensible sin cambios de contrato:**
-  - `canvas`: lienzo HTML5 (`340×110`, eventos `pointer*`) que serializa a `signatureDataUrl` (`image/png` Base64).
-  - `image`: carga de archivo de firma con validación estricta `PNG/JPG/WEBP` (`415`) y máximo `2 MB` (`413`).
-- **Payload unificado:** `{ tutorName, confirmed, signedAt, mode, dataUrl }`.
+---
+
+## 3. Propagación de Contexto (`DeliveryContextBanner` y `deliveryContext`)
+
+Todas las 7 vistas dedicadas y `FormatDocumentPreview.vue` reciben y muestran `DeliveryContextMetadata`:
+
+- `entregaNumero`: `1 | 2 | 3 | 4`
+- `deliveryLabel`: `'Primera entrega' | 'Segunda entrega' | 'Tercera entrega' | 'Cuarta entrega'`
+- `reportLabel`: `'Primer reporte' | 'Segundo reporte' | 'Tercer reporte' | 'Cuarto reporte / Informe final'`
+- `bimesterLabel` y `elaborationWindowLabel` (resueltos dinámicamente para el año/periodo)
+- `finalReportNote` (en entregas 3 y 4)
+- `opcional` y `optionalNote` (en Anexo 15)
+
+Al guardar borrador o entregar (`saveDeliverableForm`), `deliveryContext` se envía tanto en la raíz del request como dentro de `formPayload.deliveryContext`.
+
+---
+
+## 4. Catálogo de las 7 Vistas Dedicadas
+
+1. **`PlanTrabajoView.vue`** (`/compliance/plan-trabajo/:deliverableId`) — 16 sesiones semanales con fechas parametrizadas según el año/semestre del periodo, actividades mensuales normativas y firma del tutor.
+2. **`DiagnosticoInicialView.vue`** (`/compliance/diagnostico-inicial/:deliverableId`) — 4 preguntas estructuradas con validaciones de consistencia (`desertores <= total`, `aprobados + reprobados <= total`).
+3. **`Anexo14View.vue`** (`/compliance/anexo-14/:deliverableId`) — Matriz de estudiantes × 6 asignaturas × incidencias `1–7`; selector de meses derivado dinámicamente del periodo (`Ene–Jun` o `Jul–Dic`).
+4. **`Anexo15View.vue`** (`/compliance/anexo-15/:deliverableId`) — 7 asignaturas × temas `I–VIII` (`0–100`, `< 70` en rojo, alerta `> 1` tema reprobado); marcado explícitamente como `opcional: true`.
+5. **`Anexo19AView.vue`** (`/compliance/anexo-19a/:deliverableId`) — 25 estudiantes, atención grupal/individual, canalizaciones y área de apoyo (alimenta gráficas de Métricas).
+6. **`SeguimientoMensualView.vue`** (`/compliance/seguimiento-mensual/:deliverableId`) — 6 pestañas independientes (`anexo_14_trayectoria_academica`, `anexo_15_desempeno_acad`, `seguimiento_ind_reprob`, `anexo_19a_mensual_tutor`, `seguimiento_individual`, `lista_asistencia`). Selecciona automáticamente la hoja indicada por `?tabKey=` o `task.defaultTabKey`.
+7. **`SeguimientoFinalView.vue`** (`/compliance/seguimiento-final/:deliverableId`) — 4 pestañas ordenadas conforme a Entrega 4 (`caracteristicas_gpo`, `resultados_indice_reprob`, `anexo_19_reporte_semestral`, `informe_final_tutores`) + carga de evidencia fotográfica (JPG/PNG/WEBP, máx. 5 MB, hasta 10 imágenes). Selecciona automáticamente la hoja indicada por `?tabKey=` o `task.defaultTabKey`.
+
+---
+
+## 5. Supervisión de Coordinación en `ComplianceView.vue` (`Admin`)
+
+- Filtros por **Periodo semestral**, **Entrega / Reporte (`1..4`)**, **Mes**, **Estado**, **Formato** y búsqueda de docente.
+- **Archivos y Anexos Oficiales de Tutoría:** muestra badges de entregas (`E1`–`E4`), indicador `Opcional` en Anexo 15, conteo de tutores actualizados y panel `Ver detalles` con todos los tutores activos para inspeccionar modificaciones, previsualizar y descargar el formato llenado.
+- **Lista de Docentes Tutores:** muestra pendientes obligatorios y diálogo de detalle con columna `Entrega / Bimestre`.

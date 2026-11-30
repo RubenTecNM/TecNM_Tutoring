@@ -17,13 +17,14 @@ import { sanitizePreviewUrl } from '../../../shared/utils/safePreviewUrl'
 import {
   getCurrentAcademicPeriod,
   getPeriodLabel,
-  isSecondTerm,
+  resolveAcademicPeriodById,
 } from '../../../shared/utils/academicPeriod'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi } from '../api/complianceApi'
+import { resolveTaskDeliveryContext } from '../utils/deliverySchedule'
 import { buildOfficialDownloadFileName } from '../utils/templateCatalog'
-import { DeliverableStatusBadge } from '../components'
+import { DeliverableStatusBadge, DeliveryContextBanner } from '../components'
 import type {
   DeliverableTask,
   PlanTrabajoPayload,
@@ -85,49 +86,50 @@ const SIGNATURE_MODE_OPTIONS: { value: PlanTrabajoSignatureMode; label: string }
   { value: 'image', label: 'Cargar imagen de firma (PNG/JPG)' },
 ]
 
-const DEFAULT_DATES_ENE_JUN_2026 = [
-  'Del 2-6 de febrero 2026',
-  'Del 9-13 de febrero 2026',
-  'Del 16-20 de febrero 2026',
-  'Del 23-27 de febrero 2026',
-  'Del 2-6 de marzo 2026',
-  'Del 9-13 de marzo 2026',
-  'Del 16-20 de marzo 2026',
-  'Del 23-27 de marzo 2026',
-  'Del 13-17 de abril 2026',
-  'Del 20-24 de abril 2026',
-  'Del 27 abril - 1 mayo 2026',
-  'Del 4-8 de mayo 2026',
-  'Del 11-15 de mayo 2026',
-  'Del 18-22 de mayo 2026',
-  'Del 25-29 de mayo 2026',
-  'Del 1-5 de junio 2026',
+const DEFAULT_DATES_TERM1 = [
+  'Del 2-6 de febrero',
+  'Del 9-13 de febrero',
+  'Del 16-20 de febrero',
+  'Del 23-27 de febrero',
+  'Del 2-6 de marzo',
+  'Del 9-13 de marzo',
+  'Del 16-20 de marzo',
+  'Del 23-27 de marzo',
+  'Del 13-17 de abril',
+  'Del 20-24 de abril',
+  'Del 27 abril - 1 mayo',
+  'Del 4-8 de mayo',
+  'Del 11-15 de mayo',
+  'Del 18-22 de mayo',
+  'Del 25-29 de mayo',
+  'Del 1-5 de junio',
 ]
 
-const DEFAULT_DATES_AGO_DIC_2026 = [
-  'Del 17-21 de agosto 2026',
-  'Del 24-28 de agosto 2026',
-  'Del 31 agosto - 4 septiembre 2026',
-  'Del 7-11 de septiembre 2026',
-  'Del 14-18 de septiembre 2026',
-  'Del 21-25 de septiembre 2026',
-  'Del 28 septiembre - 2 octubre 2026',
-  'Del 5-9 de octubre 2026',
-  'Del 12-16 de octubre 2026',
-  'Del 19-23 de octubre 2026',
-  'Del 26-30 de octubre 2026',
-  'Del 2-6 de noviembre 2026',
-  'Del 9-13 de noviembre 2026',
-  'Del 16-20 de noviembre 2026',
-  'Del 23-27 de noviembre 2026',
-  'Del 30 noviembre - 4 diciembre 2026',
+const DEFAULT_DATES_TERM2 = [
+  'Del 17-21 de agosto',
+  'Del 24-28 de agosto',
+  'Del 31 agosto - 4 septiembre',
+  'Del 7-11 de septiembre',
+  'Del 14-18 de septiembre',
+  'Del 21-25 de septiembre',
+  'Del 28 septiembre - 2 octubre',
+  'Del 5-9 de octubre',
+  'Del 12-16 de octubre',
+  'Del 19-23 de octubre',
+  'Del 26-30 de octubre',
+  'Del 2-6 de noviembre',
+  'Del 9-13 de noviembre',
+  'Del 16-20 de noviembre',
+  'Del 23-27 de noviembre',
+  'Del 30 noviembre - 4 diciembre',
 ]
 
 function buildDefaultSessions(periodoId: number): PlanTrabajoSession[] {
-  const dates = isSecondTerm(periodoId) ? DEFAULT_DATES_AGO_DIC_2026 : DEFAULT_DATES_ENE_JUN_2026
+  const period = resolveAcademicPeriodById(periodoId)
+  const dates = period.term === 2 ? DEFAULT_DATES_TERM2 : DEFAULT_DATES_TERM1
   return Array.from({ length: 16 }, (_, idx) => ({
     sessionNumber: idx + 1,
-    dateRange: dates[idx] ?? `Semana ${idx + 1}`,
+    dateRange: dates[idx] ? `${dates[idx]} ${period.year}` : `Semana ${idx + 1}`,
     title: '',
     objective: '',
     strategicActivities: '',
@@ -140,7 +142,7 @@ const form = ref<PlanTrabajoPayload>({
   career: 'Ingeniería en Sistemas Computacionales',
   shift: 'Matutino',
   generalObjective: '',
-  sessions: buildDefaultSessions(1),
+  sessions: buildDefaultSessions(getCurrentAcademicPeriod().id),
   monthlyActivitiesConfirmed: true,
   monthlyActivitiesNotes: '',
   tutorName: '',
@@ -149,7 +151,8 @@ const form = ref<PlanTrabajoPayload>({
   signatureDataUrl: undefined,
 })
 
-const isReadOnly = computed(() => currentUser.value?.role === 'Admin')
+const deliveryLockReason = ref('')
+const isReadOnly = computed(() => currentUser.value?.role === 'Admin' || Boolean(deliveryLockReason.value))
 
 const completedSessionsCount = computed(() =>
   form.value.sessions.filter(
@@ -207,6 +210,7 @@ async function loadPlanTrabajo(): Promise<void> {
     const deliverableId = String(route.params.deliverableId ?? '')
     const loaded = await complianceApi.getDeliverableForm(deliverableId)
     task.value = loaded
+    deliveryLockReason.value = await complianceApi.getDeliverableLockReason(loaded, currentUser.value?.role)
     hydrateForm(loaded, currentUser.value)
   } catch (error) {
     errorMessage.value = normalizeApiError(error).message
@@ -250,8 +254,10 @@ async function handleSave(submit: boolean): Promise<void> {
   successMessage.value = ''
 
   try {
+    const deliveryContext = resolveTaskDeliveryContext(task.value)
     const updated = await complianceApi.saveDeliverableForm(task.value.id, {
-      formPayload: { ...form.value },
+      formPayload: { ...form.value, deliveryContext },
+      deliveryContext,
       submit,
     })
     task.value = updated
@@ -385,6 +391,8 @@ async function handleExport(): Promise<void> {
       task.value.formatKey,
       task.value.periodoId,
       task.value.docenteClave,
+      undefined,
+      task.value.entregaNumero,
     )
     document.body.appendChild(link)
     link.click()
@@ -469,6 +477,8 @@ onMounted(() => {
     <UiAlert v-if="errorMessage" tone="danger" title="Aviso">
       <UiText>{{ errorMessage }}</UiText>
     </UiAlert>
+
+    <DeliveryContextBanner v-if="task && !isLoading" :task="task" :lock-reason="deliveryLockReason" />
 
     <UiAlert v-if="isLoading" tone="info" title="Cargando Plan de Trabajo..." />
 

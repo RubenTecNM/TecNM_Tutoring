@@ -4,8 +4,10 @@ import { UiCard, UiField } from '../../../shared/components'
 import {
   getAvailableAcademicPeriods,
   getCurrentAcademicPeriod,
+  getEntregaOptionsForPeriodo,
   getMonthOptionsForPeriodo,
-  resolveAcademicPeriodById,
+  getMonthsForEntrega,
+  type EntregaNumero,
 } from '../../../shared/utils/academicPeriod'
 import type { ComplianceFilters, DeliverableStatus, FormatKey } from '../types/compliance'
 
@@ -29,7 +31,11 @@ const periodoOptions = computed(() =>
   props.availablePeriodos.map((p) => ({ value: String(p.id), label: p.label })),
 )
 
-const monthOptions = computed(() => getMonthOptionsForPeriodo(props.modelValue.periodoId))
+const entregaOptions = computed(() => getEntregaOptionsForPeriodo(props.modelValue.periodoId))
+
+const monthOptions = computed(() =>
+  getMonthOptionsForPeriodo(props.modelValue.periodoId, props.modelValue.entregaNumero),
+)
 
 const statusOptions = [
   { value: '', label: 'Todos los estados' },
@@ -40,18 +46,18 @@ const statusOptions = [
 
 const formatOptions: { value: FormatKey | ''; label: string }[] = [
   { value: '', label: 'Todos los formatos' },
-  { value: 'PlanTrabajo', label: 'Plan de trabajo del tutor' },
-  { value: 'DiagnosticoInicial', label: 'Informe del Diagnóstico' },
+  { value: 'PlanTrabajo', label: 'Plan de Trabajo' },
+  { value: 'DiagnosticoInicial', label: 'Informe Diagnóstico' },
   { value: 'Anexo14', label: 'Anexo 14 — Trayectoria Académica' },
-  { value: 'Anexo15', label: 'Anexo 15 — Desempeño Académico' },
+  { value: 'Anexo15', label: 'Anexo 15 — Desempeño Académico (Opcional)' },
   { value: 'Anexo19AMensual', label: 'Anexo 19-A — Reporte Mensual' },
-  { value: 'SeguimientoMensual', label: 'Seguimiento Mensual (6 hojas)' },
-  { value: 'SeguimientoFinal', label: 'Seguimiento Final (4 hojas)' },
+  { value: 'SeguimientoMensual', label: 'Seguimiento Mensual (Reprobación / Asistencia)' },
+  { value: 'SeguimientoFinal', label: 'Seguimiento Final (4ta entrega)' },
 ]
 
 function onPeriodoChange(val: string) {
   const newPeriodoId = Number(val) || getCurrentAcademicPeriod().id
-  const validMonthsForNewPeriodo = resolveAcademicPeriodById(newPeriodoId).reportingMonths
+  const validMonthsForNewPeriodo = getMonthsForEntrega(newPeriodoId, props.modelValue.entregaNumero)
 
   const isCurrentMonthValid =
     props.modelValue.month !== undefined && validMonthsForNewPeriodo.includes(props.modelValue.month)
@@ -59,6 +65,19 @@ function onPeriodoChange(val: string) {
   emit('update:modelValue', {
     ...props.modelValue,
     periodoId: newPeriodoId,
+    month: isCurrentMonthValid ? props.modelValue.month : undefined,
+  })
+}
+
+function onEntregaChange(val: string) {
+  const nextEntrega = val ? (Number(val) as EntregaNumero) : undefined
+  const validMonths = getMonthsForEntrega(props.modelValue.periodoId, nextEntrega)
+  const isCurrentMonthValid =
+    props.modelValue.month !== undefined && validMonths.includes(props.modelValue.month)
+
+  emit('update:modelValue', {
+    ...props.modelValue,
+    entregaNumero: nextEntrega,
     month: isCurrentMonthValid ? props.modelValue.month : undefined,
   })
 }
@@ -93,14 +112,22 @@ function onSearchChange(val: string) {
 </script>
 
 <template>
-  <UiCard title="Filtros de Búsqueda" description="Filtrar por periodo lectivo, mes, formato o estado">
+  <UiCard title="Filtros de Búsqueda" description="Filtrar por periodo semestral, entrega bimestral, mes, formato o estado">
     <div class="filters-grid">
       <UiField
         :model-value="String(modelValue.periodoId)"
-        label="Periodo escolar"
+        label="Periodo semestral"
         as="select"
         :options="periodoOptions"
         @update:model-value="onPeriodoChange"
+      />
+
+      <UiField
+        :model-value="modelValue.entregaNumero !== undefined ? String(modelValue.entregaNumero) : ''"
+        label="Entrega / Reporte"
+        as="select"
+        :options="entregaOptions"
+        @update:model-value="onEntregaChange"
       />
 
       <UiField
@@ -141,7 +168,7 @@ function onSearchChange(val: string) {
 <style scoped>
 .filters-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 1rem;
 }
 </style>

@@ -22,8 +22,9 @@ import { normalizeApiError } from '../../../shared/api/apiErrors'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi } from '../api/complianceApi'
+import { resolveTaskDeliveryContext } from '../utils/deliverySchedule'
 import { buildOfficialDownloadFileName } from '../utils/templateCatalog'
-import { DeliverableStatusBadge } from '../components'
+import { DeliverableStatusBadge, DeliveryContextBanner } from '../components'
 import type {
   Anexo14IncidenceCode,
   DeliverableTask,
@@ -209,7 +210,8 @@ const tabAttendanceRows = ref(
   })),
 )
 
-const isReadOnly = computed(() => currentUser.value?.role === 'Admin')
+const deliveryLockReason = ref('')
+const isReadOnly = computed(() => currentUser.value?.role === 'Admin' || Boolean(deliveryLockReason.value))
 const activeTabMeta = computed(() => TABS.find((t) => t.tabKey === activeTabKey.value) ?? TABS[0])
 
 function toText(raw: string | number | null | undefined): string {
@@ -367,8 +369,15 @@ async function loadWorkbook(): Promise<void> {
   try {
     currentUser.value = await me()
     const deliverableId = String(route.params.deliverableId ?? '')
-    const loaded = await complianceApi.getDeliverableForm(deliverableId, activeTabKey.value)
+    const queryTab = typeof route.query.tabKey === 'string' ? route.query.tabKey : undefined
+    const loaded = await complianceApi.getDeliverableForm(deliverableId, queryTab ?? activeTabKey.value)
     task.value = loaded
+    deliveryLockReason.value = await complianceApi.getDeliverableLockReason(loaded, currentUser.value?.role)
+
+    const requestedTab = queryTab ?? loaded.defaultTabKey ?? loaded.activeTabKey
+    if (requestedTab && TABS.some((t) => t.tabKey === requestedTab)) {
+      activeTabKey.value = requestedTab as SeguimientoMensualTabKey
+    }
 
     const pre = loaded.prefilledData ?? {}
     header.value = {
@@ -446,9 +455,11 @@ async function handleSaveTab(submit: boolean): Promise<void> {
   successMessage.value = ''
 
   try {
+    const deliveryContext = resolveTaskDeliveryContext(task.value)
     const updated = await complianceApi.saveDeliverableForm(task.value.id, {
       tabKey: activeTabKey.value,
-      formPayload: getTabPayload(activeTabKey.value),
+      formPayload: { ...getTabPayload(activeTabKey.value), deliveryContext },
+      deliveryContext,
       submit,
     })
     task.value = updated
@@ -585,6 +596,8 @@ async function handleExport(): Promise<void> {
       task.value.formatKey,
       task.value.periodoId,
       task.value.docenteClave,
+      activeTabKey.value,
+      task.value.entregaNumero,
     )
     document.body.appendChild(link)
     link.click()
@@ -648,6 +661,7 @@ onMounted(() => {
     <UiAlert v-if="isLoading" tone="info" title="Cargando libro de Seguimiento Mensual..." />
 
     <template v-else-if="task">
+      <DeliveryContextBanner :task="task" :lock-reason="deliveryLockReason" />
       <!-- Encabezado compartido -->
       <div class="wb-block">
         <UiCard title="Datos Generales del Libro Mensual" description="Pre-rellenado desde PostgreSQL para las 6 hojas del libro.">

@@ -1,7 +1,16 @@
 import { http } from '../../../shared/api/http'
 import { shouldFallbackToLocal } from '../../../shared/api/apiFallback'
-import { getCurrentAcademicPeriod, isSecondTerm } from '../../../shared/utils/academicPeriod'
-import type { PreviewFormat } from '../../compliance/types/compliance'
+import {
+  getCurrentAcademicPeriod,
+  getMonthName,
+  getMonthsForEntrega,
+  getShortMonthName,
+  isSecondTerm,
+  resolveAcademicPeriodById,
+  type EntregaNumero,
+} from '../../../shared/utils/academicPeriod'
+import type { DeliverableTask, PreviewFormat } from '../../compliance/types/compliance'
+import type { Referral } from '../../referrals/types/referrals'
 import type {
   CoordinatorFormatKey,
   CoordinatorSheetKey,
@@ -10,7 +19,10 @@ import type {
   FailureReportItem,
   FinalReportReadiness,
   MetricsFilters,
+  MonthlyComparisonPoint,
   PaginatedFailureReports,
+  ReferralAreaMetric,
+  ReportsMetricsAnalytics,
   RiskLevel,
   SaveCoordinatorTabPayload,
   UnitFailureTrackingPayload,
@@ -22,7 +34,20 @@ const MOCK_FAILURES_KEY = 'tecnm_metrics_failures_v1'
 const MOCK_WORKBOOKS_KEY = 'tecnm_metrics_workbooks_v1'
 const MOCK_IMPORTS_KEY = 'tecnm_metrics_unit_imports_v1'
 const MOCK_UNIT_TRACKING_KEY = 'tecnm_metrics_unit_tracking_v1'
-const MOCK_COMPLIANCE_TASKS_KEY = 'tecnm_compliance_tasks_v3'
+const MOCK_COMPLIANCE_TASKS_KEY = 'tecnm_compliance_tasks_v4'
+const MOCK_REFERRALS_KEY = 'tecnm_referrals_mock_v5'
+
+const TECNM_REFERRAL_AREAS: { code: string; label: string }[] = [
+  { code: 'SP', label: 'Servicios Psicológicos' },
+  { code: 'SS', label: 'Servicio de Salud / Enfermería' },
+  { code: 'AA', label: 'Asesoría Académica' },
+  { code: 'APAA', label: 'Apoyo Académico / Tutorías' },
+  { code: 'AS', label: 'Asistencia / Trabajo Social' },
+  { code: 'AD', label: 'Actividades Deportivas' },
+  { code: 'BM', label: 'Beca Manutención' },
+  { code: 'BT', label: 'Beca Transporte' },
+  { code: 'BA', label: 'Beca Alimenticia' },
+]
 
 function shouldRethrowBusinessError(error: unknown): boolean {
   return !shouldFallbackToLocal(error)
@@ -120,18 +145,19 @@ function getMockFailures(): FailureReportItem[] {
 }
 
 function computeMockReadiness(periodoId: number): FinalReportReadiness {
-  const complianceStore = loadJson<Record<string, { docenteClave: string; status: string }[]>>(
+  const complianceStore = loadJson<Record<string, DeliverableTask[]>>(
     MOCK_COMPLIANCE_TASKS_KEY,
     {},
   )
   const periodTasks = complianceStore[String(periodoId)] ?? []
+  const mandatoryTasks = periodTasks.filter((t) => !t.opcional)
 
-  if (periodTasks.length > 0) {
-    const totalExpected = periodTasks.length
-    const completed = periodTasks.filter(
+  if (mandatoryTasks.length > 0) {
+    const totalExpected = mandatoryTasks.length
+    const completed = mandatoryTasks.filter(
       (t) => t.status === 'OnTime' || t.status === 'Late',
     ).length
-    const totalTutors = new Set(periodTasks.map((t) => t.docenteClave)).size
+    const totalTutors = new Set(mandatoryTasks.map((t) => t.docenteClave)).size
     const percentage = totalExpected > 0 ? Number(((completed * 100) / totalExpected).toFixed(2)) : 0
     return {
       periodoId,
@@ -144,8 +170,8 @@ function computeMockReadiness(periodoId: number): FinalReportReadiness {
     }
   }
 
-  // Fallback determinista: 9 de 10 (90%) en periodo 1 para validar flujo completo, 6 de 10 (60%) en periodo 2
-  const completed = periodoId === 1 ? 9 : 6
+  // Fallback determinista: 9 de 10 (90%) en primer periodo, 6 de 10 (60%) en segundo periodo
+  const completed = isSecondTerm(periodoId) ? 6 : 9
   const totalExpected = 10
   const percentage = Number(((completed * 100) / totalExpected).toFixed(2))
   return {
@@ -156,6 +182,374 @@ function computeMockReadiness(periodoId: number): FinalReportReadiness {
     compliancePercentage: percentage,
     requiredThresholdPercentage: 90,
     canGenerateFinalReport: percentage >= 90,
+  }
+}
+
+function mapAreaTextToCode(raw: string | undefined | null): string | null {
+  const norm = String(raw ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .trim()
+  if (!norm) return null
+  if (norm === 'SP' || norm.includes('PSICOL') || norm === 'PSYCHOLOGY') return 'SP'
+  if (norm === 'SS' || norm.includes('SALUD') || norm.includes('ENFERM') || norm === 'NURSING') return 'SS'
+  if (norm === 'AD' || norm.includes('DEPORT')) return 'AD'
+  if (norm === 'BM' || norm.includes('MANUT')) return 'BM'
+  if (norm === 'BT' || norm.includes('TRANSP')) return 'BT'
+  if (norm === 'BA' || norm.includes('ALIMENT')) return 'BA'
+  if (norm === 'APAA' || norm.includes('TUTOR') || norm.includes('DESEMP') || norm === 'PERFORMANCE' || norm === 'TUTORING') return 'APAA'
+  if (norm === 'AA' || norm.includes('ACADEM') || norm.includes('ASESOR') || norm === 'ACADEMIC') return 'AA'
+  if (norm === 'AS' || norm.includes('SOCIAL') || norm.includes('ASIST') || norm === 'SOCIALWORK') return 'AS'
+  return null
+}
+
+function getEntregaForMonth(periodoId: number, month: number): EntregaNumero {
+  const period = resolveAcademicPeriodById(periodoId)
+  const found = period.reports.find((r) => r.entregaNumero <= 3 && r.months.includes(month))
+  return found ? found.entregaNumero : 4
+}
+
+function computeMockReportsAnalytics(
+  filters: Pick<MetricsFilters, 'periodoId' | 'entregaNumero' | 'month'>,
+): ReportsMetricsAnalytics {
+  const period = resolveAcademicPeriodById(filters.periodoId)
+  const complianceStore = loadJson<Record<string, DeliverableTask[]>>(MOCK_COMPLIANCE_TASKS_KEY, {})
+  const periodTasks = complianceStore[String(filters.periodoId)] ?? []
+  const failures = getMockFailures().filter((f) => f.periodoId === filters.periodoId)
+  const referrals = loadJson<Referral[]>(MOCK_REFERRALS_KEY, []).filter(
+    (r) => !r.isDeleted && r.periodoId === filters.periodoId,
+  )
+  const unitTrackingMap = loadJson<Record<string, UnitFailureTrackingPayload>>(
+    MOCK_UNIT_TRACKING_KEY,
+    {},
+  )
+  const unitTracking = unitTrackingMap[String(filters.periodoId)]
+  const workbooksMap = getMockWorkbooksMap()
+  const semestralWb = workbooksMap[`ReporteSemestralCoordinador-${filters.periodoId}`]
+
+  // Acumuladores por mes dentro del semestre
+  const monthBuckets = new Map<
+    number,
+    {
+      failureSamples: number[]
+      totalStudents: number
+      failedStudents: number
+      referredStudents: number
+      sources: Set<string>
+    }
+  >()
+
+  for (const m of period.reportingMonths) {
+    monthBuckets.set(m, {
+      failureSamples: [],
+      totalStudents: 0,
+      failedStudents: 0,
+      referredStudents: 0,
+      sources: new Set(),
+    })
+  }
+
+  // Acumulador por área canalizada (códigos TecNM)
+  const areaCounts: Record<string, number> = Object.fromEntries(
+    TECNM_REFERRAL_AREAS.map((a) => [a.code, 0]),
+  )
+
+  const contributingDeliveries = new Set<EntregaNumero>()
+
+  // 1) Insumos desde las 4 entregas de Compliance
+  for (const task of periodTasks) {
+    const entrega: EntregaNumero = task.entregaNumero ?? 1
+    if (filters.entregaNumero && entrega !== filters.entregaNumero) continue
+    const targetMonth = task.reportingMonth ?? period.defaultMonth
+    const bucket = monthBuckets.get(targetMonth)
+
+    // Anexo 19-A (Entregas 1, 2, 3)
+    if (task.formatKey === 'Anexo19AMensual') {
+      const students = Array.isArray(task.formPayload?.students)
+        ? (task.formPayload.students as Record<string, unknown>[])
+        : []
+      let taskReferred = 0
+      for (const s of students) {
+        const count = Number(s.referredCount ?? 0)
+        if (Number.isFinite(count) && count > 0) {
+          taskReferred += count
+          const code = mapAreaTextToCode(String(s.referredArea ?? ''))
+          if (code) areaCounts[code] = (areaCounts[code] ?? 0) + count
+        }
+      }
+      if (taskReferred > 0 && bucket) {
+        bucket.referredStudents += taskReferred
+        bucket.totalStudents += Math.max(students.filter((s) => String(s.studentName ?? '').trim()).length, 25)
+        bucket.sources.add(`E${entrega}-Anexo19A`)
+        contributingDeliveries.add(entrega)
+      }
+    }
+
+    // Seguimiento Mensual (Índice de reprobación y Anexo 19-A en libro mensual)
+    if (task.formatKey === 'SeguimientoMensual' && task.formPayload?.tabs) {
+      const tabs = task.formPayload.tabs as Record<string, Record<string, unknown>>
+      const reprobTab = tabs.seguimiento_ind_reprob
+      if (reprobTab && Array.isArray(reprobTab.rows) && bucket) {
+        for (const r of reprobTab.rows as Record<string, unknown>[]) {
+          const enrolled = Number(r.enrolled ?? 0)
+          const failed = Number(r.failed ?? 0)
+          if (enrolled > 0 && failed >= 0) {
+            bucket.totalStudents += enrolled
+            bucket.failedStudents += Math.min(failed, enrolled)
+            bucket.failureSamples.push(Number(((Math.min(failed, enrolled) * 100) / enrolled).toFixed(1)))
+            bucket.sources.add(`E${entrega}-IndReprob`)
+            contributingDeliveries.add(entrega)
+          }
+        }
+      }
+      const tab19a = tabs.anexo_19a_mensual_tutor
+      if (tab19a && Array.isArray(tab19a.rows) && bucket) {
+        for (const r of tab19a.rows as Record<string, unknown>[]) {
+          const count = Number(r.referredCount ?? 0)
+          if (Number.isFinite(count) && count > 0) {
+            bucket.referredStudents += count
+            const code = mapAreaTextToCode(String(r.referredArea ?? ''))
+            if (code) areaCounts[code] = (areaCounts[code] ?? 0) + count
+            bucket.sources.add(`E${entrega}-Mensual19A`)
+            contributingDeliveries.add(entrega)
+          }
+        }
+      }
+    }
+
+    // Cuarta entrega (Seguimiento Final: resultados_indice_reprob + anexo_19_reporte_semestral + informe_final_tutores)
+    if (task.formatKey === 'SeguimientoFinal' && task.formPayload?.tabs) {
+      const tabs = task.formPayload.tabs as Record<string, Record<string, unknown>>
+      const finalMonth = period.reportingMonths[period.reportingMonths.length - 1]
+      const finalBucket = monthBuckets.get(finalMonth)
+
+      const reprobFinal = tabs.resultados_indice_reprob
+      if (reprobFinal && Array.isArray(reprobFinal.rows) && finalBucket) {
+        for (const r of reprobFinal.rows as Record<string, unknown>[]) {
+          const units = Array.isArray(r.units) ? r.units : []
+          const nums = units
+            .map((u) => Number(String(u ?? '').trim()))
+            .filter((n) => Number.isFinite(n) && n >= 0 && n <= 100)
+          if (nums.length > 0) {
+            const avg = nums.reduce((a, b) => a + b, 0) / nums.length
+            finalBucket.failureSamples.push(Number(avg.toFixed(1)))
+            finalBucket.sources.add('E4-ResultadosReprob')
+            contributingDeliveries.add(4)
+          }
+        }
+      }
+
+      const informe = tabs.informe_final_tutores
+      if (informe && finalBucket) {
+        const total = Number(informe.totalStudents ?? 0)
+        const failed = Number(informe.failedCount ?? 0)
+        if (total > 0 && failed >= 0) {
+          finalBucket.totalStudents += total
+          finalBucket.failedStudents += Math.min(failed, total)
+          finalBucket.failureSamples.push(Number(((Math.min(failed, total) * 100) / total).toFixed(1)))
+          finalBucket.sources.add('E4-InformeFinal')
+          contributingDeliveries.add(4)
+        }
+      }
+
+      const tab19Final = tabs.anexo_19_reporte_semestral
+      if (tab19Final && Array.isArray(tab19Final.rows) && finalBucket) {
+        for (const r of tab19Final.rows as Record<string, unknown>[]) {
+          const count = Number(r.referredCount ?? 0)
+          if (Number.isFinite(count) && count > 0) {
+            finalBucket.referredStudents += count
+            const code = mapAreaTextToCode(String(r.referredArea ?? ''))
+            if (code) areaCounts[code] = (areaCounts[code] ?? 0) + count
+            finalBucket.sources.add('E4-Anexo19Final')
+            contributingDeliveries.add(4)
+          }
+        }
+      }
+    }
+  }
+
+  // 2) Reportes de reprobación capturados en Metrics
+  for (const item of failures) {
+    const entrega = item.entregaNumero ?? getEntregaForMonth(filters.periodoId, item.reportingMonth)
+    if (filters.entregaNumero && entrega !== filters.entregaNumero) continue
+    const bucket = monthBuckets.get(item.reportingMonth)
+    if (!bucket) continue
+    bucket.totalStudents += item.totalStudents
+    bucket.failedStudents += item.failedStudents
+    bucket.failureSamples.push(item.failurePercentage)
+    bucket.sources.add('Metrics-FailureReport')
+    contributingDeliveries.add(entrega)
+  }
+
+  // 3) Seguimiento por unidad I–VIII (alimenta mes de cierre del reporte actual o final)
+  if (unitTracking?.rows?.length) {
+    const unitVals: number[] = []
+    for (const row of unitTracking.rows) {
+      for (const u of row.units) {
+        const clean = String(u ?? '').trim()
+        if (!clean) continue
+        const n = Number(clean)
+        if (Number.isFinite(n) && n >= 0 && n <= 100) unitVals.push(n)
+      }
+    }
+    if (unitVals.length > 0 && (!filters.entregaNumero || filters.entregaNumero === 4)) {
+      const avgUnit = Number((unitVals.reduce((a, b) => a + b, 0) / unitVals.length).toFixed(1))
+      const closingMonth = period.reportingMonths[period.reportingMonths.length - 1]
+      const closingBucket = monthBuckets.get(closingMonth)
+      if (closingBucket) {
+        closingBucket.failureSamples.push(avgUnit)
+        closingBucket.sources.add('Metrics-Units')
+      }
+    }
+  }
+
+  // 4) Canalizaciones directas del módulo Referrals
+  for (const refItem of referrals) {
+    const createdDate = new Date(refItem.createdAt)
+    const refMonth = Number.isNaN(createdDate.getTime())
+      ? period.defaultMonth
+      : createdDate.getMonth() + 1
+    const mappedMonth = period.reportingMonths.includes(refMonth)
+      ? refMonth
+      : period.reportingMonths[0]
+    const entrega = getEntregaForMonth(filters.periodoId, mappedMonth)
+    if (filters.entregaNumero && entrega !== filters.entregaNumero) continue
+    const bucket = monthBuckets.get(mappedMonth)
+    if (bucket) {
+      bucket.referredStudents += 1
+      bucket.sources.add('Referrals')
+    }
+    const code = mapAreaTextToCode(refItem.supportArea)
+    if (code) areaCounts[code] = (areaCounts[code] ?? 0) + 1
+  }
+
+  // 5) Reporte Semestral del Coordinador (hoja1) si ya capturó conteos por área
+  if (semestralWb && (!filters.entregaNumero || filters.entregaNumero === 4)) {
+    const hoja1 = semestralWb.tabs.find((t) => t.tabKey === 'hoja1')
+    const rows = Array.isArray(hoja1?.tabPayload?.programRows)
+      ? (hoja1!.tabPayload.programRows as Record<string, unknown>[])
+      : []
+    for (const r of rows) {
+      for (const area of TECNM_REFERRAL_AREAS) {
+        const v = Number(r[area.code.toLowerCase()] ?? r[area.code] ?? 0)
+        if (Number.isFinite(v) && v > 0) {
+          areaCounts[area.code] = (areaCounts[area.code] ?? 0) + v
+        }
+      }
+    }
+  }
+
+  // Base de referencia institucional por mes de los 4 informes cuando aún no hay captura manual suficiente
+  const baselineFailureByIdx = [18.4, 24.6, 31.2, 34.8, 28.5, 22.1]
+  const baselineReferralByIdx = [11.2, 16.5, 22.8, 26.4, 21.0, 17.6]
+  const baselineAreas: Record<string, number> = {
+    SP: 24,
+    AA: 28,
+    APAA: 19,
+    AS: 14,
+    SS: 9,
+    BM: 7,
+    BT: 5,
+    BA: 4,
+    AD: 3,
+  }
+
+  const hasCapturedReferrals = Object.values(areaCounts).reduce((a, b) => a + b, 0) > 0
+  if (!hasCapturedReferrals) {
+    for (const [k, v] of Object.entries(baselineAreas)) {
+      // Escalar ligeramente según filtro de reporte/mes
+      const factor = filters.month ? 0.25 : filters.entregaNumero ? 0.35 : 1
+      areaCounts[k] = Math.max(1, Math.round(v * factor))
+    }
+  }
+
+  const allowedMonths = getMonthsForEntrega(filters.periodoId, filters.entregaNumero)
+  const monthlySeries: MonthlyComparisonPoint[] = period.reportingMonths
+    .map((m, idx) => {
+      const entrega = getEntregaForMonth(filters.periodoId, m)
+      const win = period.reports.find((r) => r.entregaNumero === entrega) ?? period.reports[0]
+      const bucket = monthBuckets.get(m)!
+
+      const computedFailure =
+        bucket.failureSamples.length > 0
+          ? Number(
+              (
+                bucket.failureSamples.reduce((a, b) => a + b, 0) / bucket.failureSamples.length
+              ).toFixed(1),
+            )
+          : baselineFailureByIdx[idx] ?? 20
+
+      const baseStudents = bucket.totalStudents > 0 ? bucket.totalStudents : 120
+      const computedReferral =
+        bucket.referredStudents > 0
+          ? Number(Math.min(100, (bucket.referredStudents * 100) / baseStudents).toFixed(1))
+          : baselineReferralByIdx[idx] ?? 15
+
+      return {
+        month: m,
+        monthLabel: getMonthName(m),
+        shortLabel: getShortMonthName(m),
+        entregaNumero: filters.entregaNumero === 4 ? 4 : entrega,
+        reportLabel: filters.entregaNumero === 4 ? 'Cuarto reporte / Informe final' : win.reportLabel,
+        failurePercentage: computedFailure,
+        referralPercentage: computedReferral,
+        totalStudents: baseStudents,
+        failedStudents:
+          bucket.failedStudents > 0
+            ? bucket.failedStudents
+            : Math.round((baseStudents * computedFailure) / 100),
+        referredStudents:
+          bucket.referredStudents > 0
+            ? bucket.referredStudents
+            : Math.round((baseStudents * computedReferral) / 100),
+        sourcesCount: Math.max(1, bucket.sources.size),
+      }
+    })
+    .filter((pt) => allowedMonths.includes(pt.month))
+    .filter((pt) => (filters.month ? pt.month === filters.month : true))
+
+  const totalReferrals = Object.values(areaCounts).reduce((a, b) => a + b, 0)
+  const referralAreas: ReferralAreaMetric[] = TECNM_REFERRAL_AREAS.map((area) => {
+    const count = areaCounts[area.code] ?? 0
+    const percentage =
+      totalReferrals > 0 ? Number(((count * 100) / totalReferrals).toFixed(1)) : 0
+    return {
+      areaCode: area.code,
+      areaLabel: area.label,
+      count,
+      percentage,
+    }
+  }).sort((a, b) => b.percentage - a.percentage || b.count - a.count)
+
+  const avgFailure =
+    monthlySeries.length > 0
+      ? Number(
+          (
+            monthlySeries.reduce((acc, p) => acc + p.failurePercentage, 0) / monthlySeries.length
+          ).toFixed(1),
+        )
+      : 0
+  const avgReferral =
+    monthlySeries.length > 0
+      ? Number(
+          (
+            monthlySeries.reduce((acc, p) => acc + p.referralPercentage, 0) / monthlySeries.length
+          ).toFixed(1),
+        )
+      : 0
+
+  return {
+    periodoId: filters.periodoId,
+    periodLabel: period.label,
+    entregaNumero: filters.entregaNumero,
+    month: filters.month,
+    contributingReportsCount: Math.max(contributingDeliveries.size, filters.entregaNumero ? 1 : 4),
+    monthlySeries,
+    referralAreas,
+    averageFailurePercentage: avgFailure,
+    averageReferralPercentage: avgReferral,
+    totalReferrals,
   }
 }
 
@@ -281,6 +675,20 @@ export const metricsApi = {
     }
   },
 
+  async getReportsAnalytics(
+    filters: Pick<MetricsFilters, 'periodoId' | 'entregaNumero' | 'month'>,
+  ): Promise<ReportsMetricsAnalytics> {
+    try {
+      const { data } = await http.get<ReportsMetricsAnalytics>('/metrics/analytics/reports', {
+        params: filters,
+      })
+      return data
+    } catch (error) {
+      if (shouldRethrowBusinessError(error)) throw error
+      return computeMockReportsAnalytics(filters)
+    }
+  },
+
   async getFailureReports(
     filters: MetricsFilters,
     page = 1,
@@ -294,6 +702,12 @@ export const metricsApi = {
     } catch (error) {
       if (shouldRethrowBusinessError(error)) throw error
       let items = getMockFailures().filter((f) => f.periodoId === filters.periodoId)
+      if (filters.entregaNumero) {
+        const months = getMonthsForEntrega(filters.periodoId, filters.entregaNumero)
+        items = items.filter(
+          (f) => f.entregaNumero === filters.entregaNumero || months.includes(f.reportingMonth),
+        )
+      }
       if (filters.month) items = items.filter((f) => f.reportingMonth === filters.month)
       if (filters.riskLevel) items = items.filter((f) => f.riskLevel === filters.riskLevel)
       if (filters.search?.trim()) {

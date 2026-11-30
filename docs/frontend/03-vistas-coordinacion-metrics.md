@@ -1,67 +1,54 @@
-# 03 — Módulo de Métricas y Vistas de Coordinación
+# 03 — Módulo de Métricas, Gráficas de los 4 Informes y Vistas de Coordinación
 
-El módulo [`frontend/src/modules/metrics/`](../../frontend/src/modules/metrics/) concentra el seguimiento de reprobación, alertas tempranas, umbral de cierre del 90% y los 2 libros oficiales de Coordinación.
+El módulo [`frontend/src/modules/metrics/`](../../frontend/src/modules/metrics/) concentra las gráficas analíticas alimentadas por los 4 informes, el seguimiento por unidad (`I–VIII`), alertas de reprobación, el umbral de cierre del 90% y los 2 libros oficiales de Coordinación.
 
 ---
 
 ## 1. Dashboard Principal (`MetricsView.vue`)
 
 - **Ruta:** `/metrics` (`metrics-dashboard`)
-- **Flujo sin subida de archivos:** se eliminó el botón `Cargar Resultados (.xls)` y el modal de subida en `MetricsView.vue`. Todo se gestiona desde vistas y datos del sistema.
 - **Bloques en pantalla:**
-  1. **Umbral del 90% (`ReadinessThresholdBanner.vue`):** muestra `completedDeliveries / totalExpectedDeliveries`, barra de progreso y estado del cierre oficial (requiere `>= 90%`, ej. 9 de 10 entregas).
-  2. **Libros Oficiales de Coordinación (solo `Admin`):** accesos directos a las 2 vistas dedicadas (`ReporteSemestralCoordinadorView` y `MatrizControlCoordinacionView`). Ninguno usa ya el panel genérico.
-  3. **Seguimiento de Índices de Reprobación en Examen (`UnitFailureTrackingPanel.vue`):** captura/consulta directa por periodo de `Materia`, `Docente`, unidades `I–VIII` (`0–100%`, alerta visual `> 30%`), promedio por fila, `PROMEDIO FINAL DE REPROB.` y comentarios.
-  4. **Filtros + KPIs + Tabla Paginada de Alertas:** filtros por periodo, mes, nivel de riesgo (`Low`, `Medium`, `High`, `Critical`) y búsqueda normalizada sin acentos (`NFD`). Modal de captura manual para Tutores con validación de mes (`1–12`), `failed <= total` e inputs sin spinners.
+  1. **Umbral del 90% (`ReadinessThresholdBanner.vue`):** calcula `completedDeliveries / totalExpectedDeliveries` únicamente sobre los entregables **obligatorios** (Anexo 15 opcional no penaliza el umbral). Requiere `>= 90%` (9 de 10 entregas) para habilitar el cierre oficial.
+  2. **Libros Oficiales de Coordinación (solo `Admin`):** accesos directos a `ReporteSemestralCoordinadorView` y `MatrizControlCoordinacionView`.
+  3. **Seguimiento de Índices de Reprobación por Unidad (`UnitFailureTrackingPanel.vue`):** tabla directa por periodo (`Materia`, `Docente`, unidades `I–VIII`, alerta `> 30%`, promedio por fila, `PROMEDIO FINAL DE REPROB.` y comentarios).
+  4. **Filtros (`MetricsFiltersBar.vue`):** filtra en sincronía por **Periodo semestral** (`Enero – Junio` / `Julio – Diciembre`), **Entrega / Reporte (`1..4`)**, **Mes evaluado**, **Nivel de riesgo** y búsqueda sin acentos (`NFD`).
+  5. **Gráficas Analíticas de los 4 Informes (`MetricsReportsCharts.vue`):** 3 visualizaciones SVG responsivas y accesibles.
+  6. **KPIs + Tabla Paginada de Alertas:** resumen de registros, intervención `> 30%`, riesgo crítico `>= 45%` y captura manual para Tutores.
 
 ---
 
-## 2. `ReporteSemestralCoordinador` (2 Pestañas + Regla 90%)
+## 2. Gráficas Alimentadas por los 4 Informes (`MetricsReportsCharts.vue`)
+
+Componente inline SVG sin dependencias externas adicionales, compatible con modo claro/oscuro (`var(--color-*)`), lectura interactiva al pasar cursor o enfocar por teclado (`tabindex="0"`) y filtrable por `periodoId`, `entregaNumero` y `month`:
+
+| # | Gráfica | Tipo visual | Métricas y reglas |
+| :-: | :--- | :--- | :--- |
+| **1** | **Índice de reprobación mensual (%)** | Barras verticales SVG (`0–100%`) | Evolución por mes del semestre (`Ene–Jun` o `Jul–Dic`), etiqueta de reporte (`R1`–`R4`), línea punteada de umbral `30%`, color por severidad (`<30%` primario, `>=30%` alerta, `>=45%` crítico). |
+| **2** | **Índices de canalizaciones por área (%)** | Barras horizontales ordenadas (%) | Distribución porcentual y conteo de casos por código institucional TecNM: `SP`, `SS`, `AA`, `APAA`, `AS`, `AD`, `BM`, `BT`, `BA`. |
+| **3** | **Comparación mensual: Reprobación vs. Canalización (%)** | Barras agrupadas SVG + líneas de tendencia (`0–100%`) | Contraste mensual directo entre `% Reprobación` (relleno sólido alerta) y `% Canalización` (trama diagonal + borde primario para accesibilidad cromática), con cálculo de brecha en puntos porcentuales. |
+
+### Fuentes integradas en `metricsApi.getReportsAnalytics`
+1. **Entregas 1, 2 y 3 (Compliance):** `Anexo19AMensual` y `SeguimientoMensual` (`seguimiento_ind_reprob`, `anexo_19a_mensual_tutor`).
+2. **Entrega 4 / Informe final (Compliance):** `SeguimientoFinal` (`resultados_indice_reprob`, `informe_final_tutores`, `anexo_19_reporte_semestral`).
+3. **Reportes de reprobación y unidades (Metrics):** `FailureReportItem[]` y `UnitFailureTrackingPayload`.
+4. **Canalizaciones y Concentrado (Referrals + Coordinación):** `Referral[]` y `ReporteSemestralCoordinador` (`hoja1`).
+
+---
+
+## 3. `ReporteSemestralCoordinador` (2 Pestañas + Regla 90%)
 
 - **Vista:** [`ReporteSemestralCoordinadorView.vue`](../../frontend/src/modules/metrics/views/ReporteSemestralCoordinadorView.vue)
 - **Ruta:** `/metrics/reporte-semestral/:periodoId?` (`metrics-reporte-semestral`)
 - **Plantilla:** `REPORTE SEMESTRAL DEL COORNADOR  EDITABLE.xlsx`
-
-### Pestañas mapeadas
-
-| # | `tabKey` / `sheet_key` | Nombre exacto hoja Excel | Contenido |
-| :-: | :--- | :--- | :--- |
-| 1 | `hoja1` | `'Hoja1'` | Apoyos institucionales (`SP`, `SS`, `AD`, `BM`, `BT`, `BA`, `AA`, `APAA`, `AS` con modalidad Externa/Interna/Otras/Ninguno) + tabla por Programa Educativo/Semestre (tutores, capacitados, 6 modalidades de atención, bajas definitivas/temporales, talleres, 4 índices `0–100%`, canalizados por área y fila de totales) |
-| 2 | `hoja2` | `'Hoja2'` | Seguimiento nominal por alumno (`Nombre`, `No. Control`, atendidos grupal/individual, bajas, índices `0–100%`, canalizados por área, fila `TOTAL` y nomenclatura oficial) |
-
-### Regla del 90% y Cierre Oficial
-- Integra `ReadinessThresholdBanner` conectado a `metricsApi.getReadiness(periodoId)`.
-- Botón de cierre ejecuta `metricsApi.finalizeFinalReport(periodoId)`:
-  - Bloqueado si `canGenerateFinalReport === false` (`< 90%`) o si existen cambios sin guardar (`isTabDirty === true`).
-  - Al finalizar (`status === 'Finalized'`), toda la vista pasa a solo lectura (`isReadOnly = true`).
+- **Pestañas:** `hoja1` (`'Hoja1'`) con apoyos `SP/SS/AD/BM/BT/BA/AA/APAA/AS` y tabla por programa educativo; `hoja2` (`'Hoja2'`) con seguimiento nominal por estudiante.
+- **Cierre oficial:** bloqueado si `canGenerateFinalReport === false` (`< 90%`) o existen cambios sin guardar (`isTabDirty`). Al finalizar (`status === 'Finalized'`), toda la vista pasa a solo lectura.
 
 ---
 
-## 3. `MatrizControlCoordinacion` (4 Pestañas)
+## 4. `MatrizControlCoordinacion` (4 Pestañas)
 
 - **Vista:** [`MatrizControlCoordinacionView.vue`](../../frontend/src/modules/metrics/views/MatrizControlCoordinacionView.vue)
 - **Ruta:** `/metrics/matriz-control/:periodoId?` (`metrics-matriz-control`)
 - **Plantilla:** `tutores a-d 2026.xlsx`
-
-### Pestañas mapeadas
-
-| # | `tabKey` / `sheet_key` | Nombre exacto hoja Excel | Contenido y controles |
-| :-: | :--- | :--- | :--- |
-| 1 | `actividades` | `'actividades '` *(espacio final)* | Tutores, carrera, semestre, total alumnos (`>= 0`), checkboxes institucionales (Ánforas, Encuesta socioemocional, Pañales, Concluyó curso, Juguetes, Murales/Tapitas) y alumnos que concluyeron (`<= total`) |
-| 2 | `asesores` | `'asesores'` | Docentes asesores, materias, carrera, horas (`>= 0`), checkboxes Plan de Trabajo y reportes Feb–Jun |
-| 3 | `primero_y_tercero` | `'1°Y 3°'` | Matriz de entregas para 1° y 3°: turno (`Matutino`/`Nocturno`), alumnos (`>= 0`), selectores `— / √ / x` (Plan, Diagnóstico, Feb–May, Final, Eval. Tutor), `% R` (`0–100%`, rojo `> 30%`) y revisiones `1R–4R` |
-| 4 | `quinto_y_septimo` | `'5° Y 7°'` | Misma matriz de control para semestres 5° y 7° |
-
----
-
-## 4. Validaciones, Guard y Exportación (Ambas Vistas)
-
-- **Pre-llenado:** encabezado compartido pre-rellenado desde `prefilledData` y usuario autenticado (`me()`).
-- **Validaciones:**
-  - Conteos y horas: enteros `>= 0`.
-  - Porcentajes/índices (`% R`, reprobación, rezago, deserción, eficiencia terminal): `0–100%`.
-  - Consistencia: `studentsCompleted <= totalStudents`.
-- **Controles UI:** inputs numéricos sin flechas spinner (`appearance: textfield`), estado string-safe (`:value` + `@input`), sin ocultamiento de tablas.
-- **Guard:** `isTabDirty` confirma descarte al cambiar pestaña (`switchTab`) y al salir (`onBeforeRouteLeave`).
-- **Persistencia:** independiente por pestaña mediante `metricsApi.saveCoordinatorTab` enviando `rowVersion` y `markCompleted`.
-- **Salida:** diálogo `Vista previa` (`PDF` / `XLSX`) y descarga `Exportar .xlsx`.
+- **Pestañas:** `actividades` (`'actividades '`), `asesores` (`'asesores'`), `primero_y_tercero` (`'1°Y 3°'`), `quinto_y_septimo` (`'5° Y 7°'`).
+- **Controles:** validación numérica entera `>= 0`, porcentajes `0–100%`, inputs sin spinners, persistencia por pestaña con `rowVersion`, `useUnsavedChangesGuard`, vista previa y exportación `.xlsx`.

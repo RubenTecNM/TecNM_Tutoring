@@ -1,6 +1,15 @@
 import { http } from '../../../shared/api/http'
 import { shouldFallbackToLocal } from '../../../shared/api/apiFallback'
-import { isSecondTerm } from '../../../shared/utils/academicPeriod'
+import {
+  getReportWindowForEntrega,
+  type EntregaNumero,
+} from '../../../shared/utils/academicPeriod'
+import {
+  buildDeliveryContext,
+  DELIVERY_ITEM_BLUEPRINTS,
+  getTaskLockState,
+  resolveBlueprintByItemKey,
+} from '../utils/deliverySchedule'
 import {
   getOfficialTemplateMeta,
   getOfficialTemplateUrl,
@@ -9,19 +18,18 @@ import {
 import { fillOfficialTemplate } from '../utils/templateFiller'
 import type {
   ComplianceFilters,
-  DeliverableStatus,
   DeliverableTask,
+  DeliveryContextMetadata,
   DocenteComplianceSummary,
   FormatComplianceOverview,
   FormatKey,
-  FormatTabDefinition,
   FormatTutorEntry,
   PaginatedResponse,
   PreviewFormat,
   TemplatePreviewResult,
 } from '../types/compliance'
 
-const MOCK_COMPLIANCE_TASKS_KEY = 'tecnm_compliance_tasks_v3'
+export const MOCK_COMPLIANCE_TASKS_KEY = 'tecnm_compliance_tasks_v4'
 
 const DOCENTES_CATALOG = [
   { clave: 'D0001', name: 'Ing. Carlos Alberto Mendoza Gómez' },
@@ -30,107 +38,6 @@ const DOCENTES_CATALOG = [
   { clave: 'D0004', name: 'Ing. Patricia Guadalupe Garza Reyes' },
   { clave: 'D0005', name: 'Lic. Fernando Ortiz Domínguez' },
   { clave: 'D0006', name: 'M.A. Silvia Margarita Treviño Luna' },
-]
-
-const MENSUAL_TABS: FormatTabDefinition[] = [
-  { tabKey: 'anexo_14_trayectoria_academica', label: 'ANEXO 14 Trayectoria Academica' },
-  { tabKey: 'anexo_15_desempeno_acad', label: 'ANEXO 15 desempeño acad' },
-  { tabKey: 'seguimiento_ind_reprob', label: 'SEGUIMIENTO IND. REPROB.' },
-  { tabKey: 'anexo_19a_mensual_tutor', label: 'Anexo 19A Mensual del tutor' },
-  { tabKey: 'seguimiento_individual', label: 'SEGUIMIENTO INDIVIDUAL' },
-  { tabKey: 'lista_asistencia', label: 'LISTA DE ASISTENCIA' },
-]
-
-const FINAL_TABS: FormatTabDefinition[] = [
-  { tabKey: 'anexo_19_reporte_semestral', label: 'Anexo 19 Reporte Semestral' },
-  { tabKey: 'informe_final_tutores', label: 'informe final de tutores' },
-  { tabKey: 'resultados_indice_reprob', label: 'RESULTADOS DE INDICE DE REPROB.' },
-  { tabKey: 'caracteristicas_gpo', label: 'CARACTERISTICAS DEL GPO.' },
-]
-
-const FORMAT_CATALOG: {
-  formatKey: FormatKey
-  title: string
-  hasTabs: boolean
-  tabs?: FormatTabDefinition[]
-  monthP1: number
-  monthP2: number
-  requiresPhotoEvidence: boolean
-  defaultStatus: DeliverableStatus
-  defaultDelay: number
-}[] = [
-  {
-    formatKey: 'PlanTrabajo',
-    title: 'Plan de trabajo del tutor',
-    hasTabs: false,
-    monthP1: 2,
-    monthP2: 9,
-    requiresPhotoEvidence: false,
-    defaultStatus: 'Pending',
-    defaultDelay: 0,
-  },
-  {
-    formatKey: 'DiagnosticoInicial',
-    title: 'Informe del Diagnóstico',
-    hasTabs: false,
-    monthP1: 2,
-    monthP2: 9,
-    requiresPhotoEvidence: false,
-    defaultStatus: 'Pending',
-    defaultDelay: 0,
-  },
-  {
-    formatKey: 'Anexo14',
-    title: 'Anexo 14 — Trayectoria Académica',
-    hasTabs: false,
-    monthP1: 3,
-    monthP2: 10,
-    requiresPhotoEvidence: false,
-    defaultStatus: 'Pending',
-    defaultDelay: 0,
-  },
-  {
-    formatKey: 'Anexo15',
-    title: 'Anexo 15 — Desempeño Académico',
-    hasTabs: false,
-    monthP1: 4,
-    monthP2: 11,
-    requiresPhotoEvidence: false,
-    defaultStatus: 'Pending',
-    defaultDelay: 0,
-  },
-  {
-    formatKey: 'Anexo19AMensual',
-    title: 'Anexo 19-A — Reporte Mensual del Tutor',
-    hasTabs: false,
-    monthP1: 4,
-    monthP2: 11,
-    requiresPhotoEvidence: false,
-    defaultStatus: 'Pending',
-    defaultDelay: 0,
-  },
-  {
-    formatKey: 'SeguimientoMensual',
-    title: 'Seguimiento Mensual del Tutor (6 hojas)',
-    hasTabs: true,
-    tabs: MENSUAL_TABS,
-    monthP1: 5,
-    monthP2: 12,
-    requiresPhotoEvidence: false,
-    defaultStatus: 'Pending',
-    defaultDelay: 0,
-  },
-  {
-    formatKey: 'SeguimientoFinal',
-    title: 'Seguimiento Final del Tutor (4 hojas)',
-    hasTabs: true,
-    tabs: FINAL_TABS,
-    monthP1: 6,
-    monthP2: 12,
-    requiresPhotoEvidence: true,
-    defaultStatus: 'Pending',
-    defaultDelay: 0,
-  },
 ]
 
 export function resolveDocenteClave(username?: string): string {
@@ -144,34 +51,51 @@ function buildDefaultTasks(periodoId: number): DeliverableTask[] {
   const all: DeliverableTask[] = []
 
   for (const doc of DOCENTES_CATALOG) {
-    FORMAT_CATALOG.forEach((fmt) => {
-      const tabsPayload = fmt.tabs
-        ? Object.fromEntries(fmt.tabs.map((t) => [t.tabKey, { observations: '', items: [] }]))
+    DELIVERY_ITEM_BLUEPRINTS.forEach((bp) => {
+      const reportWindow = getReportWindowForEntrega(periodoId, bp.entregaNumero)
+      const deliveryContext = buildDeliveryContext(periodoId, bp.entregaNumero, bp.opcional)
+      const tabsPayload = bp.tabs
+        ? Object.fromEntries(bp.tabs.map((t) => [t.tabKey, { observations: '', items: [] }]))
         : undefined
 
       all.push({
-        id: `${doc.clave}-${fmt.formatKey}-${periodoId}`,
+        id: `${doc.clave}-E${bp.entregaNumero}-${bp.itemKey}-${periodoId}`,
         docenteClave: doc.clave,
         periodoId,
-        formatKey: fmt.formatKey,
-        title: fmt.title,
-        hasTabs: fmt.hasTabs,
-        tabs: fmt.tabs,
-        activeTabKey: fmt.tabs?.[0]?.tabKey,
-        reportingMonth: isSecondTerm(periodoId) ? fmt.monthP2 : fmt.monthP1,
-        status: fmt.defaultStatus,
-        delayDays: fmt.defaultDelay,
-        requiresPhotoEvidence: fmt.requiresPhotoEvidence,
+        entregaNumero: bp.entregaNumero,
+        itemKey: bp.itemKey,
+        orderInDelivery: bp.orderInDelivery,
+        formatKey: bp.formatKey,
+        title: bp.title,
+        opcional: bp.opcional,
+        optionalNote: bp.optionalNote,
+        hasTabs: bp.hasTabs,
+        tabs: bp.tabs,
+        activeTabKey: bp.defaultTabKey ?? bp.tabs?.[0]?.tabKey,
+        defaultTabKey: bp.defaultTabKey,
+        reportingMonth: reportWindow.defaultMonth,
+        reportLabel: reportWindow.reportLabel,
+        bimesterLabel: reportWindow.bimesterLabel,
+        elaborationWindowLabel: reportWindow.elaborationWindowLabel,
+        finalReportNote: reportWindow.finalReportNote,
+        deliveryContext,
+        status: 'Pending',
+        delayDays: 0,
+        requiresPhotoEvidence: bp.requiresPhotoEvidence,
         photoEvidenceUrls: [],
         prefilledData: {
           docente_clave: doc.clave,
           docente_nombre: doc.name,
           periodo_id: periodoId,
+          entrega_numero: bp.entregaNumero,
+          reporte_label: reportWindow.reportLabel,
+          bimestre_label: reportWindow.bimesterLabel,
+          ventana_elaboracion: reportWindow.elaborationWindowLabel,
           plantel: 'TecNM Campus Monclova',
         },
-        formPayload: fmt.hasTabs
-          ? { tabs: tabsPayload, observations: '' }
-          : { checklist: [], observations: '' },
+        formPayload: bp.hasTabs
+          ? { tabs: tabsPayload, observations: '', deliveryContext }
+          : { checklist: [], observations: '', deliveryContext },
       })
     })
   }
@@ -200,6 +124,22 @@ function saveMockStore(store: Record<string, DeliverableTask[]>): void {
   }
 }
 
+function hydrateTaskMetadata(task: DeliverableTask): DeliverableTask {
+  const entregaNumero: EntregaNumero = task.entregaNumero ?? 1
+  const win = getReportWindowForEntrega(task.periodoId, entregaNumero)
+  const deliveryContext = buildDeliveryContext(task.periodoId, entregaNumero, task.opcional)
+  return {
+    ...task,
+    entregaNumero,
+    reportingMonth: task.reportingMonth ?? win.defaultMonth,
+    reportLabel: win.reportLabel,
+    bimesterLabel: win.bimesterLabel,
+    elaborationWindowLabel: win.elaborationWindowLabel,
+    finalReportNote: win.finalReportNote,
+    deliveryContext,
+  }
+}
+
 function getMockTasksForPeriod(periodoId: number): DeliverableTask[] {
   const store = loadMockStore()
   const key = String(periodoId)
@@ -207,7 +147,7 @@ function getMockTasksForPeriod(periodoId: number): DeliverableTask[] {
     store[key] = buildDefaultTasks(periodoId)
     saveMockStore(store)
   }
-  return store[key]
+  return store[key].map(hydrateTaskMetadata)
 }
 
 export const complianceApi = {
@@ -215,8 +155,8 @@ export const complianceApi = {
     docenteClave: string,
     periodoId: number,
     page = 1,
-    limit = 20,
-    filters?: Pick<ComplianceFilters, 'month' | 'formatKey' | 'status'>,
+    limit = 40,
+    filters?: Pick<ComplianceFilters, 'entregaNumero' | 'month' | 'formatKey' | 'status'>,
   ): Promise<PaginatedResponse<DeliverableTask>> {
     const normalizedClave = resolveDocenteClave(docenteClave)
     try {
@@ -224,7 +164,10 @@ export const complianceApi = {
         `/compliance/${normalizedClave}/${periodoId}`,
         { params: { page, limit, ...filters } },
       )
-      return data
+      return {
+        ...data,
+        data: data.data.map(hydrateTaskMetadata),
+      }
     } catch (error) {
       if (!shouldFallbackToLocal(error)) throw error
       const periodItems = getMockTasksForPeriod(periodoId)
@@ -232,9 +175,21 @@ export const complianceApi = {
       if (items.length === 0) {
         items = periodItems.filter((d) => d.docenteClave === 'D0001')
       }
-      if (filters?.month) items = items.filter((i) => i.reportingMonth === filters.month)
+      if (filters?.entregaNumero) {
+        items = items.filter((i) => i.entregaNumero === filters.entregaNumero)
+      }
+      if (filters?.month) {
+        items = items.filter((i) => {
+          const win = getReportWindowForEntrega(periodoId, i.entregaNumero)
+          return i.reportingMonth === filters.month || win.months.includes(filters.month!)
+        })
+      }
       if (filters?.formatKey) items = items.filter((i) => i.formatKey === filters.formatKey)
       if (filters?.status) items = items.filter((i) => i.status === filters.status)
+
+      items.sort(
+        (a, b) => a.entregaNumero - b.entregaNumero || a.orderInDelivery - b.orderInDelivery,
+      )
 
       const total = items.length
       const start = (page - 1) * limit
@@ -264,19 +219,30 @@ export const complianceApi = {
 
       let summaries: DocenteComplianceSummary[] = DOCENTES_CATALOG.map((doc) => {
         let docItems = periodItems.filter((d) => d.docenteClave === doc.clave)
-        if (filters.month) docItems = docItems.filter((i) => i.reportingMonth === filters.month)
+        if (filters.entregaNumero) {
+          docItems = docItems.filter((i) => i.entregaNumero === filters.entregaNumero)
+        }
+        if (filters.month) {
+          docItems = docItems.filter((i) => {
+            const win = getReportWindowForEntrega(filters.periodoId, i.entregaNumero)
+            return i.reportingMonth === filters.month || win.months.includes(filters.month!)
+          })
+        }
         if (filters.formatKey) docItems = docItems.filter((i) => i.formatKey === filters.formatKey)
         if (filters.status) docItems = docItems.filter((i) => i.status === filters.status)
 
+        const mandatoryItems = docItems.filter((d) => !d.opcional)
         const onTime = docItems.filter((d) => d.status === 'OnTime').length
         const late = docItems.filter((d) => d.status === 'Late').length
-        const pending = docItems.filter((d) => d.status === 'Pending').length
+        // Pendientes obligatorios para reflejar cumplimiento real sin penalizar Anexo 15 opcional
+        const pending = mandatoryItems.filter((d) => d.status === 'Pending').length
         const totalDelayDays = docItems.reduce((acc, curr) => acc + curr.delayDays, 0)
 
         return {
           docenteClave: doc.clave,
           docenteName: doc.name,
           totalDeliverables: docItems.length,
+          mandatoryDeliverables: mandatoryItems.length,
           onTime,
           late,
           pending,
@@ -307,16 +273,18 @@ export const complianceApi = {
       const { data } = await http.get<DeliverableTask>(`/compliance/tasks/${deliverableId}`, {
         params: { tabKey },
       })
-      return data
+      return hydrateTaskMetadata(data)
     } catch (error) {
       if (!shouldFallbackToLocal(error)) throw error
       const store = loadMockStore()
       for (const key of Object.keys(store)) {
         const found = store[key].find((t) => t.id === deliverableId)
         if (found) {
+          const hydrated = hydrateTaskMetadata(found)
           return {
-            ...found,
-            activeTabKey: tabKey ?? found.activeTabKey ?? found.tabs?.[0]?.tabKey,
+            ...hydrated,
+            activeTabKey:
+              tabKey ?? hydrated.defaultTabKey ?? hydrated.activeTabKey ?? hydrated.tabs?.[0]?.tabKey,
           }
         }
       }
@@ -331,32 +299,41 @@ export const complianceApi = {
       formPayload: Record<string, unknown>
       photoEvidenceFiles?: File[]
       submit?: boolean
+      deliveryContext?: DeliveryContextMetadata
     },
   ): Promise<DeliverableTask> {
     try {
       const hasFiles = Boolean(payload.photoEvidenceFiles && payload.photoEvidenceFiles.length > 0)
+      const enrichedPayload: Record<string, unknown> = payload.deliveryContext
+        ? { ...payload.formPayload, deliveryContext: payload.deliveryContext }
+        : payload.formPayload
+
       if (hasFiles) {
         const formData = new FormData()
-        formData.append('formPayload', JSON.stringify(payload.formPayload))
+        formData.append('formPayload', JSON.stringify(enrichedPayload))
         if (payload.tabKey) formData.append('tabKey', payload.tabKey)
+        if (payload.deliveryContext) {
+          formData.append('deliveryContext', JSON.stringify(payload.deliveryContext))
+        }
         formData.append('submit', String(Boolean(payload.submit)))
         payload.photoEvidenceFiles!.forEach((file) => formData.append('photoEvidenceFiles', file))
         const { data } = await http.post<DeliverableTask>(
           `/compliance/tasks/${deliverableId}/form`,
           formData,
         )
-        return data
+        return hydrateTaskMetadata(data)
       }
 
       const { data } = await http.put<DeliverableTask>(
         `/compliance/tasks/${deliverableId}/form`,
         {
           tabKey: payload.tabKey,
-          formPayload: payload.formPayload,
+          formPayload: enrichedPayload,
+          deliveryContext: payload.deliveryContext,
           submit: Boolean(payload.submit),
         },
       )
-      return data
+      return hydrateTaskMetadata(data)
     } catch (error: unknown) {
       if (!shouldFallbackToLocal(error)) {
         throw error
@@ -365,26 +342,53 @@ export const complianceApi = {
       for (const key of Object.keys(store)) {
         const item = store[key].find((t) => t.id === deliverableId)
         if (item) {
+          const tutorTasks = store[key]
+            .filter((t) => t.docenteClave === item.docenteClave)
+            .map(hydrateTaskMetadata)
+          const lockState = getTaskLockState(hydrateTaskMetadata(item), tutorTasks)
+          if (lockState.locked) {
+            throw {
+              response: {
+                status: 409,
+                data: {
+                  code: 'DELIVERY_LOCKED',
+                  message: lockState.reason,
+                },
+              },
+            }
+          }
+
+          const resolvedContext =
+            payload.deliveryContext ??
+            buildDeliveryContext(item.periodoId, item.entregaNumero ?? 1, item.opcional)
+          const enrichedFormPayload = {
+            ...payload.formPayload,
+            deliveryContext: resolvedContext,
+          }
+
           if (payload.tabKey && item.hasTabs) {
             const currentTabs =
               (item.formPayload.tabs as Record<string, unknown> | undefined) ?? {}
             item.formPayload = {
               ...item.formPayload,
+              deliveryContext: resolvedContext,
               tabs: {
                 ...currentTabs,
-                [payload.tabKey]: payload.formPayload,
+                [payload.tabKey]: enrichedFormPayload,
               },
             }
             item.activeTabKey = payload.tabKey
           } else {
             item.formPayload = {
               ...item.formPayload,
-              ...payload.formPayload,
+              ...enrichedFormPayload,
             }
           }
 
           if (item.requiresPhotoEvidence && payload.photoEvidenceFiles?.length) {
-            const newRefs = payload.photoEvidenceFiles.map((f) => `local-evidence://${encodeURIComponent(f.name)}`)
+            const newRefs = payload.photoEvidenceFiles.map(
+              (f) => `local-evidence://${encodeURIComponent(f.name)}`,
+            )
             item.photoEvidenceUrls = [...(item.photoEvidenceUrls ?? []), ...newRefs]
           }
 
@@ -392,9 +396,10 @@ export const complianceApi = {
             item.status = 'OnTime'
             item.delayDays = 0
           }
+          item.deliveryContext = resolvedContext
           item.updatedAt = new Date().toISOString()
           saveMockStore(store)
-          return { ...item }
+          return hydrateTaskMetadata({ ...item })
         }
       }
       throw new Error(`No se pudo guardar la tarea: ${deliverableId}`)
@@ -450,23 +455,35 @@ export const complianceApi = {
     }
   },
 
-  async getFormatsOverview(periodoId: number): Promise<FormatComplianceOverview[]> {
+  async getFormatsOverview(
+    periodoId: number,
+    entregaNumero?: EntregaNumero,
+  ): Promise<FormatComplianceOverview[]> {
     try {
       const { data } = await http.get<FormatComplianceOverview[]>('/compliance/formats/overview', {
-        params: { periodoId },
+        params: { periodoId, entregaNumero },
       })
       return data
     } catch (error) {
       if (!shouldFallbackToLocal(error)) throw error
       const periodItems = getMockTasksForPeriod(periodoId)
 
-      return OFFICIAL_FORMAT_TEMPLATES.map((meta) => {
-        const formatTasks = periodItems.filter((t) => t.formatKey === meta.formatKey)
-        const updatedTasks = formatTasks.filter((t) => hasTaskUpdates(t))
+      return OFFICIAL_FORMAT_TEMPLATES.filter((meta) =>
+        entregaNumero ? meta.deliveries.includes(entregaNumero) : true,
+      ).map((meta) => {
+        const formatTasks = periodItems.filter(
+          (t) =>
+            t.formatKey === meta.formatKey &&
+            (entregaNumero ? t.entregaNumero === entregaNumero : true),
+        )
+        const updatedTutors = new Set(
+          formatTasks.filter((t) => hasTaskUpdates(t)).map((t) => t.docenteClave),
+        )
         const deliveredCount = formatTasks.filter(
           (t) => t.status === 'OnTime' || t.status === 'Late',
         ).length
-        const latestUpdateAt = updatedTasks
+        const latestUpdateAt = formatTasks
+          .filter((t) => hasTaskUpdates(t))
           .map((t) => t.updatedAt)
           .filter((d): d is string => Boolean(d))
           .sort()
@@ -475,7 +492,7 @@ export const complianceApi = {
         return {
           ...meta,
           totalTutors: DOCENTES_CATALOG.length,
-          updatedCount: updatedTasks.length,
+          updatedCount: updatedTutors.size,
           deliveredCount,
           pendingCount: formatTasks.filter((t) => t.status === 'Pending').length,
           latestUpdateAt,
@@ -487,31 +504,49 @@ export const complianceApi = {
   async getFormatTutorEntries(
     formatKey: FormatKey,
     periodoId: number,
+    entregaNumero?: EntregaNumero,
   ): Promise<FormatTutorEntry[]> {
     try {
       const { data } = await http.get<FormatTutorEntry[]>(
         `/compliance/formats/${formatKey}/tutors`,
-        { params: { periodoId } },
+        { params: { periodoId, entregaNumero } },
       )
       return data
     } catch (error) {
       if (!shouldFallbackToLocal(error)) throw error
       const periodItems = getMockTasksForPeriod(periodoId)
+      const matchingTasks = periodItems.filter(
+        (t) =>
+          t.formatKey === formatKey &&
+          (entregaNumero ? t.entregaNumero === entregaNumero : true),
+      )
 
-      return DOCENTES_CATALOG.map((doc) => {
-        const task = periodItems.find(
-          (t) => t.docenteClave === doc.clave && t.formatKey === formatKey,
-        )!
-        const updated = hasTaskUpdates(task)
-        return {
-          docenteClave: doc.clave,
-          docenteName: doc.name,
-          task,
-          hasUpdates: updated,
-          updatedAt: task.updatedAt,
-          updatedSummary: describeTaskUpdate(task, updated),
+      const entries: FormatTutorEntry[] = []
+      for (const doc of DOCENTES_CATALOG) {
+        const docTasks = matchingTasks.filter((t) => t.docenteClave === doc.clave)
+        for (const task of docTasks) {
+          const updated = hasTaskUpdates(task)
+          entries.push({
+            docenteClave: doc.clave,
+            docenteName: doc.name,
+            task,
+            hasUpdates: updated,
+            updatedAt: task.updatedAt,
+            updatedSummary: describeTaskUpdate(task, updated),
+          })
         }
-      })
+      }
+      return entries
+    }
+  },
+
+  async getDeliverableLockReason(task: DeliverableTask, role?: string): Promise<string> {
+    if (role === 'Admin' || (task.entregaNumero ?? 1) <= 1) return ''
+    try {
+      const res = await this.getDeliverables(task.docenteClave, task.periodoId, 1, 50)
+      return getTaskLockState(task, res.data).reason
+    } catch {
+      return ''
     }
   },
 }
@@ -520,15 +555,22 @@ function findTaskInMockStore(deliverableId: string): DeliverableTask | undefined
   const store = loadMockStore()
   for (const key of Object.keys(store)) {
     const found = store[key].find((t) => t.id === deliverableId)
-    if (found) return found
+    if (found) return hydrateTaskMetadata(found)
   }
   return undefined
 }
 
 function resolveFormatKeyFromId(deliverableId: string): FormatKey | undefined {
-  return OFFICIAL_FORMAT_TEMPLATES.find((m) =>
+  const direct = OFFICIAL_FORMAT_TEMPLATES.find((m) =>
     deliverableId.includes(`-${m.formatKey}-`),
   )?.formatKey
+  if (direct) return direct
+
+  const match = deliverableId.match(/-E[1-4]-([^-]+)-/)
+  if (match?.[1]) {
+    return resolveBlueprintByItemKey(match[1])?.formatKey
+  }
+  return undefined
 }
 
 function hasTaskUpdates(task: DeliverableTask): boolean {
@@ -539,21 +581,28 @@ function hasTaskUpdates(task: DeliverableTask): boolean {
     return Object.values(tabs).some((tab) => tab && Object.keys(tab).length > 2)
   }
   const keys = Object.keys(task.formPayload ?? {}).filter(
-    (k) => k !== 'checklist' && k !== 'observations',
+    (k) => k !== 'checklist' && k !== 'observations' && k !== 'deliveryContext',
   )
   const obs = String(task.formPayload?.observations ?? '').trim()
   return keys.length > 0 || obs.length > 0
 }
 
 function describeTaskUpdate(task: DeliverableTask, hasUpdates: boolean): string {
-  if (!hasUpdates) return 'Sin modificaciones registradas'
+  const entregaPrefix = `Entrega ${task.entregaNumero} (${task.bimesterLabel ?? ''})`
+  if (!hasUpdates) {
+    return task.opcional
+      ? `${entregaPrefix} · Opcional sin captura`
+      : `${entregaPrefix} · Sin modificaciones registradas`
+  }
   const meta = getOfficialTemplateMeta(task.formatKey)
   if (task.hasTabs && task.formPayload?.tabs && typeof task.formPayload.tabs === 'object') {
     const tabs = task.formPayload.tabs as Record<string, Record<string, unknown>>
     const savedTabs = Object.values(tabs).filter((t) => t && Object.keys(t).length > 2).length
     return task.status === 'Pending'
-      ? `Borrador actualizado (${savedTabs}/${meta.tabsCount} hojas)`
-      : `Entregado (${savedTabs}/${meta.tabsCount} hojas)`
+      ? `${entregaPrefix} · Borrador (${savedTabs}/${meta.tabsCount} hojas)`
+      : `${entregaPrefix} · Entregado (${savedTabs}/${meta.tabsCount} hojas)`
   }
-  return task.status === 'Pending' ? 'Borrador con modificaciones' : 'Documento entregado'
+  return task.status === 'Pending'
+    ? `${entregaPrefix} · Borrador con modificaciones`
+    : `${entregaPrefix} · Documento entregado`
 }

@@ -14,7 +14,11 @@ import {
 } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
 import { sanitizePreviewUrl } from '../../../shared/utils/safePreviewUrl'
-import { getCurrentAcademicPeriod, getMonthName } from '../../../shared/utils/academicPeriod'
+import {
+  getCurrentAcademicPeriod,
+  getReportWindowForEntrega,
+  resolveAcademicPeriodById,
+} from '../../../shared/utils/academicPeriod'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi, resolveDocenteClave } from '../api/complianceApi'
@@ -33,6 +37,11 @@ import type {
   PreviewFormat,
   TemplatePreviewResult,
 } from '../types/compliance'
+import {
+  computeDeliveryGroups,
+  getTaskLockState,
+  type DeliveryGroupSummary,
+} from '../utils/deliverySchedule'
 import { buildOfficialDownloadFileName } from '../utils/templateCatalog'
 
 interface DeliverableRow extends DeliverableTask {
@@ -77,6 +86,7 @@ const successMessage = ref('')
 // Filtros y paginación
 const filters = ref<ComplianceFilters>({
   periodoId: getCurrentAcademicPeriod().id,
+  entregaNumero: undefined,
   month: undefined,
   formatKey: undefined,
   status: undefined,
@@ -90,6 +100,7 @@ const totalPages = computed(() => Math.max(1, Math.ceil(totalItems.value / limit
 
 // Datos paginados
 const tasks = ref<DeliverableTask[]>([])
+const allTutorTasks = ref<DeliverableTask[]>([])
 const docenteSummaries = ref<DocenteComplianceSummary[]>([])
 
 // Modal de formulario estructurado (Tutor)
@@ -130,10 +141,9 @@ const previewError = ref('')
 const exportWarning = ref('')
 
 const docenteColumns: { key: keyof DeliverableRow & string; label: string }[] = [
-  { key: 'title', label: 'Formato / Tarea' },
-  { key: 'reportingMonth', label: 'Mes' },
+  { key: 'title', label: 'Formato / Entregable' },
   { key: 'status', label: 'Estado' },
-  { key: 'delayDays', label: 'Días de retraso' },
+  { key: 'delayDays', label: 'Retraso' },
   { key: 'actions', label: 'Acciones' },
 ]
 
@@ -143,27 +153,21 @@ const adminColumns: { key: keyof SummaryRow & string; label: string }[] = [
   { key: 'totalDeliverables', label: 'Total' },
   { key: 'onTime', label: 'En Tiempo' },
   { key: 'late', label: 'Con Retraso' },
-  { key: 'pending', label: 'Pendientes' },
+  { key: 'pending', label: 'Pendientes (Oblig.)' },
   { key: 'totalDelayDays', label: 'Días de retraso' },
   { key: 'actions', label: 'Acciones' },
 ]
 
-const monthNames: Record<number, string> = {
-  2: 'Febrero',
-  3: 'Marzo',
-  4: 'Abril',
-  5: 'Mayo',
-  6: 'Junio',
-  9: 'Septiembre',
-  10: 'Octubre',
-  11: 'Noviembre',
-  12: 'Diciembre',
-}
+const selectedPeriodInfo = computed(() => resolveAcademicPeriodById(filters.value.periodoId))
 
 const prefilledLabels: Record<string, string> = {
   docente_clave: 'Clave docente',
   docente_nombre: 'Docente tutor',
   periodo_id: 'Periodo',
+  entrega_numero: 'Entrega',
+  reporte_label: 'Reporte',
+  bimestre_label: 'Bimestre',
+  ventana_elaboracion: 'Periodo de elaboración y entrega',
   plantel: 'Plantel',
   carrera: 'Carrera',
   semestre: 'Semestre',
@@ -171,9 +175,27 @@ const prefilledLabels: Record<string, string> = {
   turno: 'Turno',
 }
 
-const tableTaskRows = computed<DeliverableRow[]>(() =>
-  tasks.value.map((t) => ({ ...t, actions: '' })),
+const deliveryGroups = computed<DeliveryGroupSummary[]>(() =>
+  computeDeliveryGroups(allTutorTasks.value, filters.value.periodoId),
 )
+
+const visibleDeliveryGroups = computed(() => {
+  const f = filters.value
+  return deliveryGroups.value
+    .filter((group) => (f.entregaNumero ? group.entregaNumero === f.entregaNumero : true))
+    .filter((group) => (f.month ? group.window.months.includes(f.month) : true))
+    .map((group) => {
+      const filteredTasks = group.tasks.filter((t) => {
+        if (f.formatKey && t.formatKey !== f.formatKey) return false
+        if (f.status && t.status !== f.status) return false
+        return true
+      })
+      return {
+        ...group,
+        filteredRows: filteredTasks.map((t): DeliverableRow => ({ ...t, actions: '' })),
+      }
+    })
+})
 
 const tableSummaryRows = computed<SummaryRow[]>(() =>
   docenteSummaries.value.map((s) => ({
@@ -184,11 +206,12 @@ const tableSummaryRows = computed<SummaryRow[]>(() =>
 )
 
 const docenteKpis = computed(() => {
-  const onTime = tasks.value.filter((d) => d.status === 'OnTime').length
-  const late = tasks.value.filter((d) => d.status === 'Late').length
-  const pending = tasks.value.filter((d) => d.status === 'Pending').length
-  const delayDays = tasks.value.reduce((acc, curr) => acc + (curr.delayDays || 0), 0)
-  return { onTime, late, pending, delayDays }
+  const mandatory = allTutorTasks.value.filter((d) => !d.opcional)
+  const onTime = allTutorTasks.value.filter((d) => d.status === 'OnTime').length
+  const late = allTutorTasks.value.filter((d) => d.status === 'Late').length
+  const pending = mandatory.filter((d) => d.status === 'Pending').length
+  const delayDays = allTutorTasks.value.reduce((acc, curr) => acc + (curr.delayDays || 0), 0)
+  return { onTime, late, pending, delayDays, total: mandatory.length }
 })
 
 const adminKpis = computed(() => {
@@ -292,26 +315,25 @@ async function loadData(): Promise<void> {
     if (isAdmin.value) {
       const [res, formatsRes] = await Promise.all([
         complianceApi.getDocenteSummaries(filters.value, page.value, limit.value),
-        complianceApi.getFormatsOverview(filters.value.periodoId),
+        complianceApi.getFormatsOverview(filters.value.periodoId, filters.value.entregaNumero),
       ])
       docenteSummaries.value = res.data
       totalItems.value = res.total
       formatsOverview.value = formatsRes
     } else {
       const clave = resolveDocenteClave(currentUser.value?.username)
-      const res = await complianceApi.getDeliverables(
-        clave,
-        filters.value.periodoId,
-        page.value,
-        limit.value,
-        {
+      const [allRes, filteredRes] = await Promise.all([
+        complianceApi.getDeliverables(clave, filters.value.periodoId, 1, 50),
+        complianceApi.getDeliverables(clave, filters.value.periodoId, 1, 50, {
+          entregaNumero: filters.value.entregaNumero,
           month: filters.value.month,
           formatKey: filters.value.formatKey,
           status: filters.value.status,
-        },
-      )
-      tasks.value = res.data
-      totalItems.value = res.total
+        }),
+      ])
+      allTutorTasks.value = allRes.data
+      tasks.value = filteredRes.data
+      totalItems.value = filteredRes.total
     }
   } catch (error) {
     errorMessage.value = normalizeApiError(error).message
@@ -337,10 +359,26 @@ function goToPage(nextPage: number): void {
 
 // Apertura y guardado de formulario estructurado (Tutor)
 async function openTaskForm(task: DeliverableTask): Promise<void> {
+  if (!isAdmin.value) {
+    const lock = getTaskLockState(task, allTutorTasks.value)
+    if (lock.locked) {
+      errorMessage.value = lock.reason
+      return
+    }
+  }
+
+  const query: Record<string, string> = {
+    entrega: String(task.entregaNumero ?? 1),
+  }
+  if (task.defaultTabKey) {
+    query.tabKey = task.defaultTabKey
+  }
+
   if (task.formatKey === 'PlanTrabajo') {
     await router.push({
       name: 'compliance-plan-trabajo',
       params: { deliverableId: task.id },
+      query,
     })
     return
   }
@@ -348,6 +386,7 @@ async function openTaskForm(task: DeliverableTask): Promise<void> {
     await router.push({
       name: 'compliance-diagnostico-inicial',
       params: { deliverableId: task.id },
+      query,
     })
     return
   }
@@ -355,6 +394,7 @@ async function openTaskForm(task: DeliverableTask): Promise<void> {
     await router.push({
       name: 'compliance-anexo-14',
       params: { deliverableId: task.id },
+      query,
     })
     return
   }
@@ -362,6 +402,7 @@ async function openTaskForm(task: DeliverableTask): Promise<void> {
     await router.push({
       name: 'compliance-anexo-15',
       params: { deliverableId: task.id },
+      query,
     })
     return
   }
@@ -369,6 +410,7 @@ async function openTaskForm(task: DeliverableTask): Promise<void> {
     await router.push({
       name: 'compliance-anexo-19a',
       params: { deliverableId: task.id },
+      query,
     })
     return
   }
@@ -376,6 +418,7 @@ async function openTaskForm(task: DeliverableTask): Promise<void> {
     await router.push({
       name: 'compliance-seguimiento-mensual',
       params: { deliverableId: task.id },
+      query,
     })
     return
   }
@@ -383,6 +426,7 @@ async function openTaskForm(task: DeliverableTask): Promise<void> {
     await router.push({
       name: 'compliance-seguimiento-final',
       params: { deliverableId: task.id },
+      query,
     })
     return
   }
@@ -578,7 +622,8 @@ async function handleExportTemplate(task: DeliverableTask, tabKey?: string): Pro
       task.formatKey,
       task.periodoId,
       task.docenteClave,
-      tabKey,
+      tabKey ?? task.defaultTabKey,
+      task.entregaNumero,
     )
     document.body.appendChild(link)
     link.click()
@@ -612,7 +657,8 @@ async function openDocenteDetail(summary: DocenteComplianceSummary): Promise<voi
       summary.docenteClave,
       filters.value.periodoId,
       1,
-      20,
+      40,
+      { entregaNumero: filters.value.entregaNumero },
     )
     docenteModalTasks.value = res.data
   } catch {
@@ -695,6 +741,7 @@ async function openFormatDetail(overview: FormatComplianceOverview): Promise<voi
     formatTutorEntries.value = await complianceApi.getFormatTutorEntries(
       overview.formatKey,
       filters.value.periodoId,
+      filters.value.entregaNumero,
     )
   } catch (error) {
     errorMessage.value = normalizeApiError(error).message
@@ -733,8 +780,8 @@ onMounted(() => {
     :title="isAdmin ? 'Supervisión de Cumplimiento Institucional' : 'Mis Tareas y Formatos de Tutoría'"
     :description="
       isAdmin
-        ? 'Lista general de los 54 docentes tutores, revisión de tareas estructuradas y seguimiento de entregas.'
-        : 'Captura estructurada de los 7 formatos institucionales pre-rellenados desde BD, con vista previa y exportación.'
+        ? 'Seguimiento general de docentes tutores, 4 entregas bimestrales y validación de formatos oficiales.'
+        : 'Entregas bimestrales secuenciales con formatos institucionales pre-rellenados, vista previa y exportación.'
     "
   >
     <UiAlert
@@ -771,92 +818,184 @@ onMounted(() => {
         :on-time-count="docenteKpis.onTime"
         :late-count="docenteKpis.late"
         :pending-count="docenteKpis.pending"
+        :total-count="docenteKpis.total"
         :total-delay-days="docenteKpis.delayDays"
       />
     </div>
 
-    <!-- Bloque 3A: Vista Tutor -->
-    <div v-if="!isAdmin" class="compliance-block">
-      <UiCard
-        title="Formatos y Anexos del Periodo"
-        description="Completa los campos requeridos por formato o pestaña. Los datos maestros del sistema vienen pre-rellenados."
-        :aria-busy="isLoading"
-      >
-        <UiAlert v-if="isLoading" tone="info" title="Sincronizando tareas..." />
-        <UiTable
-          v-else
-          label="Tabla de tareas de cumplimiento del docente"
-          :columns="docenteColumns"
-          :rows="tableTaskRows"
-        >
-          <template #cell-title="{ row }">
-            <div class="format-cell">
-              <div class="format-title-row">
-                <span class="format-title">{{ row.title }}</span>
-                <UiBadge v-if="row.hasTabs && row.tabs" tone="info">
-                  {{ row.tabs.length }} pestañas
-                </UiBadge>
-                <UiBadge v-if="row.requiresPhotoEvidence" tone="purple">
-                  Con evidencia fotográfica
-                </UiBadge>
+    <!-- Bloque 3A: Vista Tutor — 4 Entregas Bimestrales Secuenciales -->
+    <div v-if="!isAdmin" class="compliance-block delivery-blocks-stack">
+      <UiAlert v-if="isLoading" tone="info" title="Sincronizando entregas bimestrales..." />
+
+      <template v-else>
+        <div class="schedule-overview-strip" aria-label="Calendario de entregas del periodo">
+          <div class="schedule-overview-head">
+            <div>
+              <h2 class="schedule-heading">Calendario de 4 entregas · {{ selectedPeriodInfo.label }}</h2>
+              <p class="schedule-subtitle">
+                Envía todos los formatos obligatorios de cada entrega para desbloquear el siguiente bimestre.
+                El <strong>Anexo 15</strong> es opcional y nunca bloquea el avance.
+              </p>
+            </div>
+            <div class="schedule-stepper" role="list" aria-label="Estado de entregas">
+              <div
+                v-for="g in deliveryGroups"
+                :key="g.entregaNumero"
+                role="listitem"
+                class="step-pill"
+                :class="{
+                  completed: g.isComplete,
+                  locked: g.isLocked,
+                  active: !g.isLocked && !g.isComplete,
+                }"
+              >
+                <span class="step-num">E{{ g.entregaNumero }}</span>
+                <span class="step-meta">{{ g.mandatoryCompleted }}/{{ g.mandatoryTotal }}</span>
               </div>
-              <span class="format-code">{{ row.formatKey }}</span>
             </div>
-          </template>
-
-          <template #cell-reportingMonth="{ row }">
-            <span>{{ row.reportingMonth ? getMonthName(row.reportingMonth) : 'Semestral' }}</span>
-          </template>
-
-          <template #cell-status="{ row }">
-            <DeliverableStatusBadge :status="row.status" />
-          </template>
-
-          <template #cell-delayDays="{ row }">
-            <span :class="{ 'retraso-badge': row.delayDays > 0 }">
-              {{ row.delayDays > 0 ? `${row.delayDays} días` : '0 días' }}
-            </span>
-          </template>
-
-          <template #cell-actions="{ row }">
-            <div class="row-actions">
-              <UiButton variant="primary" class="btn-sm" @click="openTaskForm(row)">
-                {{ row.status === 'Pending' ? 'Capturar' : 'Editar' }}
-              </UiButton>
-              <UiButton
-                variant="secondary"
-                class="btn-sm"
-                :disabled="isPreviewing"
-                @click="openPreviewModal(row)"
-              >
-                Vista previa
-              </UiButton>
-              <UiButton
-                variant="secondary"
-                class="btn-sm"
-                :disabled="isExporting"
-                @click="handleExportTemplate(row)"
-              >
-                Exportar
-              </UiButton>
-            </div>
-          </template>
-        </UiTable>
-
-        <div v-if="!isLoading && totalItems > 0" class="pagination-bar">
-          <span class="pagination-info">
-            Página {{ page }} de {{ totalPages }} ({{ totalItems }} registros)
-          </span>
-          <div class="pagination-actions">
-            <UiButton variant="secondary" class="btn-sm" :disabled="page <= 1" @click="goToPage(page - 1)">
-              Anterior
-            </UiButton>
-            <UiButton variant="secondary" class="btn-sm" :disabled="page >= totalPages" @click="goToPage(page + 1)">
-              Siguiente
-            </UiButton>
           </div>
         </div>
-      </UiCard>
+
+        <UiAlert
+          v-if="visibleDeliveryGroups.every((g) => g.filteredRows.length === 0)"
+          tone="info"
+          title="Sin formatos con los filtros actuales"
+        >
+          <UiText>Ajusta los filtros de entrega, mes, formato o estado para visualizar tus tareas.</UiText>
+        </UiAlert>
+
+        <section
+          v-for="group in visibleDeliveryGroups"
+          :key="group.entregaNumero"
+          class="delivery-card-wrapper"
+          :class="{ 'is-locked': group.isLocked, 'is-complete': group.isComplete }"
+        >
+          <UiCard
+            :title="`${group.window.deliveryLabel} · ${group.window.reportLabel}`"
+            :description="`${group.window.bimesterLabel} · ${group.window.elaborationWindowLabel}`"
+            :aria-busy="isLoading"
+          >
+            <div class="delivery-header-meta">
+              <div class="delivery-badges-row">
+                <UiBadge :tone="group.isComplete ? 'success' : group.isLocked ? 'warning' : 'info'">
+                  {{ group.isComplete ? 'Entrega completa' : group.isLocked ? 'Bloqueada' : 'Disponible para captura' }}
+                </UiBadge>
+                <UiBadge tone="purple">
+                  Obligatorios: {{ group.mandatoryCompleted }} / {{ group.mandatoryTotal }}
+                </UiBadge>
+                <UiBadge v-if="group.optionalTotal > 0" tone="info">
+                  + {{ group.optionalTotal }} opcional (Anexo 15)
+                </UiBadge>
+              </div>
+
+              <div class="delivery-progress-track" aria-hidden="true">
+                <div
+                  class="delivery-progress-fill"
+                  :class="{ complete: group.isComplete }"
+                  :style="{
+                    width: `${group.mandatoryTotal > 0 ? Math.round((group.mandatoryCompleted / group.mandatoryTotal) * 100) : 0}%`,
+                  }"
+                />
+              </div>
+
+              <p v-if="group.window.finalReportNote" class="final-report-note">
+                {{ group.window.finalReportNote }}
+              </p>
+            </div>
+
+            <UiAlert
+              v-if="group.isLocked"
+              tone="warning"
+              :title="`Bloqueada hasta concluir la Entrega ${group.blockingEntrega ?? group.entregaNumero - 1}`"
+            >
+              <UiText>
+                Debes enviar todos los formatos obligatorios de la entrega anterior antes de capturar o enviar esta entrega.
+                <template v-if="group.missingMandatoryTitles.length > 0">
+                  Pendientes: <strong>{{ group.missingMandatoryTitles.join(', ') }}</strong>.
+                </template>
+                El Anexo 15 es opcional y no bloquea el avance.
+              </UiText>
+            </UiAlert>
+
+            <UiAlert
+              v-if="group.filteredRows.length === 0"
+              tone="info"
+              title="Sin formatos coincidentes en esta entrega"
+            >
+              <UiText>Ningún formato de esta entrega coincide con el filtro seleccionado.</UiText>
+            </UiAlert>
+
+            <UiTable
+              v-else
+              :label="`Tabla de entregables de ${group.window.deliveryLabel}`"
+              :columns="docenteColumns"
+              :rows="group.filteredRows"
+            >
+              <template #cell-title="{ row }">
+                <div class="format-cell">
+                  <div class="format-title-row">
+                    <span class="order-index">{{ row.orderInDelivery }}.</span>
+                    <span class="format-title">{{ row.title }}</span>
+                    <UiBadge v-if="row.opcional" tone="warning">Opcional</UiBadge>
+                    <UiBadge v-if="row.defaultTabKey" tone="info">
+                      Hoja: {{ row.tabs?.find((t) => t.tabKey === row.defaultTabKey)?.label ?? row.defaultTabKey }}
+                    </UiBadge>
+                    <UiBadge v-if="row.requiresPhotoEvidence" tone="purple">
+                      Con evidencia fotográfica
+                    </UiBadge>
+                  </div>
+                  <span v-if="row.opcional && row.optionalNote" class="optional-note-inline">
+                    {{ row.optionalNote }}
+                  </span>
+                  <span v-else class="format-code">
+                    {{ row.formatKey }} · {{ row.bimesterLabel }}
+                  </span>
+                </div>
+              </template>
+
+              <template #cell-status="{ row }">
+                <DeliverableStatusBadge :status="row.status" />
+              </template>
+
+              <template #cell-delayDays="{ row }">
+                <span :class="{ 'retraso-badge': row.delayDays > 0 }">
+                  {{ row.delayDays > 0 ? `${row.delayDays} días` : '0 días' }}
+                </span>
+              </template>
+
+              <template #cell-actions="{ row }">
+                <div class="row-actions">
+                  <UiButton
+                    variant="primary"
+                    class="btn-sm"
+                    :disabled="group.isLocked"
+                    :title="group.isLocked ? 'Completa los obligatorios de la entrega anterior para habilitar.' : undefined"
+                    @click="openTaskForm(row)"
+                  >
+                    {{ group.isLocked ? 'Bloqueada' : row.status === 'Pending' ? 'Capturar' : 'Editar' }}
+                  </UiButton>
+                  <UiButton
+                    variant="secondary"
+                    class="btn-sm"
+                    :disabled="isPreviewing"
+                    @click="openPreviewModal(row, row.defaultTabKey)"
+                  >
+                    Vista previa
+                  </UiButton>
+                  <UiButton
+                    variant="secondary"
+                    class="btn-sm"
+                    :disabled="isExporting"
+                    @click="handleExportTemplate(row, row.defaultTabKey)"
+                  >
+                    Exportar
+                  </UiButton>
+                </div>
+              </template>
+            </UiTable>
+          </UiCard>
+        </section>
+      </template>
     </div>
 
     <!-- Bloque 3B: Vista Coordinador / Admin -->
@@ -881,6 +1020,14 @@ onMounted(() => {
                   <span class="format-title">{{ row.title }}</span>
                   <UiBadge tone="info">.{{ row.extension.toUpperCase() }}</UiBadge>
                   <UiBadge v-if="row.hasTabs" tone="purple">{{ row.tabsCount }} hojas</UiBadge>
+                  <UiBadge v-if="row.opcional" tone="warning">Opcional</UiBadge>
+                  <UiBadge
+                    v-for="e in row.deliveries"
+                    :key="e"
+                    tone="info"
+                  >
+                    E{{ e }}
+                  </UiBadge>
                 </div>
                 <span class="format-desc">{{ row.description }}</span>
               </div>
@@ -1243,16 +1390,27 @@ onMounted(() => {
           v-else
           label="Detalle de tareas de cumplimiento del docente"
           :columns="[
+            { key: 'entregaNumero', label: 'Entrega / Bimestre' },
             { key: 'title', label: 'Formato' },
-            { key: 'reportingMonth', label: 'Mes' },
             { key: 'status', label: 'Estado' },
-            { key: 'delayDays', label: 'Días de retraso' },
-            { key: 'actions', label: 'Plantilla' },
+            { key: 'delayDays', label: 'Retraso' },
+            { key: 'actions', label: 'Acciones' },
           ]"
           :rows="docenteModalTasks.map((t) => ({ ...t, actions: '' }))"
         >
-          <template #cell-reportingMonth="{ row }">
-            <span>{{ row.reportingMonth ? getMonthName(row.reportingMonth) : 'Semestral' }}</span>
+          <template #cell-entregaNumero="{ row }">
+            <div class="format-cell">
+              <strong>Entrega {{ row.entregaNumero }}</strong>
+              <span class="format-desc">
+                {{ row.bimesterLabel || getReportWindowForEntrega(row.periodoId, row.entregaNumero).bimesterLabel }}
+              </span>
+            </div>
+          </template>
+          <template #cell-title="{ row }">
+            <div class="format-title-row">
+              <span>{{ row.title }}</span>
+              <UiBadge v-if="row.opcional" tone="warning">Opcional</UiBadge>
+            </div>
           </template>
           <template #cell-status="{ row }">
             <DeliverableStatusBadge :status="row.status" />
@@ -1267,14 +1425,14 @@ onMounted(() => {
               <UiButton variant="primary" class="btn-sm" @click="inspectTutorModifications(row)">
                 Ver modificaciones
               </UiButton>
-              <UiButton variant="secondary" class="btn-sm" @click="openPreviewModal(row)">
+              <UiButton variant="secondary" class="btn-sm" @click="openPreviewModal(row, row.defaultTabKey)">
                 Vista previa
               </UiButton>
               <UiButton
                 variant="secondary"
                 class="btn-sm"
                 :disabled="isExporting"
-                @click="handleExportTemplate(row)"
+                @click="handleExportTemplate(row, row.defaultTabKey)"
               >
                 Descargar
               </UiButton>
@@ -1388,7 +1546,7 @@ onMounted(() => {
                 variant="secondary"
                 class="btn-sm"
                 :disabled="isPreviewing"
-                @click="openPreviewModal(row.task)"
+                @click="openPreviewModal(row.task, row.task.defaultTabKey)"
               >
                 Vista previa
               </UiButton>
@@ -1396,7 +1554,7 @@ onMounted(() => {
                 variant="secondary"
                 class="btn-sm"
                 :disabled="isExporting"
-                @click="handleExportTemplate(row.task)"
+                @click="handleExportTemplate(row.task, row.task.defaultTabKey)"
               >
                 Descargar
               </UiButton>
@@ -1419,6 +1577,140 @@ onMounted(() => {
 
 .compliance-block:last-child {
   margin-bottom: 0;
+}
+
+.delivery-blocks-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.schedule-overview-strip {
+  padding: 1rem 1.25rem;
+  border-radius: 12px;
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-left: 4px solid var(--color-accent, #c5a059);
+  background-color: var(--color-surface-white, #ffffff);
+  box-shadow: var(--card-shadow);
+}
+
+.schedule-overview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.schedule-heading {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--color-text-primary, #1e293b);
+  margin: 0 0 0.25rem;
+}
+
+.schedule-subtitle {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--color-text-secondary, #64748b);
+}
+
+.schedule-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-border, #e2e8f0);
+  background-color: var(--color-bg-light, #f8fafc);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.step-pill.active {
+  border-color: var(--color-primary, #1b396a);
+  background-color: var(--color-primary-subtle, #ebf3ff);
+  color: var(--color-primary, #1b396a);
+  font-weight: 600;
+}
+
+.step-pill.completed {
+  border-color: var(--color-success-border, #a7f3d0);
+  background-color: var(--color-success-badge, #d1fae5);
+  color: var(--color-success-text, #065f46);
+  font-weight: 600;
+}
+
+.step-pill.locked {
+  opacity: 0.75;
+  color: var(--color-text-secondary, #64748b);
+}
+
+.step-num {
+  font-weight: 700;
+}
+
+.delivery-card-wrapper.is-locked {
+  opacity: 0.92;
+}
+
+.delivery-header-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.delivery-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.delivery-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background-color: var(--color-gray-200, #e2e8f0);
+  overflow: hidden;
+}
+
+.delivery-progress-fill {
+  height: 100%;
+  background-color: var(--color-primary, #1b396a);
+  border-radius: 999px;
+  transition: width 200ms ease;
+}
+
+.delivery-progress-fill.complete {
+  background-color: var(--color-success-strong, #15803d);
+}
+
+.final-report-note {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--color-primary, #1b396a);
+  font-weight: 500;
+}
+
+.order-index {
+  font-weight: 700;
+  color: var(--color-primary, #1b396a);
+  font-variant-numeric: tabular-nums;
+}
+
+.optional-note-inline {
+  font-size: 0.78rem;
+  color: var(--color-warning-text, #92400e);
+  max-width: 60ch;
+  white-space: normal;
 }
 
 .format-cell {
