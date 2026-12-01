@@ -12,8 +12,11 @@ RUN dotnet publish "TecNM.Api.csproj" -c Release -o /app/publish /p:UseAppHost=f
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
 
-RUN mkdir -p /app/uploads/documents /app/uploads/templates
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc fonts-liberation \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /app/uploads/documents /app/uploads/templates
 COPY --from=build /app/publish .
 
-EXPOSE 5185
+EXPOSE 6090
 ENTRYPOINT ["dotnet", "TecNM.Api.dll"]
