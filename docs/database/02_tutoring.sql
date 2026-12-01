@@ -120,7 +120,10 @@ CREATE TABLE IF NOT EXISTS tutoring_referrals (
     referral_reason varchar(32) NOT NULL,
     observations text NULL,
     contact_phone varchar(20) NULL,
-    status varchar(16) NOT NULL DEFAULT 'InTracking',
+    status varchar(16) NOT NULL DEFAULT 'Sent',
+    request_id uuid NULL,
+    detected_by_teacher_name varchar(160) NULL,
+    coordinator_notes text NULL,
     
     -- Campos de Auditoría Inmutable (Estándar TecNM)
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -135,10 +138,10 @@ CREATE TABLE IF NOT EXISTS tutoring_referrals (
     deleted_ip varchar(45) NULL,
 
     -- Restricciones de Dominio e Integridad
-    CONSTRAINT chk_referrals_source CHECK (detection_source IN ('Tutor', 'Maestro')),
-    CONSTRAINT chk_referrals_area CHECK (support_area IN ('Psychology', 'SocialWork', 'Nursing', 'Tutoring')),
-    CONSTRAINT chk_referrals_reason CHECK (referral_reason IN ('Academic', 'Emotional', 'Personal', 'Discipline')),
-    CONSTRAINT chk_referrals_status CHECK (status IN ('InTracking', 'Resolved'))
+    CONSTRAINT chk_referrals_source CHECK (detection_source IN ('Tutor', 'Docente')),
+    CONSTRAINT chk_referrals_area CHECK (support_area IN ('Psychology', 'SocialWork', 'Nursing', 'Tutoring', 'Performance', 'Academic')),
+    CONSTRAINT chk_referrals_reason CHECK (referral_reason IN ('Academic', 'Emotional', 'Personal', 'Discipline', 'Health', 'Socioeconomic')),
+    CONSTRAINT chk_referrals_status CHECK (status IN ('Sent', 'Received', 'Read', 'Unread', 'Attended', 'Unattended'))
 );
 
 -- Índices de optimización para búsquedas por estudiante y bandeja por área
@@ -146,6 +149,13 @@ CREATE INDEX IF NOT EXISTS idx_referrals_student_history
     ON tutoring_referrals (matricula, periodo_id) WHERE is_deleted = false;
 CREATE INDEX IF NOT EXISTS idx_referrals_area_status 
     ON tutoring_referrals (support_area, status) WHERE is_deleted = false;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_referrals_active
+    ON tutoring_referrals (matricula, periodo_id, support_area)
+    WHERE is_deleted = false AND status <> 'Attended';
+CREATE UNIQUE INDEX IF NOT EXISTS uq_referrals_request
+    ON tutoring_referrals (tutor_clave, request_id)
+    WHERE request_id IS NOT NULL;
 
 -- Trigger para mantener updated_at automáticamente
 DROP TRIGGER IF EXISTS trg_tutoring_referrals_updated_at ON tutoring_referrals;
