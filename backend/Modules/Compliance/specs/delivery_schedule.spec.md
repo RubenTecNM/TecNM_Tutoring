@@ -19,3 +19,9 @@
 - Para un formato individual se usa su propia fecha. Para el libro mensual o final se usa la última fecha configurada de sus documentos obligatorios, excluido el informe exclusivo de coordinación. Se aplica la misma relación formato–informe que usa la secuencia.
 - Si no hay fecha aplicable, se acepta el envío con `OnTime` y cero días de retraso, como en las asignaciones anteriores al calendario. Los borradores no se clasifican.
 - Se conservan `status` y `delay_days` del primer envío. Las modificaciones al calendario y los reintentos idénticos no recalculan una entrega ya guardada. El listado y los resúmenes leen esos campos.
+
+## Tareas agrupadas del docente
+
+- `GET /api/compliance/deliveries/{periodoId}` para User. Solo consulta tareas del docente de la sesión. Devuelve los informes 1 a 4 con sus tareas y avance de secuencia. Agrupa formatos con la misma regla de la secuencia y conserva tareas antiguas sin informe en un bloque separado.
+- Filtros opcionales `entregaNumero` (1 a 4), `month`, `formatKey` y `status`. Se filtran las tareas visibles sin alterar los requisitos de avance. Un periodo sin calendario puede mostrar sus tareas sin informe cuando no se pide un informe específico.
+- Las vistas previas, exportaciones y formularios mantienen sus rutas. Los endpoints de listado y resúmenes existentes conservan su contrato.

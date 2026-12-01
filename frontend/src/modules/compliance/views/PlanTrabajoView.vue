@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import DeliveryContextBanner from '../components/DeliveryContextBanner.vue'
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   UiAlert,
   UiBadge,
@@ -13,6 +13,7 @@ import {
   UiText,
 } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
+import { useUnsavedChangesGuard } from '../../../shared/composables/useUnsavedChangesGuard'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi, isPersistedTask } from '../api/complianceApi'
@@ -404,10 +405,7 @@ function goBack(): void {
   void router.push({ name: 'compliance-dashboard' })
 }
 
-onBeforeRouteLeave(() => {
-  if (!isDirty.value) return true
-  return window.confirm('Hay cambios sin guardar en el Plan de Trabajo. ¿Deseas salir?')
-})
+useUnsavedChangesGuard(isDirty, 'Hay cambios sin guardar en el Plan de Trabajo. ¿Deseas salir?')
 
 onMounted(() => {
   void loadPlanTrabajo()

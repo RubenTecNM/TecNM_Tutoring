@@ -32,6 +32,21 @@ public sealed class DeliveryScheduleController(DeliveryScheduleService service) 
             : Ok(progress);
     }
 
+    [HttpGet("/api/compliance/deliveries/{periodId:int}")]
+    [Authorize(Roles = "User")]
+    public async Task<ActionResult<IReadOnlyList<TutorDeliveryGroup>>> GetDeliveries(
+        int periodId, [FromQuery] TutorDeliveryQuery query, CancellationToken cancellationToken)
+    {
+        var teacherKey = User.FindFirst("docente_clave")?.Value;
+        if (string.IsNullOrWhiteSpace(teacherKey))
+            return Forbid();
+
+        var groups = await service.GetTutorDeliveryGroupsAsync(periodId, teacherKey, query, cancellationToken);
+        return groups is null
+            ? UnprocessableEntity(new { message = "Los filtros de los informes no son válidos." })
+            : Ok(groups);
+    }
+
     [HttpPut]
     [Authorize(Roles = "Admin")]
     public async Task<ActionResult<DeliveryScheduleResponse>> Save(

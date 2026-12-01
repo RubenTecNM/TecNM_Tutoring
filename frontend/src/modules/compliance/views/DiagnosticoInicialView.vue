@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import DeliveryContextBanner from '../components/DeliveryContextBanner.vue'
+import WorkbookPreviewPane from '../components/WorkbookPreviewPane.vue'
 import { computed, onMounted, ref } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   UiAlert,
   UiBadge,
@@ -13,6 +14,7 @@ import {
   UiText,
 } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
+import { useUnsavedChangesGuard } from '../../../shared/composables/useUnsavedChangesGuard'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi, isPersistedTask } from '../api/complianceApi'
@@ -237,7 +239,8 @@ async function handleReview(): Promise<void> {
 async function openPreview(): Promise<void> {
   if (!task.value || isPreviewing.value) return
   isPreviewOpen.value = true
-  await fetchPreview()
+  previewError.value = ''
+  if (!isPersistedTask(task.value.id)) await fetchPreview()
 }
 
 async function fetchPreview(): Promise<void> {
@@ -297,10 +300,7 @@ function goBack(): void {
   void router.push({ name: 'compliance-dashboard' })
 }
 
-onBeforeRouteLeave(() => {
-  if (!isDirty.value) return true
-  return window.confirm('Hay cambios sin guardar en el Diagnóstico Inicial. ¿Deseas salir?')
-})
+useUnsavedChangesGuard(isDirty, 'Hay cambios sin guardar en el Diagnóstico Inicial. ¿Deseas salir?')
 
 onMounted(() => {
   void loadDiagnostico()
@@ -551,7 +551,11 @@ onMounted(() => {
         <UiAlert v-if="previewError" tone="danger" title="Aviso">
           <UiText>{{ previewError }}</UiText>
         </UiAlert>
-        <UiAlert v-if="isPreviewing" tone="info" title="Generando vista previa..." />
+        <WorkbookPreviewPane
+          v-if="isPreviewOpen && task && isPersistedTask(task.id)"
+          :task-id="task.id"
+        />
+        <UiAlert v-else-if="isPreviewing" tone="info" title="Generando vista previa..." />
 
         <iframe
           v-else-if="previewResult?.previewUrlOrContent"

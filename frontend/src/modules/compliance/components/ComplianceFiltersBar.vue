@@ -8,6 +8,7 @@ const props = withDefaults(
     modelValue: ComplianceFilters
     availablePeriodos?: { id: number; label: string }[]
     showTeacherSearch?: boolean
+    showReportFilter?: boolean
   }>(),
   {
     availablePeriodos: () => [
@@ -15,6 +16,7 @@ const props = withDefaults(
       { id: 2, label: 'Ago - Dic 2026' },
     ],
     showTeacherSearch: false,
+    showReportFilter: false,
   },
 )
 
@@ -66,6 +68,11 @@ const monthOptions = computed(() => {
   ]
 })
 
+const reportOptions = [
+  { value: '', label: 'Todos los informes' },
+  ...[1, 2, 3, 4].map(number => ({ value: String(number), label: `Informe ${number}` })),
+]
+
 const statusOptions = [
   { value: '', label: 'Todos los estados' },
   { value: 'OnTime', label: 'En tiempo' },
@@ -95,7 +102,16 @@ function onPeriodoChange(val: string) {
   emit('update:modelValue', {
     ...props.modelValue,
     periodoId: newPeriodoId,
+    entregaNumero: undefined,
     month: isCurrentMonthValid ? props.modelValue.month : undefined,
+  })
+}
+
+function onReportChange(val: string) {
+  emit('update:modelValue', {
+    ...props.modelValue,
+    entregaNumero: val ? Number(val) : undefined,
+    month: undefined,
   })
 }
 
@@ -129,7 +145,7 @@ function onSearchChange(val: string) {
 </script>
 
 <template>
-  <UiCard title="Filtros de Búsqueda" description="Filtrar por periodo lectivo, mes, formato o estado">
+  <UiCard title="Filtros de Búsqueda">
     <div class="filters-grid">
       <UiField
         :model-value="String(modelValue.periodoId)"
@@ -137,6 +153,15 @@ function onSearchChange(val: string) {
         as="select"
         :options="periodoOptions"
         @update:model-value="onPeriodoChange"
+      />
+
+      <UiField
+        v-if="showReportFilter"
+        :model-value="modelValue.entregaNumero !== undefined ? String(modelValue.entregaNumero) : ''"
+        label="Informe"
+        as="select"
+        :options="reportOptions"
+        @update:model-value="onReportChange"
       />
 
       <UiField

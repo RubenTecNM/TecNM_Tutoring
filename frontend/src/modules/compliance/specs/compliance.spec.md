@@ -213,3 +213,15 @@ La hoja permite guardar hasta 10 fotografías JPG, PNG o WEBP de máximo 5 MiB c
 ## Cumplimiento por formato
 
 Coordinación selecciona uno de los cuatro informes de tutor y un formato para consultar el padrón activo y sus estados, incluido «Sin asignar». Puede buscar por clave o nombre, filtrar por estado y usar las acciones de formulario, vista previa, exportación y revisión de una tarea asignada.
+
+## Tareas agrupadas por informe
+
+El docente ve sus tareas dentro de cada uno de los cuatro informes y puede filtrar por informe, por mes, por formato y por estado. Los contadores muestran el avance real de la secuencia aunque se filtren las filas. Las tareas anteriores que quedan fuera del calendario se muestran aparte. Las opciones de consulta y exportación siguen disponibles en informes bloqueados.
+
+## Vista previa de hojas
+
+Diagnóstico Inicial, Seguimiento Mensual y Seguimiento Final pueden alternar entre PDF oficial y vista de hojas. La tabla se genera a partir del archivo del backend para mostrar la captura guardada y permite elegir una hoja de la plantilla. La descarga oficial permanece disponible con ambas vistas.
+
+## Protección de cambios sin guardar
+
+Los siete formularios de Cumplimiento y el formulario de captura del tablero avisan antes de salir con cambios sin guardar. En la navegación interna se muestra la confirmación de la aplicación. Al recargar o cerrar la pestaña, se solicita el aviso nativo del navegador. Un guardado exitoso o descartar los cambios desactiva el aviso. Un error al guardar mantiene la protección.

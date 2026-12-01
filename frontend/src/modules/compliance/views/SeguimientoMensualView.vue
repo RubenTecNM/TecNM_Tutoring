@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import DeliveryContextBanner from '../components/DeliveryContextBanner.vue'
+import WorkbookPreviewPane from '../components/WorkbookPreviewPane.vue'
 import { computed, onMounted, ref, toRaw } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   UiAlert,
   UiBadge,
@@ -13,6 +14,7 @@ import {
   UiText,
 } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
+import { useUnsavedChangesGuard } from '../../../shared/composables/useUnsavedChangesGuard'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi, isPersistedTask } from '../api/complianceApi'
@@ -581,7 +583,8 @@ function handleSignatureImageUpload(event: Event): void {
 async function openPreview(): Promise<void> {
   if (!task.value || isPreviewing.value) return
   isPreviewOpen.value = true
-  await fetchPreview()
+  previewError.value = ''
+  if (!isPersistedTask(task.value.id)) await fetchPreview()
 }
 
 async function fetchPreview(): Promise<void> {
@@ -631,10 +634,7 @@ function goBack(): void {
   void router.push({ name: 'compliance-dashboard' })
 }
 
-onBeforeRouteLeave(() => {
-  if (!isTabDirty.value) return true
-  return window.confirm('Hay cambios sin guardar en la pestaña actual. ¿Deseas salir?')
-})
+useUnsavedChangesGuard(isTabDirty)
 
 onMounted(() => {
   void loadWorkbook()
@@ -1005,7 +1005,12 @@ onMounted(() => {
           <UiButton variant="primary" class="btn-sm" :loading="isExporting" @click="handleExport">Exportar .xlsx</UiButton>
         </div>
         <UiAlert v-if="previewError" tone="danger" title="Aviso"><UiText>{{ previewError }}</UiText></UiAlert>
-        <UiAlert v-if="isPreviewing" tone="info" title="Generando vista previa..." />
+        <WorkbookPreviewPane
+          v-if="isPreviewOpen && task && isPersistedTask(task.id)"
+          :task-id="task.id"
+          :tab-key="activeTabKey"
+        />
+        <UiAlert v-else-if="isPreviewing" tone="info" title="Generando vista previa..." />
         <iframe v-else-if="previewResult?.previewUrlOrContent" :src="previewResult.previewUrlOrContent" class="preview-frame" title="Vista previa mensual" />
         <pre v-else-if="!previewError" class="payload-preview">{{ JSON.stringify(getTabPayload(activeTabKey), null, 2) }}</pre>
         <div class="dialog-actions">

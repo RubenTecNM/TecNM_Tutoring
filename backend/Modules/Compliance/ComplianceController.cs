@@ -106,6 +106,29 @@ public sealed class ComplianceController(ComplianceService service, PhotoEvidenc
         return File(pdf, "application/pdf");
     }
 
+    [HttpGet("tasks/{id:guid}/preview/worksheets")]
+    public async Task<IActionResult> PreviewWorksheets(Guid id, [FromQuery] string? tabKey,
+        [FromServices] ComplianceDocumentExport exporter, CancellationToken cancellationToken)
+    {
+        var result = await GetTask(id, cancellationToken);
+        if (result.Result is not OkObjectResult { Value: DeliverableFormTask task })
+            return result.Result!;
+
+        if (task.FormatKey is not ("DiagnosticoInicial" or "SeguimientoMensual" or "SeguimientoFinal"))
+            return UnprocessableEntity(new { message = "El formato no tiene una vista previa de hojas." });
+
+        if (task.FormatKey == "DiagnosticoInicial" && tabKey == "informe_del_diagnostico")
+            tabKey = null;
+        if (tabKey is not null && task.Tabs?.Any(tab => tab.TabKey == tabKey) != true)
+            return BadRequest(new { message = "La hoja seleccionada no pertenece a este formato." });
+
+        Response.Headers.CacheControl = "private, no-store";
+        var document = await exporter.ExportAsync(task, cancellationToken, preview: true, tabKey: tabKey);
+        return document is null
+            ? StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "No se pudo generar la vista previa de hojas." })
+            : Ok(ComplianceWorksheetPreview.Read(document.Content));
+    }
+
     [HttpGet("tasks/{id:guid}/evidence/{evidenceId:guid}")]
     public async Task<IActionResult> GetEvidence(Guid id, Guid evidenceId, CancellationToken cancellationToken)
     {

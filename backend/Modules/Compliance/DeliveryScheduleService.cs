@@ -21,6 +21,10 @@ public sealed record DeliveryBlockingReport(int Number, IReadOnlyList<PendingDel
 public sealed record DeliveryReportProgress(int Number, int RequiredCount, IReadOnlyList<PendingDeliveryFormat> Pending,
     DeliveryBlockingReport? BlockingReport);
 
+public sealed record TutorDeliveryQuery(int? EntregaNumero, short? Month, string? FormatKey, string? Status);
+public sealed record TutorDeliveryGroup(int? Number, int? ReportingMonth, DeliveryReportProgress? Progress,
+    IReadOnlyList<DeliverableListItem> Tasks);
+
 public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext tutoring)
 {
     private sealed record Document(int Report, int Order, string Key, string FormatKey, string Title, bool Optional = false)
@@ -126,19 +130,67 @@ public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext t
         return reports[number - 1].BlockingReport;
     }
 
+    public async Task<IReadOnlyList<TutorDeliveryGroup>?> GetTutorDeliveryGroupsAsync(
+        int periodId, string teacherKey, TutorDeliveryQuery query, CancellationToken cancellationToken)
+    {
+        if (periodId < 1 || query.EntregaNumero is < 1 or > 4 || query.Month is < 1 or > 12
+            || (query.FormatKey is not null && ComplianceService.ToReportType(query.FormatKey) is null)
+            || query.Status is not (null or "Pending" or "OnTime" or "Late"))
+            return null;
+
+        var period = await FindPeriodAsync(periodId, cancellationToken);
+        var tasks = await ReadAssignmentsAsync(periodId, teacherKey, cancellationToken);
+        var grouped = tasks.ToLookup(task => period is null ? 0 : FindReport(period, task.FormatKey, task.ReportingMonth));
+        var progress = period is null ? [] : BuildProgress(grouped);
+        var result = new List<TutorDeliveryGroup>();
+        foreach (var report in progress)
+        {
+            if (query.EntregaNumero is not null && query.EntregaNumero != report.Number)
+                continue;
+
+            result.Add(new(report.Number, period!.Months[report.Number - 1].Month, report,
+                FilterAssignments(grouped[report.Number], query)));
+        }
+
+        if (query.EntregaNumero is null && FilterAssignments(grouped[0], query) is { Length: > 0 } unclassified)
+            result.Add(new(null, null, null, unclassified));
+
+        return result;
+    }
+
+    private static DeliverableListItem[] FilterAssignments(IEnumerable<DeliverableListItem> tasks, TutorDeliveryQuery query) =>
+        tasks.Where(task => (query.Month is null || task.ReportingMonth == query.Month)
+            && (query.FormatKey is null || task.FormatKey == query.FormatKey)
+            && (query.Status is null || task.Status == query.Status)).ToArray();
+
+    private async Task<DeliverableListItem[]> ReadAssignmentsAsync(
+        int periodId, string teacherKey, CancellationToken cancellationToken)
+    {
+        var trackedTypes = Catalog.Where(item => item.Report < 5)
+            .Select(item => ComplianceService.ToReportType(item.FormatKey)).Distinct().ToArray();
+        var tasks = await tutoring.Deliverables.AsNoTracking()
+            .Where(task => task.PeriodId == periodId && task.TeacherKey == teacherKey && !task.IsDeleted
+                && trackedTypes.Contains(task.ReportType))
+            .OrderBy(task => task.ReportingMonth).ThenBy(task => task.ReportType).ThenBy(task => task.Id)
+            .Select(task => new
+            {
+                task.Id, task.TeacherKey, task.PeriodId, task.ReportType, task.ReportingMonth,
+                task.Status, task.DelayDays, task.UpdatedAt, task.ReviewedAt
+            }).ToListAsync(cancellationToken);
+        return tasks.Select(task => new DeliverableListItem(task.Id, task.TeacherKey, task.PeriodId,
+            FormatKey(task.ReportType), task.ReportingMonth, task.Status, task.DelayDays,
+            task.UpdatedAt, task.ReviewedAt)).ToArray();
+    }
+
     private async Task<IReadOnlyList<DeliveryReportProgress>> ReadProgressAsync(
         Period period, int periodId, string teacherKey, CancellationToken cancellationToken)
     {
-        var tasks = await tutoring.Deliverables.AsNoTracking()
-            .Where(task => task.PeriodId == periodId && task.TeacherKey == teacherKey && !task.IsDeleted)
-            .Select(task => new { task.ReportType, task.ReportingMonth, task.Status })
-            .ToListAsync(cancellationToken);
-        var assignments = tasks.Select(task =>
-        {
-            var key = FormatKey(task.ReportType);
-            return (Key: key, Report: FindReport(period, key, task.ReportingMonth), task.Status);
-        }).ToLookup(task => (task.Report, task.Key));
+        var tasks = await ReadAssignmentsAsync(periodId, teacherKey, cancellationToken);
+        return BuildProgress(tasks.ToLookup(task => FindReport(period, task.FormatKey, task.ReportingMonth)));
+    }
 
+    private static IReadOnlyList<DeliveryReportProgress> BuildProgress(ILookup<int, DeliverableListItem> assignments)
+    {
         var reports = new List<DeliveryReportProgress>(4);
         DeliveryBlockingReport? blocker = null;
         for (var number = 1; number <= 4; number++)
@@ -148,7 +200,7 @@ public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext t
             var pending = new List<PendingDeliveryFormat>();
             foreach (var format in required)
             {
-                var related = assignments[(number, format.Key)];
+                var related = assignments[number].Where(task => task.FormatKey == format.Key);
                 if (related.Any(task => task.Status is "OnTime" or "Late"))
                     continue;
 

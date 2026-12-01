@@ -13,9 +13,10 @@ import {
   UiText,
 } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
+import { useUnsavedChangesGuard } from '../../../shared/composables/useUnsavedChangesGuard'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
-import { complianceApi, isPersistedTask, resolveDocenteClave, type AssignableFormatKey } from '../api/complianceApi'
+import { complianceApi, isPersistedTask, type AssignableFormatKey } from '../api/complianceApi'
 import {
   ComplianceFiltersBar,
   ComplianceKpiCards,
@@ -27,14 +28,12 @@ import type {
   DeliverableTask,
   DocenteComplianceSummary,
   FormatTaskAction,
+  TutorDeliveryGroup,
 } from '../types/compliance'
 import DeliveryProgressPanel from '../components/DeliveryProgressPanel.vue'
 import FormatCompliancePanel from '../components/FormatCompliancePanel.vue'
+import WorkbookPreviewPane from '../components/WorkbookPreviewPane.vue'
 import { useDeliverablePreview } from '../deliverablePreview'
-
-interface DeliverableRow extends DeliverableTask {
-  actions?: string
-}
 
 interface SummaryRow extends DocenteComplianceSummary {
   id: string
@@ -76,7 +75,8 @@ const totalItems = ref(0)
 const totalPages = computed(() => Math.max(1, Math.ceil(totalItems.value / limit.value)))
 
 // Datos paginados
-const tasks = ref<DeliverableTask[]>([])
+const deliveryGroups = ref<TutorDeliveryGroup[]>([])
+const tasks = computed(() => deliveryGroups.value.flatMap(group => group.tasks))
 const docenteSummaries = ref<DocenteComplianceSummary[]>([])
 
 // Modal de formulario estructurado (Tutor)
@@ -86,6 +86,7 @@ const activeTabKey = ref<string | undefined>(undefined)
 const isLoadingForm = ref(false)
 const isSavingForm = ref(false)
 const isTabDirty = ref(false)
+useUnsavedChangesGuard(computed(() => isFormModalOpen.value && isTabDirty.value))
 const formError = ref('')
 const pendingPhotos = ref<File[]>([])
 const photoError = ref('')
@@ -132,6 +133,11 @@ const isPreviewModalOpen = ref(false)
 const isLoadingFormatAction = ref(false)
 const returnToDocenteDetail = ref(false)
 const previewTask = ref<DeliverableTask | null>(null)
+const previewUsesWorksheets = computed(() => {
+  const task = previewTask.value
+  return Boolean(task && isPersistedTask(task.id)
+    && ['DiagnosticoInicial', 'SeguimientoMensual', 'SeguimientoFinal'].includes(task.formatKey))
+})
 const previewTabKey = ref<string | undefined>(undefined)
 const { previewResult, setPreviewResult } = useDeliverablePreview(isPreviewModalOpen)
 const previewTabOptions = computed(() => [
@@ -142,14 +148,6 @@ const isPreviewing = ref(false)
 const isExporting = ref(false)
 const previewError = ref('')
 const exportWarning = ref('')
-
-const docenteColumns: { key: keyof DeliverableRow & string; label: string }[] = [
-  { key: 'title', label: 'Formato / Tarea' },
-  { key: 'reportingMonth', label: 'Mes' },
-  { key: 'status', label: 'Estado' },
-  { key: 'delayDays', label: 'Días de retraso' },
-  { key: 'actions', label: 'Acciones' },
-]
 
 const adminColumns: { key: keyof SummaryRow & string; label: string }[] = [
   { key: 'docenteClave', label: 'Clave' },
@@ -189,10 +187,6 @@ const prefilledLabels: Record<string, string> = {
   grupo: 'Grupo',
   turno: 'Turno',
 }
-
-const tableTaskRows = computed<DeliverableRow[]>(() =>
-  tasks.value.map((t) => ({ ...t, actions: '' })),
-)
 
 const tableSummaryRows = computed<SummaryRow[]>(() =>
   docenteSummaries.value.map((s) => ({
@@ -299,39 +293,36 @@ function getMissingFieldsWarning(task: DeliverableTask, tabKey?: string): string
   return ''
 }
 
+let loadVersion = 0
+
 async function loadData(): Promise<void> {
+  const version = ++loadVersion
   isLoading.value = true
   errorMessage.value = ''
 
   try {
     if (!currentUser.value) {
-      currentUser.value = await me()
+      const user = await me()
+      if (version !== loadVersion) return
+      currentUser.value = user
     }
 
     if (isAdmin.value) {
       const res = await complianceApi.getDocenteSummaries(filters.value, page.value, limit.value)
+      if (version !== loadVersion) return
       docenteSummaries.value = res.data
       totalItems.value = res.total
     } else {
-      const res = await complianceApi.getDeliverables(
-        'me',
-        filters.value.periodoId,
-        page.value,
-        limit.value,
-        {
-          month: filters.value.month,
-          formatKey: filters.value.formatKey,
-          status: filters.value.status,
-        },
-        resolveDocenteClave(currentUser.value?.username),
-      )
-      tasks.value = res.data
-      totalItems.value = res.total
+      const groups = await complianceApi.getTutorDeliveryGroups(filters.value)
+      if (version !== loadVersion) return
+      deliveryGroups.value = groups
     }
   } catch (error) {
+    if (version !== loadVersion) return
+    deliveryGroups.value = []
     errorMessage.value = normalizeApiError(error).message
   } finally {
-    isLoading.value = false
+    if (version === loadVersion) isLoading.value = false
   }
 }
 
@@ -551,7 +542,7 @@ async function openPreviewModal(
   exportWarning.value = getMissingFieldsWarning(task, previewTabKey.value)
   isPreviewModalOpen.value = true
 
-  await fetchPreview()
+  if (!previewUsesWorksheets.value) await fetchPreview()
 }
 
 async function fetchPreview(): Promise<void> {
@@ -575,7 +566,7 @@ async function changePreviewTab(value: string): Promise<void> {
   previewTabKey.value = tabKey
   setPreviewResult(null)
   exportWarning.value = getMissingFieldsWarning(previewTask.value, tabKey)
-  await fetchPreview()
+  if (!previewUsesWorksheets.value) await fetchPreview()
 }
 
 async function handleExportTemplate(task: DeliverableTask, tabKey?: string): Promise<void> {
@@ -720,7 +711,7 @@ onMounted(() => {
 
     <!-- Bloque 1: Filtros -->
     <div class="compliance-block">
-      <ComplianceFiltersBar v-model="filters" :show-teacher-search="isAdmin" />
+      <ComplianceFiltersBar v-model="filters" :show-teacher-search="isAdmin" :show-report-filter="currentUser?.role === 'User'" />
     </div>
 
     <CoordinatorDeliverySchedulePanel
@@ -729,13 +720,6 @@ onMounted(() => {
       class="compliance-block"
       :periodo-id="filters.periodoId"
       :can-edit="isAdmin"
-    />
-
-    <DeliveryProgressPanel
-      v-if="currentUser && !isAdmin"
-      :key="filters.periodoId"
-      class="compliance-block"
-      :periodo-id="filters.periodoId"
     />
 
     <!-- Bloque 2: Tarjetas KPI -->
@@ -766,93 +750,20 @@ onMounted(() => {
       @task-action="handleFormatTaskAction"
     />
 
-    <!-- Bloque 3A: Vista Tutor -->
-    <div v-if="!isAdmin" class="compliance-block">
-      <UiCard
-        title="Formatos y Anexos del Periodo"
-        description="Completa los campos requeridos por formato o pestaña. Los datos maestros del sistema vienen pre-rellenados."
-        :aria-busy="isLoading"
-      >
-        <UiAlert v-if="isLoading" tone="info" title="Sincronizando tareas..." />
-        <UiTable
-          v-else
-          label="Tabla de tareas de cumplimiento del docente"
-          :columns="docenteColumns"
-          :rows="tableTaskRows"
-        >
-          <template #cell-title="{ row }">
-            <div class="format-cell">
-              <div class="format-title-row">
-                <span class="format-title">{{ row.title }}</span>
-                <UiBadge v-if="row.hasTabs && row.tabs" tone="info">
-                  {{ row.tabs.length }} pestañas
-                </UiBadge>
-                <UiBadge v-if="row.requiresPhotoEvidence" tone="purple">
-                  Con evidencia fotográfica
-                </UiBadge>
-              </div>
-              <span class="format-code">{{ row.formatKey }}</span>
-            </div>
-          </template>
-
-          <template #cell-reportingMonth="{ row }">
-            <span>{{ row.reportingMonth ? (monthNames[row.reportingMonth] || `Mes ${row.reportingMonth}`) : 'Semestral' }}</span>
-          </template>
-
-          <template #cell-status="{ row }">
-            <DeliverableStatusBadge :status="row.status" />
-            <UiBadge v-if="row.reviewedAt" tone="success">Revisado</UiBadge>
-          </template>
-
-          <template #cell-delayDays="{ row }">
-            <span :class="{ 'retraso-badge': row.delayDays > 0 }">
-              {{ row.delayDays > 0 ? `${row.delayDays} días` : '0 días' }}
-            </span>
-          </template>
-
-          <template #cell-actions="{ row }">
-            <div class="row-actions">
-              <UiButton variant="primary" class="btn-sm" @click="openTaskForm(row)">
-                {{ row.status === 'Pending' ? 'Capturar' : canOpenPersistedForm(row) ? 'Consultar' : 'Editar' }}
-              </UiButton>
-              <UiButton
-                variant="secondary"
-                class="btn-sm"
-                :disabled="isPreviewing"
-                @click="openPreviewModal(row)"
-              >
-                Vista previa
-              </UiButton>
-              <UiButton
-                variant="secondary"
-                class="btn-sm"
-                :disabled="isExporting"
-                @click="handleExportTemplate(row)"
-              >
-                Exportar
-              </UiButton>
-            </div>
-          </template>
-        </UiTable>
-
-        <div v-if="!isLoading && totalItems > 0" class="pagination-bar">
-          <span class="pagination-info">
-            Página {{ page }} de {{ totalPages }} ({{ totalItems }} registros)
-          </span>
-          <div class="pagination-actions">
-            <UiButton variant="secondary" class="btn-sm" :disabled="page <= 1" @click="goToPage(page - 1)">
-              Anterior
-            </UiButton>
-            <UiButton variant="secondary" class="btn-sm" :disabled="page >= totalPages" @click="goToPage(page + 1)">
-              Siguiente
-            </UiButton>
-          </div>
-        </div>
-      </UiCard>
-    </div>
+    <DeliveryProgressPanel
+      v-if="currentUser && !isAdmin"
+      class="compliance-block"
+      :groups="deliveryGroups"
+      :loading="isLoading"
+      :busy-preview="isPreviewing"
+      :busy-export="isExporting"
+      @open="openTaskForm"
+      @preview="openPreviewModal"
+      @export="handleExportTemplate"
+    />
 
     <!-- Bloque 3B: Vista Coordinador / Admin -->
-    <div v-else class="compliance-block">
+    <div v-if="isAdmin" class="compliance-block">
       <UiCard
         title="Lista de Docentes Tutores"
         description="Seguimiento consolidado de entregas estructuradas y días de retraso"
@@ -1120,7 +1031,12 @@ onMounted(() => {
           <UiText>{{ previewError }}</UiText>
         </UiAlert>
 
-        <UiAlert v-if="isPreviewing" tone="info" title="Generando vista previa..." />
+        <WorkbookPreviewPane
+          v-if="isPreviewModalOpen && previewUsesWorksheets"
+          :task-id="previewTask.id"
+          :tab-key="previewTabKey"
+        />
+        <UiAlert v-else-if="isPreviewing" tone="info" title="Generando vista previa..." />
 
         <iframe
           v-else-if="previewResult?.previewUrlOrContent"
@@ -1248,29 +1164,6 @@ onMounted(() => {
 
 .compliance-block:last-child {
   margin-bottom: 0;
-}
-
-.format-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.format-title-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-
-.format-title {
-  font-weight: 500;
-  color: var(--color-text-primary, #0f172a);
-}
-
-.format-code {
-  font-size: 0.75rem;
-  color: var(--color-text-secondary, #64748b);
 }
 
 .docente-clave {

@@ -79,6 +79,7 @@ export interface DocenteComplianceSummary {
 
 export interface ComplianceFilters {
   periodoId: number
+  entregaNumero?: number
   month?: number
   formatKey?: FormatKey
   reportType?: ReportType
@@ -288,3 +289,18 @@ export interface FormatTutorEntry {
 }
 
 export type FormatTaskAction = 'open' | 'preview' | 'export'
+
+export interface TutorDeliveryGroup {
+  number: number | null
+  reportingMonth: number | null
+  progress: DeliveryReportProgress | null
+  tasks: DeliverableTask[]
+}
+
+export interface WorksheetPreviewSheet {
+  name: string
+  rowCount: number
+  columnCount: number
+  truncated: boolean
+  cells: { row: number; column: number; text: string }[]
+}

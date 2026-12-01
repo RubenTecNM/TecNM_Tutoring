@@ -1,73 +1,116 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { UiAlert, UiBadge, UiButton, UiCard, UiText } from '../../../shared/components'
-import { normalizeApiError } from '../../../shared/api/apiErrors'
-import { complianceApi } from '../api/complianceApi'
-import type { DeliveryReportProgress } from '../types/compliance'
+import { UiAlert, UiBadge, UiButton, UiCard, UiTable, UiText } from '../../../shared/components'
+import type { DeliverableTask, TutorDeliveryGroup } from '../types/compliance'
+import DeliverableStatusBadge from './DeliverableStatusBadge.vue'
 
-const props = defineProps<{ periodoId: number }>()
-const reports = ref<DeliveryReportProgress[]>([])
-const isLoading = ref(true)
-const errorMessage = ref('')
+defineProps<{
+  groups: TutorDeliveryGroup[]
+  loading: boolean
+  busyPreview: boolean
+  busyExport: boolean
+}>()
+const emit = defineEmits<{
+  open: [task: DeliverableTask]
+  preview: [task: DeliverableTask]
+  export: [task: DeliverableTask]
+}>()
 
-async function loadProgress(): Promise<void> {
-  isLoading.value = true
-  errorMessage.value = ''
-  try {
-    reports.value = await complianceApi.getDeliveryProgress(props.periodoId)
-  } catch (error) {
-    errorMessage.value = normalizeApiError(error).message
-  } finally {
-    isLoading.value = false
-  }
+interface TutorTaskRow extends DeliverableTask {
+  actions: string
 }
 
-onMounted(loadProgress)
+const columns: { key: keyof TutorTaskRow; label: string }[] = [
+  { key: 'title', label: 'Formato' },
+  { key: 'status', label: 'Estado' },
+  { key: 'delayDays', label: 'Días de retraso' },
+  { key: 'actions', label: 'Acciones' },
+]
+const monthFormatter = new Intl.DateTimeFormat('es-MX', { month: 'long', timeZone: 'UTC' })
+
+function monthName(month: number): string {
+  return monthFormatter.format(Date.UTC(2000, month - 1, 1))
+}
 </script>
 
 <template>
-  <UiCard title="Avance de los informes" :aria-busy="isLoading">
-    <UiAlert v-if="isLoading" title="Cargando avance…" tone="info" />
-    <UiAlert v-else-if="errorMessage" title="Avance no disponible" tone="warning">
-      <UiText>{{ errorMessage }}</UiText>
-      <UiButton variant="secondary" @click="loadProgress">Volver a consultar</UiButton>
-    </UiAlert>
-    <div v-else class="reports-progress">
-      <section v-for="report in reports" :key="report.number" class="report-progress">
-        <h3>Informe {{ report.number }}</h3>
-        <UiBadge v-if="report.blockingReport" tone="warning">Bloqueado</UiBadge>
-        <UiBadge v-else-if="!report.pending.length" tone="success">Completo</UiBadge>
-        <UiBadge v-else tone="info">Disponible</UiBadge>
-        <p>{{ report.requiredCount - report.pending.length }} de {{ report.requiredCount }} formatos obligatorios enviados.</p>
-        <p v-if="report.blockingReport">Completa el informe {{ report.blockingReport.number }} para avanzar.</p>
-        <ul v-else-if="report.pending.length">
-          <li v-for="format in report.pending" :key="format.title">
-            {{ format.title }} · {{ format.isAssigned ? 'Pendiente de envío' : 'Pendiente de asignación' }}
-          </li>
-        </ul>
-      </section>
-    </div>
-  </UiCard>
+  <div class="reports-progress" :aria-busy="loading">
+    <UiAlert v-if="loading" title="Consultando informes…" tone="info" />
+    <UiAlert v-else-if="!groups.length" title="Sin tareas para los filtros seleccionados" tone="info" />
+    <template v-else>
+      <UiCard
+        v-for="group in groups"
+        :key="group.number ?? 'legacy'"
+        :title="group.number ? `Informe ${group.number}` : 'Tareas fuera del calendario'"
+        :description="group.reportingMonth ? monthName(group.reportingMonth) : undefined"
+      >
+        <template v-if="group.progress">
+          <div class="report-status">
+            <UiBadge v-if="group.progress.blockingReport" tone="warning">Bloqueado</UiBadge>
+            <UiBadge v-else-if="!group.progress.pending.length" tone="success">Completo</UiBadge>
+            <UiBadge v-else tone="info">Disponible</UiBadge>
+            <span>{{ group.progress.requiredCount - group.progress.pending.length }} de {{ group.progress.requiredCount }} formatos obligatorios enviados</span>
+          </div>
+          <UiAlert v-if="group.progress.blockingReport" tone="warning" title="Informe bloqueado">
+            <UiText>Completa el informe {{ group.progress.blockingReport.number }} para habilitar la captura.</UiText>
+          </UiAlert>
+          <ul v-else-if="group.progress.pending.length" class="pending-formats">
+            <li v-for="format in group.progress.pending" :key="format.title">
+              {{ format.title }} · {{ format.isAssigned ? 'Pendiente de envío' : 'Pendiente de asignación' }}
+            </li>
+          </ul>
+        </template>
+
+        <UiText v-if="!group.tasks.length">No hay tareas asignadas que coincidan con estos filtros.</UiText>
+        <UiTable v-else :columns="columns" :rows="group.tasks.map(task => ({ ...task, actions: '' }))" :label="group.number ? `Tareas del informe ${group.number}` : 'Tareas fuera del calendario'">
+          <template #cell-title="{ row }">
+            <div class="task-title">
+              <strong>{{ row.title }}</strong>
+              <UiBadge v-if="row.formatKey === 'Anexo15'" tone="info">Opcional</UiBadge>
+              <UiBadge v-if="row.tabs?.length" tone="purple">{{ row.tabs.length }} hojas</UiBadge>
+            </div>
+            <small v-if="row.reportingMonth && row.reportingMonth !== group.reportingMonth">
+              Mes de asignación: {{ monthName(row.reportingMonth) }}
+            </small>
+          </template>
+          <template #cell-status="{ row }">
+            <DeliverableStatusBadge :status="row.status" />
+            <UiBadge v-if="row.reviewedAt" tone="success">Revisado</UiBadge>
+          </template>
+          <template #cell-actions="{ row }">
+            <div class="task-actions">
+              <UiButton variant="primary" @click="emit('open', row)">
+                {{ row.status === 'Pending' && !group.progress?.blockingReport ? 'Capturar' : 'Consultar' }}
+              </UiButton>
+              <UiButton variant="secondary" :disabled="busyPreview" @click="emit('preview', row)">Vista previa</UiButton>
+              <UiButton variant="secondary" :disabled="busyExport" @click="emit('export', row)">Exportar</UiButton>
+            </div>
+          </template>
+        </UiTable>
+      </UiCard>
+    </template>
+  </div>
 </template>
 
 <style scoped>
 .reports-progress {
   display: grid;
-  gap: 0.75rem;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 1rem;
 }
 
-.report-progress {
-  border: 1px solid var(--color-border, #d5dde6);
-  border-radius: 0.5rem;
-  padding: 0.75rem;
+.report-status,
+.task-title,
+.task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
 }
 
-.report-progress h3 {
-  margin-block: 0 0.5rem;
+.report-status {
+  margin-bottom: 0.75rem;
 }
 
-.report-progress ul {
+.pending-formats {
   padding-inline-start: 1.25em;
 }
 </style>

@@ -14,6 +14,8 @@ import type {
   FormatTabDefinition,
   PaginatedResponse,
   TemplatePreviewResult,
+  TutorDeliveryGroup,
+  WorksheetPreviewSheet,
 } from '../types/compliance'
 
 export type AssignableFormatKey = FormatKey
@@ -214,7 +216,30 @@ function getMockTasksForPeriod(periodoId: number): DeliverableTask[] {
   return store[key]
 }
 
+function hydrateListItem(item: DeliverableListItem): DeliverableTask {
+  const format = FORMAT_CATALOG.find((entry) => entry.formatKey === item.formatKey)
+  return {
+    ...item,
+    updatedAt: item.updatedAt ?? undefined,
+    title: format?.title ?? item.formatKey,
+    hasTabs: format?.hasTabs ?? false,
+    tabs: format?.tabs,
+    requiresPhotoEvidence: format?.requiresPhotoEvidence ?? false,
+    prefilledData: {},
+    formPayload: {},
+  }
+}
+
 export const complianceApi = {
+  async getTutorDeliveryGroups(filters: ComplianceFilters): Promise<TutorDeliveryGroup[]> {
+    const { periodoId, entregaNumero, month, formatKey, status } = filters
+    const { data } = await http.get<Array<Omit<TutorDeliveryGroup, 'tasks'> & { tasks: DeliverableListItem[] }>>(
+      `/compliance/deliveries/${periodoId}`,
+      { params: { entregaNumero, month, formatKey, status } },
+    )
+    return data.map(group => ({ ...group, tasks: group.tasks.map(hydrateListItem) }))
+  },
+
   async getFormatsOverview(periodoId: number, entregaNumero: number): Promise<FormatComplianceOverview[]> {
     const { data } = await http.get<FormatComplianceOverview[]>('/compliance/formats/overview', {
       params: { periodoId, entregaNumero },
@@ -281,19 +306,7 @@ export const complianceApi = {
       )
       return {
         ...data,
-        data: data.data.map((item) => {
-          const format = FORMAT_CATALOG.find((entry) => entry.formatKey === item.formatKey)
-          return {
-            ...item,
-            updatedAt: item.updatedAt ?? undefined,
-            title: format?.title ?? item.formatKey,
-            hasTabs: format?.hasTabs ?? false,
-            tabs: format?.tabs,
-            requiresPhotoEvidence: format?.requiresPhotoEvidence ?? false,
-            prefilledData: {},
-            formPayload: {},
-          }
-        }),
+        data: data.data.map(hydrateListItem),
       }
     } catch (error) {
       if (isAxiosError(error) && [400, 401, 403].includes(error.response?.status ?? 0)) throw error
@@ -479,7 +492,14 @@ export const complianceApi = {
     }
   },
 
-  async previewDeliverableTemplate(deliverableId: string, tabKey?: string): Promise<TemplatePreviewResult> {
+  async previewWorksheets(deliverableId: string, tabKey?: string, signal?: AbortSignal): Promise<WorksheetPreviewSheet[]> {
+    const { data } = await http.get<WorksheetPreviewSheet[]>(
+      `/compliance/tasks/${deliverableId}/preview/worksheets`, { params: { tabKey }, signal },
+    )
+    return data
+  },
+
+  async previewDeliverableTemplate(deliverableId: string, tabKey?: string, signal?: AbortSignal): Promise<TemplatePreviewResult> {
     const preview = {
       deliverableId,
       tabKey,
@@ -493,6 +513,7 @@ export const complianceApi = {
       const { data } = await http.get<Blob>(`/compliance/tasks/${deliverableId}/preview`, {
         params: { tabKey },
         responseType: 'blob',
+        signal,
       })
       if (data.type !== 'application/pdf') throw new Error('La vista previa no es un PDF.')
       return { ...preview, previewUrlOrContent: URL.createObjectURL(data) }
