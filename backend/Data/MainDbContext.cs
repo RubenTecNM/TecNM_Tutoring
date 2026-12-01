@@ -9,6 +9,8 @@ public sealed class MainDbContext(DbContextOptions<MainDbContext> options) : DbC
     public DbSet<Student> Students => Set<Student>();
     public DbSet<Teacher> Teachers => Set<Teacher>();
 
+    public DbSet<AcademicPeriod> AcademicPeriods => Set<AcademicPeriod>();
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) =>
         optionsBuilder.UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
 
@@ -22,6 +24,12 @@ public sealed class MainDbContext(DbContextOptions<MainDbContext> options) : DbC
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        var period = modelBuilder.Entity<AcademicPeriod>();
+        period.ToTable("periodos");
+        period.HasKey(item => item.Id);
+        period.Property(item => item.Id).HasColumnName("periodo_id");
+        period.Property(item => item.Label).HasColumnName("periodo");
+
         var student = modelBuilder.Entity<Student>();
         student.ToTable("alumnos");
         student.HasKey(item => item.EnrollmentNumber).HasName("pk_alumnos");

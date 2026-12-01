@@ -36,6 +36,10 @@ CREATE TABLE IF NOT EXISTS tutoring_deliverables (
     reporting_month smallint NOT NULL,
     status varchar(16) NOT NULL DEFAULT 'Pending',
     delay_days integer NOT NULL DEFAULT 0,
+    form_payload jsonb NOT NULL DEFAULT '{}',
+    reviewed_at timestamptz NULL,
+    reviewed_by varchar(254) NULL,
+    reviewed_ip varchar(45) NULL,
     
     -- Campos de Auditoría Inmutable (Estándar TecNM)
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -70,6 +74,26 @@ CREATE INDEX IF NOT EXISTS idx_deliverables_docente_periodo
     ON tutoring_deliverables (docente_clave, periodo_id) WHERE is_deleted = false;
 CREATE INDEX IF NOT EXISTS idx_deliverables_status_month 
     ON tutoring_deliverables (status, reporting_month) WHERE is_deleted = false;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_deliverables_active_plan
+    ON tutoring_deliverables (docente_clave, periodo_id)
+    WHERE is_deleted = false AND report_type = 'PlanTrabajo';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_deliverables_active_diagnosis
+    ON tutoring_deliverables (docente_clave, periodo_id)
+    WHERE is_deleted = false AND report_type = 'DiagnosticoInicial';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_deliverables_active_monthly
+    ON tutoring_deliverables (docente_clave, periodo_id, reporting_month)
+    WHERE is_deleted = false AND report_type = 'Asistencia';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_deliverables_active_final
+    ON tutoring_deliverables (docente_clave, periodo_id)
+    WHERE is_deleted = false AND report_type = 'Anexo19Final';
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_deliverables_active_annex
+    ON tutoring_deliverables (docente_clave, periodo_id, report_type, reporting_month)
+    WHERE is_deleted = false AND report_type IN ('Anexo14', 'Anexo15', 'Anexo19AMensual');
 
 -- Trigger para mantener updated_at automáticamente
 DROP TRIGGER IF EXISTS trg_tutoring_deliverables_updated_at ON tutoring_deliverables;
