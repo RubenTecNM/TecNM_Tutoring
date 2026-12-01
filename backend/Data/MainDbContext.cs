@@ -11,6 +11,7 @@ public sealed class MainDbContext(DbContextOptions<MainDbContext> options) : DbC
 
     public DbSet<AcademicCareer> Careers => Set<AcademicCareer>();
     public DbSet<AcademicDepartment> Departments => Set<AcademicDepartment>();
+    public DbSet<AcademicSubject> Subjects => Set<AcademicSubject>();
     public DbSet<AcademicPeriod> AcademicPeriods => Set<AcademicPeriod>();
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) =>
@@ -41,6 +42,13 @@ public sealed class MainDbContext(DbContextOptions<MainDbContext> options) : DbC
         department.ToTable("departamentos");
         department.Property(item => item.Id).HasColumnName("cve_depto");
         department.Property(item => item.Name).HasColumnName("departamento");
+
+        var subject = modelBuilder.Entity<AcademicSubject>();
+        subject.ToTable("asignaturas");
+        subject.HasKey(item => item.Key);
+        subject.Property(item => item.Key).HasColumnName("clave_materia");
+        subject.Property(item => item.OfficialCode).HasColumnName("clave_oficial");
+        subject.Property(item => item.Name).HasColumnName("asignatura");
 
         var student = modelBuilder.Entity<Student>();
         student.ToTable("alumnos");
