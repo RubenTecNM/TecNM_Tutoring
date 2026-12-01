@@ -8,6 +8,7 @@ using TecNM.Api.Data;
 using TecNM.Api.Modules.Auth;
 using TecNM.Api.Modules.Compliance;
 using TecNM.Api.Modules.Health;
+using TecNM.Api.Modules.Referrals;
 
 const string FrontendCors = "Frontend";
 
@@ -71,6 +72,8 @@ builder.Services.AddSingleton<CompliancePdfPreview>();
 builder.Services.AddScoped<PlanWordExport>();
 builder.Services.AddScoped<AnnexWordExport>();
 builder.Services.AddScoped<HealthService>();
+builder.Services.AddScoped<ReferralDirectory>();
+builder.Services.AddScoped<ReferralService>();
 builder.Services.AddScoped<PasswordHasher<User>>();
 builder.Services.AddSingleton(jwtSettings);
 builder.Services.AddCors(options => options.AddPolicy(FrontendCors, policy =>

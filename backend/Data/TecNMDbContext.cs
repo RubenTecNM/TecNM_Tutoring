@@ -8,6 +8,8 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
     public DbSet<User> Users => Set<User>();
     public DbSet<TutoringDeliverable> Deliverables => Set<TutoringDeliverable>();
 
+    public DbSet<TutoringReferral> Referrals => Set<TutoringReferral>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         var deliverable = modelBuilder.Entity<TutoringDeliverable>();
@@ -30,6 +32,32 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
         deliverable.Property(item => item.FormPayload).HasColumnName("form_payload").HasColumnType("jsonb");
         deliverable.Property(item => item.Version).IsRowVersion();
         deliverable.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+
+        var referral = modelBuilder.Entity<TutoringReferral>();
+        referral.ToTable("tutoring_referrals");
+        referral.Property(item => item.Id).HasColumnName("id");
+        referral.Property(item => item.RequestId).HasColumnName("request_id");
+        referral.Property(item => item.PeriodId).HasColumnName("periodo_id");
+        referral.Property(item => item.EnrollmentNumber).HasColumnName("matricula");
+        referral.Property(item => item.TutorKey).HasColumnName("tutor_clave");
+        referral.Property(item => item.DetectionSource).HasColumnName("detection_source");
+        referral.Property(item => item.DetectedByTeacherName).HasColumnName("detected_by_teacher_name");
+        referral.Property(item => item.SupportArea).HasColumnName("support_area");
+        referral.Property(item => item.ReferralReason).HasColumnName("referral_reason");
+        referral.Property(item => item.Observations).HasColumnName("observations");
+        referral.Property(item => item.CoordinatorNotes).HasColumnName("coordinator_notes");
+        referral.Property(item => item.Status).HasColumnName("status");
+        referral.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
+        referral.Property(item => item.CreatedBy).HasColumnName("created_by");
+        referral.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        referral.Property(item => item.UpdatedAt).HasColumnName("updated_at").ValueGeneratedOnAddOrUpdate();
+        referral.Property(item => item.UpdatedBy).HasColumnName("updated_by");
+        referral.Property(item => item.UpdatedIp).HasColumnName("updated_ip");
+        referral.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        referral.Property(item => item.DeletedAt).HasColumnName("deleted_at");
+        referral.Property(item => item.DeletedBy).HasColumnName("deleted_by");
+        referral.Property(item => item.DeletedIp).HasColumnName("deleted_ip");
+        referral.Property(item => item.Version).IsRowVersion();
 
         var user = modelBuilder.Entity<User>();
 
