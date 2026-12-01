@@ -1,5 +1,6 @@
 import { http } from '../../../shared/api/http'
 import { shouldFallbackToLocal } from '../../../shared/api/apiFallback'
+import { getCachedAuthUser } from '../../auth/composables/useAuthSession'
 import {
   getPeriodLabel,
   getReportWindowForEntrega,
@@ -60,6 +61,40 @@ export function resolveDocenteClave(username?: string): string {
   if (username === 'usuario') return 'D0001'
   if (username === 'usuario2') return 'D0002'
   return username
+}
+
+function forbiddenError(message: string) {
+  return {
+    response: {
+      status: 403,
+      data: { code: 'FORBIDDEN', message },
+    },
+  }
+}
+
+function getCurrentAuthScope(): { isAdmin: boolean; tutorClave?: string } {
+  const user = getCachedAuthUser()
+  if (!user) return { isAdmin: false }
+  if (user.role === 'Admin') return { isAdmin: true }
+  return { isAdmin: false, tutorClave: resolveDocenteClave(user.username) }
+}
+
+function assertAdminSession(actionLabel: string): void {
+  const user = getCachedAuthUser()
+  if (user && user.role !== 'Admin') {
+    throw forbiddenError(`Solo Coordinación puede ${actionLabel}.`)
+  }
+}
+
+function assertTaskAccess(task: DeliverableTask): void {
+  const scope = getCurrentAuthScope()
+  if (scope.isAdmin) return
+  if (task.entregaNumero === 5) {
+    throw forbiddenError('El quinto informe es exclusivo de Coordinación.')
+  }
+  if (scope.tutorClave && task.docenteClave !== scope.tutorClave) {
+    throw forbiddenError('Solo puedes consultar o editar entregables de tu propio grupo tutorado.')
+  }
 }
 
 function buildSeededPayloadForTask(
@@ -607,11 +642,19 @@ export const complianceApi = {
     limit = 40,
     filters?: Pick<ComplianceFilters, 'entregaNumero' | 'month' | 'formatKey' | 'status'>,
   ): Promise<PaginatedResponse<DeliverableTask>> {
-    const normalizedClave = resolveDocenteClave(docenteClave)
+    const scope = getCurrentAuthScope()
+    const normalizedClave =
+      !scope.isAdmin && scope.tutorClave
+        ? scope.tutorClave
+        : resolveDocenteClave(docenteClave)
+    const safeFilters =
+      !scope.isAdmin && filters?.entregaNumero === 5
+        ? { ...filters, entregaNumero: undefined }
+        : filters
     try {
       const { data } = await http.get<PaginatedResponse<DeliverableTask>>(
         `/compliance/${normalizedClave}/${periodoId}`,
-        { params: { page, limit, ...filters } },
+        { params: { page, limit, ...safeFilters } },
       )
       return {
         ...data,
@@ -621,20 +664,20 @@ export const complianceApi = {
       if (!shouldFallbackToLocal(error)) throw error
       const periodItems = getMockTasksForPeriod(periodoId)
       let items = periodItems.filter((d) => d.docenteClave === normalizedClave)
-      if (items.length === 0 && periodItems.length > 0) {
+      if (items.length === 0 && periodItems.length > 0 && scope.isAdmin) {
         items = periodItems.filter((d) => d.docenteClave === 'D0001')
       }
-      if (filters?.entregaNumero) {
-        items = items.filter((i) => i.entregaNumero === filters.entregaNumero)
+      if (safeFilters?.entregaNumero) {
+        items = items.filter((i) => i.entregaNumero === safeFilters.entregaNumero)
       }
-      if (filters?.month) {
+      if (safeFilters?.month) {
         items = items.filter((i) => {
           const win = getReportWindowForEntrega(periodoId, i.entregaNumero)
-          return i.reportingMonth === filters.month || win.months.includes(filters.month!)
+          return i.reportingMonth === safeFilters.month || win.months.includes(safeFilters.month!)
         })
       }
-      if (filters?.formatKey) items = items.filter((i) => i.formatKey === filters.formatKey)
-      if (filters?.status) items = items.filter((i) => i.status === filters.status)
+      if (safeFilters?.formatKey) items = items.filter((i) => i.formatKey === safeFilters.formatKey)
+      if (safeFilters?.status) items = items.filter((i) => i.status === safeFilters.status)
 
       items.sort(
         (a, b) => a.entregaNumero - b.entregaNumero || a.orderInDelivery - b.orderInDelivery,
@@ -656,6 +699,7 @@ export const complianceApi = {
     page = 1,
     limit = 20,
   ): Promise<PaginatedResponse<DocenteComplianceSummary>> {
+    assertAdminSession('consultar el concentrado global de tutores')
     try {
       const { data } = await http.get<PaginatedResponse<DocenteComplianceSummary>>(
         '/compliance/summary',
@@ -735,6 +779,7 @@ export const complianceApi = {
         const found = store[key].find((t) => t.id === deliverableId)
         if (found) {
           const hydrated = hydrateTaskMetadata(found)
+          assertTaskAccess(hydrated)
           return {
             ...hydrated,
             activeTabKey:
@@ -796,10 +841,12 @@ export const complianceApi = {
       for (const key of Object.keys(store)) {
         const item = store[key].find((t) => t.id === deliverableId)
         if (item) {
+          const hydratedItem = hydrateTaskMetadata(item)
+          assertTaskAccess(hydratedItem)
           const tutorTasks = store[key]
             .filter((t) => t.docenteClave === item.docenteClave)
             .map(hydrateTaskMetadata)
-          const lockState = getTaskLockState(hydrateTaskMetadata(item), tutorTasks)
+          const lockState = getTaskLockState(hydratedItem, tutorTasks)
           if (lockState.locked) {
             throw {
               response: {
@@ -918,6 +965,7 @@ export const complianceApi = {
     periodoId: number,
     entregaNumero?: EntregaNumero,
   ): Promise<FormatComplianceOverview[]> {
+    assertAdminSession('consultar el resumen institucional de formatos')
     try {
       const { data } = await http.get<FormatComplianceOverview[]>('/compliance/formats/overview', {
         params: { periodoId, entregaNumero },
@@ -966,6 +1014,7 @@ export const complianceApi = {
     periodoId: number,
     entregaNumero?: EntregaNumero,
   ): Promise<FormatTutorEntry[]> {
+    assertAdminSession('consultar las entregas de todos los tutores')
     try {
       const { data } = await http.get<FormatTutorEntry[]>(
         `/compliance/formats/${formatKey}/tutors`,

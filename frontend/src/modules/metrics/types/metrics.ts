@@ -122,11 +122,21 @@ export interface ReferralAreaMetric {
   percentage: number
 }
 
+export interface MetricsAccessScope {
+  mode: 'global' | 'tutor'
+  tutorClave?: string
+  tutorName?: string
+  careerName?: string
+  semesterLabel?: string
+  groupName?: string
+}
+
 export interface ReportsMetricsAnalytics {
   periodoId: number
   periodLabel: string
   entregaNumero?: EntregaNumero
   month?: number
+  scope?: MetricsAccessScope
   contributingReportsCount: number
   monthlySeries: MonthlyComparisonPoint[]
   referralAreas: ReferralAreaMetric[]
@@ -162,6 +172,7 @@ export interface UnitFailureRow {
 
 export interface UnitFailureTrackingPayload {
   periodoId: number
+  tutorClave?: string
   rows: UnitFailureRow[]
   comments: string
   updatedAt?: string

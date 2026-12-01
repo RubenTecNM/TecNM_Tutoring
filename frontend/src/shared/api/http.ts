@@ -1,6 +1,7 @@
 import axios from 'axios'
 
 import router from '../../app/router'
+import { clearAuthSession } from '../../modules/auth/composables/useAuthSession'
 import { clearSessionMarker } from '../utils/sessionCookie'
 
 const baseURL =
@@ -25,6 +26,7 @@ http.interceptors.response.use(
       .endsWith('/auth/login')
 
     if (isUnauthorized && !isLoginRequest) {
+      clearAuthSession()
       clearSessionMarker()
 
       if (router.currentRoute.value.name !== 'login') {

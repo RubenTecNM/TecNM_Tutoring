@@ -136,11 +136,17 @@ const AREA_COLORS = [
 <template>
   <section class="charts-section" aria-label="Gráficas de los 4 informes de tutoría">
     <UiCard
-      title="Visualización Analítica de los 4 Informes"
+      :title="
+        analytics?.scope?.mode === 'tutor'
+          ? 'Visualización Analítica de tu Grupo Tutorado'
+          : 'Visualización Analítica Institucional de los Informes'
+      "
       :description="
         analytics
-          ? `Indicadores consolidados para ${analytics.periodLabel} · Alimentados por los informes bimestrales y el informe final.`
-          : 'Cargando métricas consolidadas de los 4 informes...'
+          ? analytics.scope?.mode === 'tutor'
+            ? `Indicadores exclusivos de ${analytics.scope.careerName ?? 'tu grupo'} (${analytics.scope.semesterLabel ?? ''} ${analytics.scope.groupName ?? ''}) · ${analytics.periodLabel}.`
+            : `Indicadores consolidados globales para ${analytics.periodLabel} · Alimentados por los informes del periodo.`
+          : 'Cargando métricas consolidadas...'
       "
       :aria-busy="loading"
     >
@@ -277,7 +283,10 @@ const AREA_COLORS = [
               <UiBadge tone="info">{{ analytics.totalReferrals }} casos</UiBadge>
             </div>
 
-            <div class="area-bars-list" role="list" aria-label="Porcentaje de canalizaciones por área">
+            <div v-if="analytics.totalReferrals === 0" class="chart-empty">
+              Aún no hay canalizaciones registradas en este grupo para el filtro seleccionado.
+            </div>
+            <div v-else class="area-bars-list" role="list" aria-label="Porcentaje de canalizaciones por área">
               <div
                 v-for="(area, idx) in areas"
                 :key="area.areaCode"

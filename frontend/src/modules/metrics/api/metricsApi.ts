@@ -1,5 +1,6 @@
 import { http } from '../../../shared/api/http'
 import { shouldFallbackToLocal } from '../../../shared/api/apiFallback'
+import { getCachedAuthUser } from '../../auth/composables/useAuthSession'
 import {
   getCurrentAcademicPeriod,
   getMonthName,
@@ -10,11 +11,12 @@ import {
   type EntregaNumero,
 } from '../../../shared/utils/academicPeriod'
 import {
+  getSeedTutorByClave,
   getSeedTutorsForPeriod,
   getTutorRosterContext,
   isDemoSeedEnabled,
 } from '../../../shared/mocks/realisticSeed'
-import { complianceApi } from '../../compliance/api/complianceApi'
+import { complianceApi, resolveDocenteClave } from '../../compliance/api/complianceApi'
 import type { DeliverableTask, PreviewFormat } from '../../compliance/types/compliance'
 import type { Referral } from '../../referrals/types/referrals'
 import type {
@@ -24,6 +26,7 @@ import type {
   CreateFailureReportRequest,
   FailureReportItem,
   FinalReportReadiness,
+  MetricsAccessScope,
   MetricsFilters,
   MonthlyComparisonPoint,
   PaginatedFailureReports,
@@ -57,6 +60,39 @@ const TECNM_REFERRAL_AREAS: { code: string; label: string }[] = [
 
 function shouldRethrowBusinessError(error: unknown): boolean {
   return !shouldFallbackToLocal(error)
+}
+
+function forbiddenMetricsError(message: string) {
+  return {
+    response: {
+      status: 403,
+      data: { code: 'FORBIDDEN', message },
+    },
+  }
+}
+
+function resolveCurrentMetricsScope(periodoId: number): MetricsAccessScope {
+  const user = getCachedAuthUser()
+  if (!user || user.role === 'Admin') {
+    return { mode: 'global' }
+  }
+  const tutorClave = resolveDocenteClave(user.username)
+  const tutor = isDemoSeedEnabled() ? getSeedTutorByClave(periodoId, tutorClave) : undefined
+  return {
+    mode: 'tutor',
+    tutorClave,
+    tutorName: tutor?.fullName ?? user.name,
+    careerName: tutor?.careerName,
+    semesterLabel: tutor?.semesterLabel,
+    groupName: tutor?.groupName,
+  }
+}
+
+function assertCoordinatorAccess(actionLabel: string): void {
+  const user = getCachedAuthUser()
+  if (user && user.role !== 'Admin') {
+    throw forbiddenMetricsError(`Solo Coordinación puede ${actionLabel}.`)
+  }
 }
 
 function computeRiskLevel(percentage: number): RiskLevel {
@@ -152,12 +188,16 @@ function getMockFailures(periodoId?: number): FailureReportItem[] {
 }
 
 function computeMockReadiness(periodoId: number): FinalReportReadiness {
+  const scope = resolveCurrentMetricsScope(periodoId)
   const complianceStore = loadJson<Record<string, DeliverableTask[]>>(
     MOCK_COMPLIANCE_TASKS_KEY,
     {},
   )
-  const periodTasks = complianceStore[String(periodoId)] ?? []
-  const mandatoryTasks = periodTasks.filter((t) => !t.opcional)
+  let periodTasks = complianceStore[String(periodoId)] ?? []
+  if (scope.mode === 'tutor' && scope.tutorClave) {
+    periodTasks = periodTasks.filter((t) => t.docenteClave === scope.tutorClave)
+  }
+  const mandatoryTasks = periodTasks.filter((t) => !t.opcional && t.entregaNumero !== 5)
 
   if (mandatoryTasks.length > 0) {
     const totalExpected = mandatoryTasks.length
@@ -173,17 +213,28 @@ function computeMockReadiness(periodoId: number): FinalReportReadiness {
       totalExpectedDeliveries: totalExpected,
       compliancePercentage: percentage,
       requiredThresholdPercentage: 90,
-      canGenerateFinalReport: percentage >= 90,
+      canGenerateFinalReport: scope.mode === 'global' && percentage >= 90,
     }
   }
 
-  // Fallback determinista: 9 de 10 (90%) en primer periodo, 6 de 10 (60%) en segundo periodo
+  if (scope.mode === 'tutor') {
+    return {
+      periodoId,
+      totalTutors: 1,
+      completedDeliveries: 0,
+      totalExpectedDeliveries: 17,
+      compliancePercentage: 0,
+      requiredThresholdPercentage: 90,
+      canGenerateFinalReport: false,
+    }
+  }
+
   const completed = isSecondTerm(periodoId) ? 6 : 9
   const totalExpected = 10
   const percentage = Number(((completed * 100) / totalExpected).toFixed(2))
   return {
     periodoId,
-    totalTutors: 54,
+    totalTutors: 20,
     completedDeliveries: completed,
     totalExpectedDeliveries: totalExpected,
     compliancePercentage: percentage,
@@ -221,19 +272,40 @@ function computeMockReportsAnalytics(
   filters: Pick<MetricsFilters, 'periodoId' | 'entregaNumero' | 'month'>,
 ): ReportsMetricsAnalytics {
   const period = resolveAcademicPeriodById(filters.periodoId)
+  const scope = resolveCurrentMetricsScope(filters.periodoId)
+  const isTutorScoped = scope.mode === 'tutor' && Boolean(scope.tutorClave)
+  const effectiveEntrega =
+    isTutorScoped && filters.entregaNumero === 5 ? undefined : filters.entregaNumero
+
   const complianceStore = loadJson<Record<string, DeliverableTask[]>>(MOCK_COMPLIANCE_TASKS_KEY, {})
-  const periodTasks = complianceStore[String(filters.periodoId)] ?? []
-  const failures = getMockFailures(filters.periodoId).filter((f) => f.periodoId === filters.periodoId)
-  const referrals = loadJson<Referral[]>(MOCK_REFERRALS_KEY, []).filter(
+  let periodTasks = complianceStore[String(filters.periodoId)] ?? []
+  let failures = getMockFailures(filters.periodoId).filter((f) => f.periodoId === filters.periodoId)
+  let referrals = loadJson<Referral[]>(MOCK_REFERRALS_KEY, []).filter(
     (r) => !r.isDeleted && r.periodoId === filters.periodoId,
   )
+
+  // Aislamiento estricto por rol Tutor: únicamente datos de su grupo tutorado
+  if (isTutorScoped && scope.tutorClave) {
+    periodTasks = periodTasks.filter(
+      (t) => t.docenteClave === scope.tutorClave && t.entregaNumero !== 5,
+    )
+    failures = failures.filter((f) => f.docenteClave === scope.tutorClave)
+    referrals = referrals.filter((r) => r.tutorClave === scope.tutorClave)
+  }
+
   const unitTrackingMap = loadJson<Record<string, UnitFailureTrackingPayload>>(
     MOCK_UNIT_TRACKING_KEY,
     {},
   )
-  const unitTracking = unitTrackingMap[String(filters.periodoId)]
+  const trackingKey =
+    isTutorScoped && scope.tutorClave
+      ? `${filters.periodoId}:${scope.tutorClave}`
+      : String(filters.periodoId)
+  const unitTracking = unitTrackingMap[trackingKey]
   const workbooksMap = getMockWorkbooksMap()
-  const semestralWb = workbooksMap[`ReporteSemestralCoordinador-${filters.periodoId}`]
+  const semestralWb = isTutorScoped
+    ? undefined
+    : workbooksMap[`ReporteSemestralCoordinador-${filters.periodoId}`]
 
   // Acumuladores por mes dentro del semestre
   const monthBuckets = new Map<
@@ -464,16 +536,19 @@ function computeMockReportsAnalytics(
   }
 
   const hasCapturedReferrals = Object.values(areaCounts).reduce((a, b) => a + b, 0) > 0
-  if (!hasCapturedReferrals) {
+  if (!hasCapturedReferrals && !isTutorScoped && isDemoSeedEnabled()) {
     for (const [k, v] of Object.entries(baselineAreas)) {
-      // Escalar ligeramente según filtro de reporte/mes
-      const factor = filters.month ? 0.25 : filters.entregaNumero ? 0.35 : 1
+      const factor = filters.month ? 0.25 : effectiveEntrega ? 0.35 : 1
       areaCounts[k] = Math.max(1, Math.round(v * factor))
     }
   }
 
-  const allowedMonths = getMonthsForEntrega(filters.periodoId, filters.entregaNumero)
-  const monthlySeries: MonthlyComparisonPoint[] = period.reportingMonths
+  const allowedMonths = getMonthsForEntrega(filters.periodoId, effectiveEntrega)
+  const visibleMonths = isTutorScoped
+    ? period.reports.filter((r) => !r.coordinatorOnly).map((r) => r.fixedMonth)
+    : period.reportingMonths
+
+  const monthlySeries: MonthlyComparisonPoint[] = visibleMonths
     .map((m, idx) => {
       const entrega = getEntregaForMonth(filters.periodoId, m)
       const win = period.reports.find((r) => r.entregaNumero === entrega) ?? period.reports[0]
@@ -486,19 +561,24 @@ function computeMockReportsAnalytics(
                 bucket.failureSamples.reduce((a, b) => a + b, 0) / bucket.failureSamples.length
               ).toFixed(1),
             )
-          : baselineFailureByIdx[idx] ?? 20
+          : isTutorScoped || !isDemoSeedEnabled()
+            ? 0
+            : (baselineFailureByIdx[idx] ?? 20)
 
-      const baseStudents = bucket.totalStudents > 0 ? bucket.totalStudents : 120
+      const baseStudents =
+        bucket.totalStudents > 0 ? bucket.totalStudents : isTutorScoped ? 0 : 120
       const computedReferral =
-        bucket.referredStudents > 0
+        bucket.referredStudents > 0 && baseStudents > 0
           ? Number(Math.min(100, (bucket.referredStudents * 100) / baseStudents).toFixed(1))
-          : baselineReferralByIdx[idx] ?? 15
+          : isTutorScoped || !isDemoSeedEnabled()
+            ? 0
+            : (baselineReferralByIdx[idx] ?? 15)
 
       return {
         month: m,
         monthLabel: getMonthName(m),
         shortLabel: getShortMonthName(m),
-        entregaNumero: filters.entregaNumero ?? entrega,
+        entregaNumero: effectiveEntrega ?? entrega,
         reportLabel: win.reportLabel,
         failurePercentage: computedFailure,
         referralPercentage: computedReferral,
@@ -511,7 +591,7 @@ function computeMockReportsAnalytics(
           bucket.referredStudents > 0
             ? bucket.referredStudents
             : Math.round((baseStudents * computedReferral) / 100),
-        sourcesCount: Math.max(1, bucket.sources.size),
+        sourcesCount: bucket.sources.size,
       }
     })
     .filter((pt) => allowedMonths.includes(pt.month))
@@ -530,29 +610,24 @@ function computeMockReportsAnalytics(
     }
   }).sort((a, b) => b.percentage - a.percentage || b.count - a.count)
 
+  const nonZeroMonths = monthlySeries.filter((p) => p.sourcesCount > 0 || !isTutorScoped)
+  const avgBase = nonZeroMonths.length > 0 ? nonZeroMonths : monthlySeries
   const avgFailure =
-    monthlySeries.length > 0
-      ? Number(
-          (
-            monthlySeries.reduce((acc, p) => acc + p.failurePercentage, 0) / monthlySeries.length
-          ).toFixed(1),
-        )
+    avgBase.length > 0
+      ? Number((avgBase.reduce((acc, p) => acc + p.failurePercentage, 0) / avgBase.length).toFixed(1))
       : 0
   const avgReferral =
-    monthlySeries.length > 0
-      ? Number(
-          (
-            monthlySeries.reduce((acc, p) => acc + p.referralPercentage, 0) / monthlySeries.length
-          ).toFixed(1),
-        )
+    avgBase.length > 0
+      ? Number((avgBase.reduce((acc, p) => acc + p.referralPercentage, 0) / avgBase.length).toFixed(1))
       : 0
 
   return {
     periodoId: filters.periodoId,
     periodLabel: period.label,
-    entregaNumero: filters.entregaNumero,
+    entregaNumero: effectiveEntrega,
     month: filters.month,
-    contributingReportsCount: Math.max(contributingDeliveries.size, filters.entregaNumero ? 1 : 4),
+    scope,
+    contributingReportsCount: contributingDeliveries.size,
     monthlySeries,
     referralAreas,
     averageFailurePercentage: avgFailure,
@@ -686,21 +761,33 @@ export const metricsApi = {
   async getReportsAnalytics(
     filters: Pick<MetricsFilters, 'periodoId' | 'entregaNumero' | 'month'>,
   ): Promise<ReportsMetricsAnalytics> {
+    const scope = resolveCurrentMetricsScope(filters.periodoId)
+    const safeFilters =
+      scope.mode === 'tutor' && filters.entregaNumero === 5
+        ? { ...filters, entregaNumero: undefined }
+        : filters
     try {
       const { data } = await http.get<ReportsMetricsAnalytics>('/metrics/analytics/reports', {
-        params: filters,
+        params: safeFilters,
       })
       return data
     } catch (error) {
       if (shouldRethrowBusinessError(error)) throw error
       if (isDemoSeedEnabled()) {
-        // Asegurar que las tareas de los 20 tutores estén sembradas aunque el usuario abra /metrics antes que /compliance
         const complianceStore = loadJson<Record<string, DeliverableTask[]>>(MOCK_COMPLIANCE_TASKS_KEY, {})
-        if (!complianceStore[String(filters.periodoId)]?.length) {
-          await complianceApi.getDocenteSummaries({ periodoId: filters.periodoId }, 1, 20).catch(() => undefined)
+        if (!complianceStore[String(safeFilters.periodoId)]?.length) {
+          if (scope.mode === 'tutor' && scope.tutorClave) {
+            await complianceApi
+              .getDeliverables(scope.tutorClave, safeFilters.periodoId, 1, 50)
+              .catch(() => undefined)
+          } else {
+            await complianceApi
+              .getDocenteSummaries({ periodoId: safeFilters.periodoId }, 1, 20)
+              .catch(() => undefined)
+          }
         }
       }
-      return computeMockReportsAnalytics(filters)
+      return computeMockReportsAnalytics(safeFilters)
     }
   },
 
@@ -709,33 +796,44 @@ export const metricsApi = {
     page = 1,
     limit = 10,
   ): Promise<PaginatedFailureReports> {
+    const scope = resolveCurrentMetricsScope(filters.periodoId)
+    const safeFilters: MetricsFilters =
+      scope.mode === 'tutor' && filters.entregaNumero === 5
+        ? { ...filters, entregaNumero: undefined }
+        : filters
     try {
       const { data } = await http.get<PaginatedFailureReports>('/metrics/failures', {
-        params: { ...filters, page, limit },
+        params: { ...safeFilters, page, limit },
       })
       return data
     } catch (error) {
       if (shouldRethrowBusinessError(error)) throw error
-      let items = getMockFailures(filters.periodoId).filter((f) => f.periodoId === filters.periodoId)
-      if (filters.entregaNumero) {
-        const months = getMonthsForEntrega(filters.periodoId, filters.entregaNumero)
+      let items = getMockFailures(safeFilters.periodoId).filter(
+        (f) => f.periodoId === safeFilters.periodoId,
+      )
+      if (scope.mode === 'tutor' && scope.tutorClave) {
+        items = items.filter((f) => f.docenteClave === scope.tutorClave)
+      }
+      if (safeFilters.entregaNumero) {
+        const months = getMonthsForEntrega(safeFilters.periodoId, safeFilters.entregaNumero)
         items = items.filter(
-          (f) => f.entregaNumero === filters.entregaNumero || months.includes(f.reportingMonth),
+          (f) => f.entregaNumero === safeFilters.entregaNumero || months.includes(f.reportingMonth),
         )
       }
-      if (filters.month) items = items.filter((f) => f.reportingMonth === filters.month)
-      if (filters.riskLevel) items = items.filter((f) => f.riskLevel === filters.riskLevel)
-      if (filters.search?.trim()) {
+      if (safeFilters.month) items = items.filter((f) => f.reportingMonth === safeFilters.month)
+      if (safeFilters.riskLevel) items = items.filter((f) => f.riskLevel === safeFilters.riskLevel)
+      if (safeFilters.search?.trim()) {
         const normalizeText = (v: string) =>
           v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-        const q = normalizeText(filters.search.trim())
+        const q = normalizeText(safeFilters.search.trim())
         items = items.filter(
           (f) =>
             normalizeText(f.claveMateria).includes(q) ||
             normalizeText(f.subjectName ?? '').includes(q) ||
             normalizeText(f.grupo).includes(q) ||
-            normalizeText(f.docenteName ?? '').includes(q) ||
-            normalizeText(f.docenteClave).includes(q),
+            (scope.mode === 'global' &&
+              (normalizeText(f.docenteName ?? '').includes(q) ||
+                normalizeText(f.docenteClave).includes(q))),
         )
       }
       const total = items.length
@@ -866,6 +964,7 @@ export const metricsApi = {
   },
 
   async getUnitFailureTracking(periodoId: number): Promise<UnitFailureTrackingPayload> {
+    const scope = resolveCurrentMetricsScope(periodoId)
     try {
       const { data } = await http.get<UnitFailureTrackingPayload>('/metrics/unit-failure-tracking', {
         params: { periodoId },
@@ -874,25 +973,48 @@ export const metricsApi = {
     } catch (error) {
       if (shouldRethrowBusinessError(error)) throw error
       const map = loadJson<Record<string, UnitFailureTrackingPayload>>(MOCK_UNIT_TRACKING_KEY, {})
-      const key = String(periodoId)
+      const key =
+        scope.mode === 'tutor' && scope.tutorClave
+          ? `${periodoId}:${scope.tutorClave}`
+          : String(periodoId)
       if (!map[key]) {
-        const tutors = isDemoSeedEnabled() ? getSeedTutorsForPeriod(periodoId).slice(0, 6) : []
-        map[key] = {
-          periodoId,
-          rows: tutors.map((t, idx) => {
-            const roster = getTutorRosterContext(periodoId, t.clave)
-            const sub = roster?.subjects.find((s) => s.isHighFailure) ?? roster?.subjects[0]
-            const u1 = String(18 + (idx % 4) * 6)
-            const u2 = String(24 + (idx % 5) * 5.5)
-            const u3 = String(20 + (idx % 4) * 7)
-            return {
-              id: `ut-${idx + 1}-p${periodoId}`,
-              subjectName: sub ? `${sub.name} (${t.careerCode} ${t.groupName})` : `Asignatura ${idx + 1}`,
-              teacherName: t.fullName,
-              units: [u1, u2, u3, '', '', '', '', ''],
-            }
-          }),
-          comments: '',
+        if (scope.mode === 'tutor' && scope.tutorClave) {
+          const roster = isDemoSeedEnabled()
+            ? getTutorRosterContext(periodoId, scope.tutorClave)
+            : null
+          const subs = roster?.subjects.slice(0, 5) ?? []
+          map[key] = {
+            periodoId,
+            tutorClave: scope.tutorClave,
+            rows: subs.map((sub, idx) => ({
+              id: `ut-${scope.tutorClave}-${idx + 1}-p${periodoId}`,
+              subjectName: `${sub.name} (${roster!.tutor.careerCode} ${roster!.tutor.groupName})`,
+              teacherName: roster!.tutor.fullName,
+              units: sub.isHighFailure
+                ? [String(26 + idx * 3), String(32 + idx * 2), '', '', '', '', '', '']
+                : [String(12 + idx * 2), String(14 + idx), '', '', '', '', '', ''],
+            })),
+            comments: '',
+          }
+        } else {
+          const tutors = isDemoSeedEnabled() ? getSeedTutorsForPeriod(periodoId).slice(0, 6) : []
+          map[key] = {
+            periodoId,
+            rows: tutors.map((t, idx) => {
+              const roster = getTutorRosterContext(periodoId, t.clave)
+              const sub = roster?.subjects.find((s) => s.isHighFailure) ?? roster?.subjects[0]
+              const u1 = String(18 + (idx % 4) * 6)
+              const u2 = String(24 + (idx % 5) * 5.5)
+              const u3 = String(20 + (idx % 4) * 7)
+              return {
+                id: `ut-${idx + 1}-p${periodoId}`,
+                subjectName: sub ? `${sub.name} (${t.careerCode} ${t.groupName})` : `Asignatura ${idx + 1}`,
+                teacherName: t.fullName,
+                units: [u1, u2, u3, '', '', '', '', ''],
+              }
+            }),
+            comments: '',
+          }
         }
         saveJson(MOCK_UNIT_TRACKING_KEY, map)
       }
@@ -903,6 +1025,7 @@ export const metricsApi = {
   async saveUnitFailureTracking(
     payload: UnitFailureTrackingPayload,
   ): Promise<UnitFailureTrackingPayload> {
+    const scope = resolveCurrentMetricsScope(payload.periodoId)
     try {
       const { data } = await http.put<UnitFailureTrackingPayload>(
         '/metrics/unit-failure-tracking',
@@ -912,11 +1035,16 @@ export const metricsApi = {
     } catch (error) {
       if (shouldRethrowBusinessError(error)) throw error
       const map = loadJson<Record<string, UnitFailureTrackingPayload>>(MOCK_UNIT_TRACKING_KEY, {})
+      const key =
+        scope.mode === 'tutor' && scope.tutorClave
+          ? `${payload.periodoId}:${scope.tutorClave}`
+          : String(payload.periodoId)
       const saved: UnitFailureTrackingPayload = {
         ...payload,
+        tutorClave: scope.mode === 'tutor' ? scope.tutorClave : undefined,
         updatedAt: new Date().toISOString(),
       }
-      map[String(payload.periodoId)] = saved
+      map[key] = saved
       saveJson(MOCK_UNIT_TRACKING_KEY, map)
       return saved
     }
@@ -927,6 +1055,7 @@ export const metricsApi = {
     periodoId: number,
     tabKey?: CoordinatorSheetKey,
   ): Promise<CoordinatorWorkbook> {
+    assertCoordinatorAccess('consultar los libros oficiales de coordinación')
     try {
       const { data } = await http.get<CoordinatorWorkbook>(`/metrics/workbooks/${formatKey}`, {
         params: { periodoId, tabKey },
@@ -950,6 +1079,7 @@ export const metricsApi = {
     workbookId: string,
     payload: SaveCoordinatorTabPayload,
   ): Promise<CoordinatorWorkbook> {
+    assertCoordinatorAccess('guardar cambios en los libros de coordinación')
     try {
       const { data } = await http.put<CoordinatorWorkbook>(
         `/metrics/workbooks/${workbookId}/tabs`,
@@ -978,6 +1108,7 @@ export const metricsApi = {
   },
 
   async finalizeFinalReport(periodoId: number): Promise<CoordinatorWorkbook> {
+    assertCoordinatorAccess('finalizar el Reporte Semestral del Coordinador')
     try {
       const { data } = await http.post<CoordinatorWorkbook>('/metrics/final-report/finalize', {
         periodoId,
@@ -1015,6 +1146,7 @@ export const metricsApi = {
     tabKey?: CoordinatorSheetKey,
     format: PreviewFormat = 'pdf',
   ): Promise<WorkbookPreviewResult> {
+    assertCoordinatorAccess('previsualizar libros de coordinación')
     try {
       const { data } = await http.get<WorkbookPreviewResult>(
         `/metrics/workbooks/${workbookId}/preview`,
@@ -1034,6 +1166,7 @@ export const metricsApi = {
   },
 
   async exportWorkbook(workbookId: string, tabKey?: CoordinatorSheetKey): Promise<Blob> {
+    assertCoordinatorAccess('exportar libros de coordinación')
     const { data } = await http.get<Blob>(`/metrics/workbooks/${workbookId}/export`, {
       params: { tabKey },
       responseType: 'blob',

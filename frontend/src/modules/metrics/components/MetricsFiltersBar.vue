@@ -15,9 +15,11 @@ const props = withDefaults(
   defineProps<{
     modelValue: MetricsFilters
     availablePeriodos?: { id: number; label: string }[]
+    isAdmin?: boolean
   }>(),
   {
     availablePeriodos: () => getAvailableAcademicPeriods(),
+    isAdmin: false,
   },
 )
 
@@ -29,7 +31,11 @@ const periodoOptions = computed(() =>
   props.availablePeriodos.map((p) => ({ value: String(p.id), label: p.label })),
 )
 
-const entregaOptions = computed(() => getEntregaOptionsForPeriodo(props.modelValue.periodoId))
+const entregaOptions = computed(() =>
+  getEntregaOptionsForPeriodo(props.modelValue.periodoId, {
+    includeCoordinatorOnly: props.isAdmin,
+  }),
+)
 
 const monthOptions = computed(() =>
   getMonthOptionsForPeriodo(props.modelValue.periodoId, props.modelValue.entregaNumero),
@@ -92,7 +98,11 @@ function clearFilters() {
 <template>
   <UiCard
     title="Filtros de Métricas, Gráficas y Reprobación"
-    description="Filtrar por periodo semestral, entrega/reporte, mes, nivel de riesgo o materia/docente"
+    :description="
+      isAdmin
+        ? 'Filtrar por periodo semestral, informe, mes, nivel de riesgo o materia/docente'
+        : 'Filtrar las métricas de tu grupo tutorado por periodo, informe, mes, riesgo o materia'
+    "
   >
     <div class="filters-grid">
       <UiField
@@ -125,8 +135,8 @@ function clearFilters() {
       />
       <UiField
         :model-value="modelValue.search ?? ''"
-        label="Buscar materia, grupo o docente"
-        placeholder="Ej. Cálculo, ACF-0901, 1A..."
+        :label="isAdmin ? 'Buscar materia, grupo o docente' : 'Buscar materia o grupo'"
+        :placeholder="isAdmin ? 'Ej. Cálculo, ACF-0901, 1A...' : 'Ej. Cálculo, ACF-0901...'"
         @update:model-value="(val) => update({ search: val || undefined })"
       />
     </div>

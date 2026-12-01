@@ -386,6 +386,17 @@ function parseCellRef(ref: string): { col: number; row: number } {
   return { col: colLettersToNum(m[1]), row: Number(m[2]) }
 }
 
+const FORMULA_INJECTION_PREFIX = /^[\s\u0000-\u001F]*[=+\-@\t\r]/
+
+/**
+ * Neutraliza posible inyección de fórmulas en celdas de texto .xlsx
+ * anteponiendo apóstrofe cuando inicia con =, +, -, @, tab o retorno.
+ */
+export function neutralizeSpreadsheetFormula(raw: string): string {
+  if (!raw) return ''
+  return FORMULA_INJECTION_PREFIX.test(raw) ? `'${raw}` : raw
+}
+
 function setXlsxCell(
   doc: Document,
   ref: string,
@@ -439,7 +450,7 @@ function setXlsxCell(
     const isEl = doc.createElementNS(SPREADSHEET_NS, 'is')
     const tEl = doc.createElementNS(SPREADSHEET_NS, 't')
     tEl.setAttributeNS(XML_NS, 'xml:space', 'preserve')
-    tEl.textContent = textVal
+    tEl.textContent = neutralizeSpreadsheetFormula(textVal)
     isEl.appendChild(tEl)
     cellEl.appendChild(isEl)
   }

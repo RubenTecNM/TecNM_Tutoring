@@ -164,9 +164,12 @@ async function loadData(): Promise<void> {
   }
 }
 
+const isInitialized = ref(false)
+
 watch(
   filters,
   () => {
+    if (!isInitialized.value) return
     page.value = 1
     void loadData()
   },
@@ -283,8 +286,9 @@ function openReporteSemestralView(): void {
   })
 }
 
-onMounted(() => {
-  void loadData()
+onMounted(async () => {
+  await loadData()
+  isInitialized.value = true
 })
 </script>
 
@@ -328,8 +332,8 @@ onMounted(() => {
       <UiText>{{ errorMessage }}</UiText>
     </UiAlert>
 
-    <!-- Bloque 1: Umbral del 90% (9 de 10 entregas) -->
-    <div class="metrics-block">
+    <!-- Bloque 1: Umbral del 90% (solo Coordinación) / Alcance de grupo (Tutor) -->
+    <div v-if="isAdmin" class="metrics-block">
       <ReadinessThresholdBanner
         :readiness="readiness"
         :is-admin="isAdmin"
@@ -337,6 +341,21 @@ onMounted(() => {
         :is-already-finalized="isFinalReportFinalized"
         @finalize="handleFinalizeFinalReport"
       />
+    </div>
+    <div v-else-if="reportsAnalytics?.scope?.mode === 'tutor'" class="metrics-block">
+      <UiAlert
+        tone="info"
+        :title="`Métricas exclusivas de tu grupo tutorado (${reportsAnalytics.scope.tutorClave})`"
+      >
+        <UiText>
+          Solo se muestran los indicadores, gráficas y alertas de
+          <strong>{{ reportsAnalytics.scope.careerName || 'tu carrera asignada' }}</strong>
+          <template v-if="reportsAnalytics.scope.semesterLabel">
+            · {{ reportsAnalytics.scope.semesterLabel }} ({{ reportsAnalytics.scope.groupName }})
+          </template>.
+          Los concentrados globales y libros institucionales son exclusivos de Coordinación.
+        </UiText>
+      </UiAlert>
     </div>
 
     <!-- Bloque 2: Libros de Coordinación (solo Admin) -->
@@ -363,7 +382,7 @@ onMounted(() => {
 
     <!-- Bloque 4: Filtros de Métricas y Gráficas -->
     <div class="metrics-block">
-      <MetricsFiltersBar v-model="filters" />
+      <MetricsFiltersBar v-model="filters" :is-admin="isAdmin" />
     </div>
 
     <!-- Bloque 4B: Gráficas alimentadas por los 4 informes -->

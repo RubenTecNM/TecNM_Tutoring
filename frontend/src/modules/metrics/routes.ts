@@ -6,6 +6,8 @@ export const metricsRoutes: RouteRecordRaw[] = [
     name: 'metrics-dashboard',
     component: () => import('./views/MetricsView.vue'),
     meta: {
+      requiresAuth: true,
+      roles: ['Admin', 'User'],
       title: 'Métricas',
     },
   },

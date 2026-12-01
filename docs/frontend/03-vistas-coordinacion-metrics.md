@@ -7,6 +7,9 @@ El módulo [`frontend/src/modules/metrics/`](../../frontend/src/modules/metrics/
 ## 1. Dashboard Principal (`MetricsView.vue`)
 
 - **Ruta:** `/metrics` (`metrics-dashboard`)
+- **Aislamiento estricto por rol (`Tutor` vs. `Admin`):**
+  - **Tutor (`User`):** solo consulta las métricas, seguimiento por unidad (`I–VIII`), gráficas SVG y alertas de **su grupo tutorado** (`tutorClave`, carrera y semestre asignado). Se bloquea cualquier acceso al 5.º informe, libros de coordinación o métricas de otros tutores.
+  - **Coordinación (`Admin` — 3 coordinadores):** visibilidad global sobre los 20 tutores y 6 carreras, umbral del 90% y acceso exclusivo a `ReporteSemestralCoordinadorView`, `MatrizControlCoordinacionView` y el 5.º informe.
 - **Bloques en pantalla:**
   1. **Umbral del 90% (`ReadinessThresholdBanner.vue`):** calcula `completedDeliveries / totalExpectedDeliveries` únicamente sobre los entregables **obligatorios** (Anexo 15 opcional no penaliza el umbral). Requiere `>= 90%` (9 de 10 entregas) para habilitar el cierre oficial.
   2. **Libros Oficiales de Coordinación (solo `Admin`):** accesos directos a `ReporteSemestralCoordinadorView` y `MatrizControlCoordinacionView`.

@@ -139,15 +139,30 @@ Referencia directa de lo que el frontend consume en `complianceApi.ts`, `metrics
 
 ---
 
-## 2. Concurrencia Optimista (`rowVersion`) y Errores HTTP
+## 2. Seguridad, Aislamiento por Rol (`RBAC`), Concurrencia (`rowVersion`) y Errores HTTP
+
+### 2.1 Reglas de Aislamiento y Control de Acceso (Frontend + Obligatorio en Backend .NET 10)
+
+1. **Identidad derivada únicamente del JWT (`HttpOnly`):** el backend **nunca** debe confiar en `tutorClave`, `docenteClave` ni parámetros de query enviados por el cliente cuando `role !== 'Admin'`. Debe derivar `tutorId`/`docenteClave` desde los claims del token JWT en servidor (`CurrentUserService`) y filtrar todos los `IQueryable` de `/compliance/*`, `/metrics/*` y `/referrals/*`.
+2. **Aislamiento de Métricas para Tutores (`User`):**
+   - `GET /metrics/analytics/reports`, `GET /metrics/failures`, `GET /metrics/unit-failure-tracking` y `GET /metrics/readiness` deben responder exclusivamente con registros del grupo tutorado del usuario autenticado (su carrera y semestre asignado).
+   - Endpoints exclusivos de Coordinación (`GET/PUT /metrics/workbooks/*`, `POST /metrics/final-report/finalize`, `GET /compliance/summary`, `GET /compliance/formats/*`, `PUT /compliance/schedule/{periodoId}` y el 5.º informe) deben protegerse con `[Authorize(Roles = "Admin")]` y devolver `403 Forbidden` a cualquier rol no administrador.
+3. **Propiedad de tareas y candado secuencial en servidor:** validar en `GET/PUT/POST /compliance/tasks/{id}/*` que la tarea pertenezca al tutor autenticado (`403 Forbidden` si es de otro tutor o `entregaNumero === 5`) y que todos los formatos obligatorios de `entregaNumero - 1` estén enviados (`409 DELIVERY_LOCKED`), impidiendo saltos por manipulación de URL o estado local.
+4. **Prevención de XSS e inyección de fórmulas en `.xlsx`:** el frontend no utiliza `v-html` con entradas de usuario y neutraliza fórmulas en `templateFiller.ts` (`neutralizeSpreadsheetFormula`: antepone `'` a textos que inicien con `=`, `+`, `-`, `@`, `\t`, `\r`). El motor de exportación backend debe aplicar la misma neutralización al escribir celdas de texto en `.xlsx`.
+5. **Sesión y sanitización de errores:** ante `401 Unauthorized`, `http.ts` limpia marcador de sesión (`clearSessionMarker`) y caché en memoria (`clearAuthSession`) y redirige a `/login`. `normalizeApiError` sanitiza respuestas del servidor para no exponer trazas, SQL ni tokens en UI.
+
+### 2.2 Tabla de Códigos HTTP y `rowVersion`
 
 | Código | `code` | Comportamiento frontend (sin fallback mock) |
 | :---: | :--- | :--- |
+| `401` | `UNAUTHORIZED` | Limpia sesión (`clearAuthSession` + `clearSessionMarker`) y redirige a `/login` |
+| `403` | `FORBIDDEN` | Bloquea acceso a recursos de otro tutor o exclusivos de Coordinación |
 | `409` | `DELIVERY_LOCKED` | Bloquea guardado/envío si la entrega anterior tiene obligatorios pendientes |
 | `409` | `CONFLICT` / `THRESHOLD_NOT_MET` | Muestra alerta de conflicto de `rowVersion`, duplicado o umbral `< 90%` |
 | `413` | `PAYLOAD_TOO_LARGE` | Exceso de tamaño (firmas `2 MB`, fotos `5 MB`) |
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | Extensión o MIME no permitido |
 | `422` | `VALIDATION_ERROR` | Mensaje de validación y `fieldErrors[]` |
+| `5xx` | `SERVER_ERROR` | Mensaje genérico seguro sin exponer detalles internos del servidor |
 
 > **Fallback local y modo de datos de prueba (`realisticSeed.ts`):** cuando el endpoint backend aún no existe (`404`/`502`/`503`/`504` o red caída) y `isDemoSeedEnabled() === true`, los servicios cargan el seed realista desde [`frontend/src/shared/mocks/realisticSeed.ts`](../../frontend/src/shared/mocks/realisticSeed.ts) y persisten cambios locales en `localStorage` (`tecnm_compliance_tasks_v4`, `tecnm_metrics_*`, `tecnm_referrals_mock_v5`, `tecnm_academic_period_overrides_v1`).
 >
