@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DeliveryContextBanner from '../components/DeliveryContextBanner.vue'
+import FinalReportPhotoEvidence from '../components/FinalReportPhotoEvidence.vue'
 import { computed, onMounted, ref, toRaw } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {
@@ -84,6 +86,7 @@ const router = useRouter()
 const currentUser = ref<UserResponse | null>(null)
 const task = ref<DeliverableTask | null>(null)
 const activeTabKey = ref<SeguimientoFinalTabKey>('anexo_19_reporte_semestral')
+const pendingPhotos = ref<File[]>([])
 const completedTabs = ref<Set<SeguimientoFinalTabKey>>(new Set())
 
 const isLoading = ref(true)
@@ -194,7 +197,9 @@ const tabCaracteristicas = ref({
 const isAdmin = computed(() => currentUser.value?.role === 'Admin')
 const isRealWorkbook = computed(() => Boolean(task.value && isPersistedTask(task.value.id)))
 const isSubmitted = computed(() => isRealWorkbook.value && task.value?.status !== 'Pending')
-const isReadOnly = computed(() => isAdmin.value || isSubmitted.value)
+const isReadOnly = computed(() =>
+  isAdmin.value || isSubmitted.value || Boolean(task.value?.blockingReport),
+)
 const canReview = computed(() => isAdmin.value && isSubmitted.value && !task.value?.reviewedAt)
 let defaultHeader = { ...header.value }
 const demoRows = {
@@ -489,6 +494,7 @@ function switchTab(nextKey: SeguimientoFinalTabKey): void {
     )
     if (!proceed) return
   }
+  pendingPhotos.value = []
   activeTabKey.value = nextKey
   errorMessage.value = ''
   successMessage.value = ''
@@ -585,9 +591,11 @@ async function handleSaveTab(submit: boolean): Promise<void> {
     const updated = await complianceApi.saveDeliverableForm(task.value.id, {
       tabKey: activeTabKey.value,
       formPayload: getTabPayload(activeTabKey.value),
+      photoEvidenceFiles: activeTabKey.value === 'informe_final_tutores' ? pendingPhotos.value : undefined,
       submit,
     })
     task.value = updated
+    pendingPhotos.value = []
     hydrateCompletedTabs(updated)
     isTabDirty.value = false
     successMessage.value = submit
@@ -769,6 +777,8 @@ onMounted(() => {
         </UiButton>
       </div>
     </template>
+
+    <DeliveryContextBanner v-if="task" :task="task" />
 
     <UiAlert v-if="successMessage" tone="success" title="Operación exitosa" dismissible @dismiss="successMessage = ''">
       <UiText>{{ successMessage }}</UiText>
@@ -1076,6 +1086,16 @@ onMounted(() => {
                 @input="updateStringField(tabInforme, 'tutorialFeedback', $event)"
               />
             </div>
+
+            <FinalReportPhotoEvidence
+              v-if="isRealWorkbook && task.requiresPhotoEvidence"
+              v-model="pendingPhotos"
+              :task-id="task.id"
+              :photos="task.photoEvidence ?? []"
+              :read-only="isReadOnly"
+              :busy="isSaving"
+              @update:model-value="markDirty"
+            />
           </div>
 
           <!-- Pestaña 3: RESULTADOS DE INDICE DE REPROB. -->

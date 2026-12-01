@@ -4,8 +4,13 @@ import type {
   ComplianceFilters,
   DeliverableStatus,
   DeliverableTask,
+  DeliveryReportProgress,
+  DeliverySchedule,
+  DeliveryScheduleChange,
   DocenteComplianceSummary,
+  FormatComplianceOverview,
   FormatKey,
+  FormatTutorEntry,
   FormatTabDefinition,
   PaginatedResponse,
   TemplatePreviewResult,
@@ -210,6 +215,39 @@ function getMockTasksForPeriod(periodoId: number): DeliverableTask[] {
 }
 
 export const complianceApi = {
+  async getFormatsOverview(periodoId: number, entregaNumero: number): Promise<FormatComplianceOverview[]> {
+    const { data } = await http.get<FormatComplianceOverview[]>('/compliance/formats/overview', {
+      params: { periodoId, entregaNumero },
+    })
+    return data
+  },
+
+  async getFormatTutors(periodoId: number, entregaNumero: number, formatKey: FormatKey): Promise<FormatTutorEntry[]> {
+    const { data } = await http.get<FormatTutorEntry[]>(`/compliance/formats/${formatKey}/tutors`, {
+      params: { periodoId, entregaNumero },
+    })
+    return data
+  },
+
+  async getDeliveryProgress(periodoId: number): Promise<DeliveryReportProgress[]> {
+    const { data } = await http.get<DeliveryReportProgress[]>(`/compliance/progress/${periodoId}`)
+    return data
+  },
+
+  async getDeliverySchedule(periodoId: number): Promise<DeliverySchedule> {
+    const { data } = await http.get<DeliverySchedule>(`/compliance/schedule/${periodoId}`)
+    return data
+  },
+
+  async saveDeliverySchedule(
+    periodoId: number,
+    version: number,
+    items: DeliveryScheduleChange[],
+  ): Promise<DeliverySchedule> {
+    const { data } = await http.put<DeliverySchedule>(`/compliance/schedule/${periodoId}`, { version, items })
+    return data
+  },
+
   async assignDeliverable(
     formatKey: AssignableFormatKey, docenteClave: string, periodoId: number, reportingMonth: number,
   ): Promise<DeliverableTask> {
@@ -356,6 +394,13 @@ export const complianceApi = {
     }
   },
 
+  async getPhotoEvidence(deliverableId: string, photoId: string): Promise<Blob> {
+    const { data } = await http.get<Blob>(`/compliance/tasks/${deliverableId}/evidence/${photoId}`, {
+      responseType: 'blob',
+    })
+    return data
+  },
+
   async saveDeliverableForm(
     deliverableId: string,
     payload: {
@@ -391,7 +436,7 @@ export const complianceApi = {
       return data
     } catch (error: unknown) {
       const status = (error as { response?: { status?: number } })?.response?.status
-      if (isPersistedTask(deliverableId) || status === 409 || status === 413 || status === 415 || status === 422) {
+      if (payload.photoEvidenceFiles?.length || isPersistedTask(deliverableId) || status === 409 || status === 413 || status === 415 || status === 422) {
         throw error
       }
       const store = loadMockStore()

@@ -29,7 +29,7 @@ const computedTotal = computed(() =>
       <UiMetric
         label="En tiempo"
         :value="onTimeCount"
-        description="Formatos entregados en ventana oficial (días 5 al 10)"
+        description="Formatos enviados sin retraso registrado"
       />
     </UiCard>
 
@@ -40,7 +40,7 @@ const computedTotal = computed(() =>
         :description="
           totalDelayDays !== undefined
             ? `${totalDelayDays} días de retraso acumulados`
-            : 'Entregados fuera de plazo normativo'
+            : 'Formatos enviados después de la fecha límite'
         "
       />
     </UiCard>

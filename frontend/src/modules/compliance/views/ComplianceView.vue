@@ -19,13 +19,17 @@ import { complianceApi, isPersistedTask, resolveDocenteClave, type AssignableFor
 import {
   ComplianceFiltersBar,
   ComplianceKpiCards,
+  CoordinatorDeliverySchedulePanel,
   DeliverableStatusBadge,
 } from '../components'
 import type {
   ComplianceFilters,
   DeliverableTask,
   DocenteComplianceSummary,
+  FormatTaskAction,
 } from '../types/compliance'
+import DeliveryProgressPanel from '../components/DeliveryProgressPanel.vue'
+import FormatCompliancePanel from '../components/FormatCompliancePanel.vue'
 import { useDeliverablePreview } from '../deliverablePreview'
 
 interface DeliverableRow extends DeliverableTask {
@@ -125,6 +129,7 @@ function canOpenPersistedForm(task: DeliverableTask): boolean {
 
 // Modal de vista previa y exportación desde plantilla
 const isPreviewModalOpen = ref(false)
+const isLoadingFormatAction = ref(false)
 const returnToDocenteDetail = ref(false)
 const previewTask = ref<DeliverableTask | null>(null)
 const previewTabKey = ref<string | undefined>(undefined)
@@ -480,7 +485,7 @@ function removePendingPhoto(index: number): void {
 }
 
 async function handleSaveForm(submit: boolean): Promise<void> {
-  if (!activeTask.value || isSavingForm.value) return
+  if (!activeTask.value || isSavingForm.value || activeTask.value.blockingReport) return
 
   const validationError = validateDraft()
   if (validationError) {
@@ -533,14 +538,14 @@ async function handleSaveForm(submit: boolean): Promise<void> {
 
 // Vista previa en navegador y exportación desde plantilla
 async function openPreviewModal(
-  task: DeliverableTask, tabKey?: string, fromDocenteDetail = false,
+  task: DeliverableTask, tabKey?: string, source?: 'teacher' | 'format',
 ): Promise<void> {
   if (isPreviewing.value) return
 
   previewTask.value = task
-  previewTabKey.value = tabKey ?? (fromDocenteDetail ? undefined : task.activeTabKey ?? task.tabs?.[0]?.tabKey)
-  returnToDocenteDetail.value = fromDocenteDetail
-  if (fromDocenteDetail) isDocenteDetailModalOpen.value = false
+  previewTabKey.value = tabKey ?? (source ? undefined : task.activeTabKey ?? task.tabs?.[0]?.tabKey)
+  returnToDocenteDetail.value = source === 'teacher'
+  if (source === 'teacher') isDocenteDetailModalOpen.value = false
   setPreviewResult(null)
   previewError.value = ''
   exportWarning.value = getMissingFieldsWarning(task, previewTabKey.value)
@@ -614,6 +619,22 @@ async function handleExportTemplate(task: DeliverableTask, tabKey?: string): Pro
 }
 
 // Modal de detalle por docente (Admin)
+async function handleFormatTaskAction(action: FormatTaskAction, taskId: string): Promise<void> {
+  if (isLoadingFormatAction.value) return
+  isLoadingFormatAction.value = true
+  errorMessage.value = ''
+  try {
+    const task = await complianceApi.getDeliverableForm(taskId)
+    if (action === 'open') await openTaskForm(task)
+    if (action === 'preview') await openPreviewModal(task, undefined, 'format')
+    if (action === 'export') await handleExportTemplate(task)
+  } catch (error) {
+    errorMessage.value = normalizeApiError(error).message
+  } finally {
+    isLoadingFormatAction.value = false
+  }
+}
+
 async function openDocenteDetail(summary: DocenteComplianceSummary): Promise<void> {
   selectedDocenteSummary.value = summary
   docenteDetailPeriod.value = filters.value.periodoId
@@ -702,6 +723,21 @@ onMounted(() => {
       <ComplianceFiltersBar v-model="filters" :show-teacher-search="isAdmin" />
     </div>
 
+    <CoordinatorDeliverySchedulePanel
+      v-if="currentUser"
+      :key="filters.periodoId"
+      class="compliance-block"
+      :periodo-id="filters.periodoId"
+      :can-edit="isAdmin"
+    />
+
+    <DeliveryProgressPanel
+      v-if="currentUser && !isAdmin"
+      :key="filters.periodoId"
+      class="compliance-block"
+      :periodo-id="filters.periodoId"
+    />
+
     <!-- Bloque 2: Tarjetas KPI -->
     <div class="compliance-block">
       <ComplianceKpiCards
@@ -720,6 +756,15 @@ onMounted(() => {
         :total-delay-days="docenteKpis.delayDays"
       />
     </div>
+
+    <FormatCompliancePanel
+      v-if="isAdmin"
+      :key="filters.periodoId"
+      :periodo-id="filters.periodoId"
+      :busy="isLoadingFormatAction"
+      class="compliance-block"
+      @task-action="handleFormatTaskAction"
+    />
 
     <!-- Bloque 3A: Vista Tutor -->
     <div v-if="!isAdmin" class="compliance-block">
@@ -879,6 +924,9 @@ onMounted(() => {
         <UiAlert v-if="isLoadingForm" tone="info" title="Cargando datos pre-rellenados..." />
 
         <template v-else-if="activeTask">
+          <UiAlert v-if="activeTask.blockingReport" tone="warning" title="Informe bloqueado">
+            <UiText>Completa el informe {{ activeTask.blockingReport.number }} antes de continuar.</UiText>
+          </UiAlert>
           <UiAlert v-if="formError" tone="danger" title="Error de validación">
             <UiText>{{ formError }}</UiText>
           </UiAlert>
@@ -1019,6 +1067,7 @@ onMounted(() => {
             <UiButton
               variant="secondary"
               :loading="isSavingForm"
+              :disabled="Boolean(activeTask.blockingReport)"
               @click="handleSaveForm(false)"
             >
               Guardar borrador
@@ -1026,6 +1075,7 @@ onMounted(() => {
             <UiButton
               variant="primary"
               :loading="isSavingForm"
+              :disabled="Boolean(activeTask.blockingReport)"
               @click="handleSaveForm(true)"
             >
               Guardar y entregar
@@ -1165,7 +1215,7 @@ onMounted(() => {
                 variant="secondary"
                 class="btn-sm"
                 :disabled="isPreviewing || isAssigningDeliverable"
-                @click="openPreviewModal(row, undefined, true)"
+                @click="openPreviewModal(row, undefined, 'teacher')"
               >
                 Vista previa
               </UiButton>

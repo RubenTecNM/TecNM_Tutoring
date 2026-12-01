@@ -31,6 +31,11 @@ export interface PrefilledFieldValue {
   value: string | number | boolean | null
 }
 
+export interface DeliverablePhoto {
+  id: string
+  fileName: string
+}
+
 export interface DeliverableTask {
   id: string
   docenteClave: string
@@ -43,9 +48,11 @@ export interface DeliverableTask {
   activeTabKey?: string
   reportingMonth?: number
   status: DeliverableStatus
+  blockingReport?: DeliveryBlockingReport | null
   delayDays: number
   requiresPhotoEvidence: boolean
   photoEvidenceUrls?: string[]
+  photoEvidence?: DeliverablePhoto[]
   prefilledData: Record<string, unknown>
   formPayload: Record<string, unknown>
   updatedAt?: string
@@ -222,3 +229,62 @@ export type SeguimientoFinalTabKey =
   | 'informe_final_tutores'
   | 'resultados_indice_reprob'
   | 'caracteristicas_gpo'
+export interface DeliveryScheduleChange {
+  entregaNumero: number
+  itemKey: string
+  assignedDueDay: number | null
+}
+
+export interface DeliveryScheduleDocument extends DeliveryScheduleChange {
+  formatKey: FormatKey
+  orderInDelivery: number
+  title: string
+  opcional: boolean
+  fixedMonth: number
+  dueYear: number
+  maxDay: number
+  dueDate: string | null
+}
+
+export interface DeliverySchedule {
+  periodLabel: string
+  version: number
+  items: DeliveryScheduleDocument[]
+}
+
+export interface PendingDeliveryFormat {
+  title: string
+  isAssigned: boolean
+}
+
+export interface DeliveryBlockingReport {
+  number: number
+  pending: PendingDeliveryFormat[]
+}
+
+export interface DeliveryReportProgress {
+  number: number
+  requiredCount: number
+  pending: PendingDeliveryFormat[]
+  blockingReport: DeliveryBlockingReport | null
+}
+
+export interface FormatComplianceOverview {
+  formatKey: FormatKey
+  title: string
+  reportingMonth: number
+  optional: boolean
+  totalTutors: number
+  onTime: number
+  late: number
+  pending: number
+  unassigned: number
+}
+
+export interface FormatTutorEntry {
+  docenteClave: string
+  docenteName: string
+  task: Pick<DeliverableTask, 'id' | 'status' | 'delayDays' | 'reviewedAt'> | null
+}
+
+export type FormatTaskAction = 'open' | 'preview' | 'export'

@@ -7,8 +7,11 @@ using TecNM.Api.Data;
 
 namespace TecNM.Api.Modules.Compliance;
 
-public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutoring)
+public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutoring, DeliveryScheduleService schedule,
+    TimeProvider clock, PhotoEvidenceService photoEvidence)
 {
+    private static readonly TimeZoneInfo CampusTimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Monterrey");
+
     public async Task<ComplianceSummaryPage?> GetSummaryAsync(
         ComplianceSummaryQuery query, CancellationToken cancellationToken)
     {
@@ -79,15 +82,25 @@ public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutorin
     public async Task<DeliverableFormTask?> GetTaskAsync(Guid id, string? teacherKey, CancellationToken cancellationToken)
     {
         var item = await FindTask(id, teacherKey).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
-        return item is null ? null : await ToTaskAsync(item, cancellationToken);
+        if (item is null)
+            return null;
+
+        var result = await ToTaskAsync(item, cancellationToken);
+        return teacherKey is not null && item.Status == "Pending"
+            ? result with { BlockingReport = await schedule.GetBlockingReportAsync(item, cancellationToken) }
+            : result;
     }
 
     public async Task<DeliverableSaveResult> SaveTaskAsync(Guid id, string teacherKey, string email,
-        string ip, SaveDeliverableRequest request, CancellationToken cancellationToken)
+        string ip, SaveDeliverableRequest request, CancellationToken cancellationToken, IReadOnlyList<IFormFile>? files = null)
     {
         var item = await FindTask(id, teacherKey).SingleOrDefaultAsync(cancellationToken);
         if (item is null)
             return new(DeliverableSaveOutcome.NotFound);
+
+        if (item.Status == "Pending"
+            && await schedule.GetBlockingReportAsync(item, cancellationToken) is { } blocker)
+            return new(DeliverableSaveOutcome.Blocked, BlockingReport: blocker);
 
         var existingPayload = item.FormPayload;
         var newPayload = item.ReportType is FollowUpWorkbook.MonthlyReportType or FollowUpWorkbook.FinalReportType
@@ -96,37 +109,69 @@ public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutorin
         if (newPayload is null)
             return new(DeliverableSaveOutcome.Invalid);
 
+        IReadOnlyList<TutoringDeliverablePhoto> uploads = [];
+        if (files is { Count: > 0 })
+        {
+            if (item.ReportType != FollowUpWorkbook.FinalReportType || request.TabKey != PhotoEvidenceService.TabKey)
+                return new(DeliverableSaveOutcome.Invalid);
+
+            var prepared = await PhotoEvidenceService.PrepareAsync(id, files, email, ip, cancellationToken);
+            if (prepared.Error is { } uploadError)
+                return new(uploadError);
+            uploads = prepared.Photos;
+        }
+
         if (item.Status != "Pending")
         {
-            if (request.Submit && JsonElement.DeepEquals(existingPayload, newPayload.Value))
+            if (request.Submit && JsonElement.DeepEquals(existingPayload, newPayload.Value)
+                && await photoEvidence.IncludesAsync(id, uploads, cancellationToken))
                 return new(DeliverableSaveOutcome.Saved, await ToTaskAsync(item, cancellationToken));
             return new(DeliverableSaveOutcome.Conflict);
         }
 
-        if (!request.Submit && JsonElement.DeepEquals(existingPayload, newPayload.Value))
+        TutoringDeliverablePhoto[] newPhotos = [];
+        if (uploads.Count > 0)
+        {
+            var hashes = await photoEvidence.ReadHashesAsync(id, cancellationToken);
+            newPhotos = uploads.Where(photo => !hashes.Contains(photo.ContentHash)).ToArray();
+            if (hashes.Count + newPhotos.Length > PhotoEvidenceService.MaxPhotoCount)
+                return new(DeliverableSaveOutcome.EvidenceCount);
+        }
+
+        if (!request.Submit && newPhotos.Length == 0 && JsonElement.DeepEquals(existingPayload, newPayload.Value))
             return new(DeliverableSaveOutcome.Saved, await ToTaskAsync(item, cancellationToken));
+
+        if (newPhotos.Length > 0)
+        {
+            photoEvidence.Add(newPhotos);
+            tutoring.Entry(item).Property(task => task.UpdatedBy).IsModified = true;
+        }
 
         item.FormPayload = newPayload.Value;
         item.UpdatedBy = email;
         item.UpdatedIp = ip;
         if (request.Submit)
         {
-            item.Status = "OnTime";
-            item.DelayDays = 0;
+            var submittedDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), CampusTimeZone).DateTime);
+            var deadline = await schedule.GetDeadlineAsync(item, cancellationToken);
+            item.DelayDays = deadline is { } due ? Math.Max(0, submittedDate.DayNumber - due.DayNumber) : 0;
+            item.Status = item.DelayDays > 0 ? "Late" : "OnTime";
         }
 
         try
         {
             await tutoring.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateConcurrencyException)
+        catch (DbUpdateException error) when (error is DbUpdateConcurrencyException || error.InnerException is PostgresException
+            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "uq_deliverable_photo_evidence_content" })
         {
             var current = await FindTask(id, teacherKey).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
             if (current is null)
                 return new(DeliverableSaveOutcome.NotFound);
 
-            var expectedStatus = request.Submit ? "OnTime" : "Pending";
-            if (current.Status != expectedStatus || !JsonElement.DeepEquals(current.FormPayload, newPayload.Value))
+            var sameAction = request.Submit ? current.Status is "OnTime" or "Late" : current.Status == "Pending";
+            if (!sameAction || !JsonElement.DeepEquals(current.FormPayload, newPayload.Value)
+                || !await photoEvidence.IncludesAsync(id, uploads, cancellationToken))
                 return new(DeliverableSaveOutcome.Conflict);
             item = current;
         }
@@ -253,12 +298,12 @@ public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutorin
 
         return new DeliverableFormTask(item.Id, item.TeacherKey, item.PeriodId, item.ReportingMonth, item.Status,
             item.DelayDays, item.UpdatedAt, prefilledData, item.FormPayload, item.ReviewedAt,
-            item.ReportType switch
-            {
-                FollowUpWorkbook.MonthlyReportType => "SeguimientoMensual",
-                FollowUpWorkbook.FinalReportType => "SeguimientoFinal",
-                _ => item.ReportType
-            });
+            DeliveryScheduleService.FormatKey(item.ReportType))
+        {
+            PhotoEvidence = item.ReportType == FollowUpWorkbook.FinalReportType
+                ? await photoEvidence.ListAsync(item.Id, cancellationToken)
+                : []
+        };
     }
 
     private static JsonElement? ValidateSingleForm(string reportType, SaveDeliverableRequest request)
@@ -375,7 +420,7 @@ public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutorin
         && (query.FormatKey is null || ToReportType(query.FormatKey) is not null)
         && query.Status is null or "Pending" or "OnTime" or "Late";
 
-    private static string? ToReportType(string? formatKey) => formatKey switch
+    internal static string? ToReportType(string? formatKey) => formatKey switch
     {
         "SeguimientoMensual" => FollowUpWorkbook.MonthlyReportType,
         "SeguimientoFinal" => FollowUpWorkbook.FinalReportType,

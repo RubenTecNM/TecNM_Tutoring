@@ -1,0 +1,303 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using TecNM.Api.Core.Entities;
+using TecNM.Api.Data;
+
+namespace TecNM.Api.Modules.Compliance;
+
+public sealed record DeliveryScheduleChange(int EntregaNumero, string? ItemKey, int? AssignedDueDay);
+public sealed record SaveDeliveryScheduleRequest(uint Version, IReadOnlyList<DeliveryScheduleChange?>? Items);
+public sealed record DeliveryScheduleDocument(int EntregaNumero, int OrderInDelivery, string ItemKey, string FormatKey, string Title,
+    bool Opcional, int FixedMonth, int DueYear, int MaxDay, int? AssignedDueDay, DateOnly? DueDate);
+public sealed record DeliveryScheduleResponse(string PeriodLabel, uint Version, IReadOnlyList<DeliveryScheduleDocument> Items);
+public enum DeliveryScheduleOutcome { Saved, Invalid, Conflict }
+public sealed record DeliveryScheduleResult(DeliveryScheduleOutcome Outcome, DeliveryScheduleResponse? Schedule = null);
+
+public sealed record PendingDeliveryFormat(string Title, bool IsAssigned);
+public sealed record DeliveryBlockingReport(int Number, IReadOnlyList<PendingDeliveryFormat> Pending);
+public sealed record DeliveryReportProgress(int Number, int RequiredCount, IReadOnlyList<PendingDeliveryFormat> Pending,
+    DeliveryBlockingReport? BlockingReport);
+
+public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext tutoring)
+{
+    private sealed record Document(int Report, int Order, string Key, string FormatKey, string Title, bool Optional = false)
+    {
+        public string StorageKey => $"{Report}:{Key}";
+    }
+
+    private static readonly Document[] Catalog =
+    [
+        new(1, 1, "PlanTrabajo", "PlanTrabajo", "Plan de Trabajo"),
+        new(1, 2, "DiagnosticoInicial", "DiagnosticoInicial", "Informe Diagnóstico"),
+        new(1, 3, "Anexo14", "Anexo14", "Anexo 14 — Trayectoria Académica"),
+        new(1, 4, "Anexo15", "Anexo15", "Anexo 15 — Desempeño Académico", true),
+        new(1, 5, "Anexo19AMensual", "Anexo19AMensual", "Anexo 19-A — Reporte del Tutor"),
+        new(1, 6, "ListaAsistencia", "SeguimientoMensual", "Lista de asistencia"),
+        new(2, 1, "Anexo14", "Anexo14", "Anexo 14 — Trayectoria Académica"),
+        new(2, 2, "Anexo15", "Anexo15", "Anexo 15 — Desempeño Académico", true),
+        new(2, 3, "Anexo19AMensual", "Anexo19AMensual", "Anexo 19-A — Reporte del Tutor"),
+        new(2, 4, "IndiceReprobacion", "SeguimientoMensual", "Índice de reprobación"),
+        new(2, 5, "ListaAsistencia", "SeguimientoMensual", "Lista de asistencia"),
+        new(3, 1, "Anexo14", "Anexo14", "Anexo 14 — Trayectoria Académica"),
+        new(3, 2, "Anexo15", "Anexo15", "Anexo 15 — Desempeño Académico", true),
+        new(3, 3, "Anexo19AMensual", "Anexo19AMensual", "Anexo 19-A — Reporte del Tutor"),
+        new(3, 4, "IndiceReprobacion", "SeguimientoMensual", "Índice de reprobación"),
+        new(3, 5, "ListaAsistencia", "SeguimientoMensual", "Lista de asistencia"),
+        new(4, 1, "CaracteristicasGrupo", "SeguimientoFinal", "Características de grupo"),
+        new(4, 2, "IndiceReprobacionFinal", "SeguimientoFinal", "Índice de reprobación (Final)"),
+        new(4, 3, "Anexo19ReporteSemestral", "SeguimientoFinal", "Anexo 19 Reporte semestral"),
+        new(4, 4, "InformeFinalTutores", "SeguimientoFinal", "Informe final de tutores"),
+        new(5, 1, "InformeFinalCoordinacion", "SeguimientoFinal", "Informe final coordinación"),
+    ];
+
+    public async Task<DeliveryScheduleResponse?> GetAsync(int periodId, bool isAdmin, CancellationToken cancellationToken)
+    {
+        var period = await FindPeriodAsync(periodId, cancellationToken);
+        if (period is null)
+            return null;
+
+        var schedule = await ReadScheduleAsync(periodId, cancellationToken);
+        return ToResponse(period, schedule?.Version ?? 0, ReadDays(schedule), isAdmin);
+    }
+
+    internal async Task<IReadOnlyList<ComplianceFormatOption>?> GetFormatOptionsAsync(
+        int periodId, int report, CancellationToken cancellationToken)
+    {
+        if (report is < 1 or > 4)
+            return null;
+
+        var period = await FindPeriodAsync(periodId, cancellationToken);
+        if (period is null)
+            return null;
+
+        var month = period.Months[report - 1].Month;
+        return Catalog.Where(doc => doc.Report == report).GroupBy(doc => doc.FormatKey)
+            .Select(group => new ComplianceFormatOption(group.Key, FormatTitle(group.Key, group.First().Title),
+                month, group.All(doc => doc.Optional)))
+            .ToArray();
+    }
+
+    public async Task<DateOnly?> GetDeadlineAsync(TutoringDeliverable item, CancellationToken cancellationToken)
+    {
+        var period = await FindPeriodAsync(item.PeriodId, cancellationToken);
+        if (period is null)
+            return null;
+
+        var format = FormatKey(item.ReportType);
+        var report = FindReport(period, format, item.ReportingMonth);
+        if (report is < 1 or > 4)
+            return null;
+
+        var schedule = await ReadScheduleAsync(item.PeriodId, cancellationToken);
+        var days = ReadDays(schedule);
+        var month = period.Months[report - 1];
+        var isWorkbook = format is "SeguimientoMensual" or "SeguimientoFinal";
+        return Catalog.Where(doc => doc.Report == report && doc.FormatKey == format && (!isWorkbook || !doc.Optional))
+            .Select(doc => ResolveDueDate(month, days, doc.StorageKey))
+            .Max();
+    }
+
+    private Task<TutoringDeliverySchedule?> ReadScheduleAsync(int periodId, CancellationToken cancellationToken) =>
+        tutoring.DeliverySchedules.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.PeriodId == periodId && !item.IsDeleted, cancellationToken);
+
+    public async Task<IReadOnlyList<DeliveryReportProgress>?> GetProgressAsync(
+        int periodId, string teacherKey, CancellationToken cancellationToken)
+    {
+        var period = await FindPeriodAsync(periodId, cancellationToken);
+        return period is null ? null : await ReadProgressAsync(period, periodId, teacherKey, cancellationToken);
+    }
+
+    public async Task<DeliveryBlockingReport?> GetBlockingReportAsync(
+        TutoringDeliverable item, CancellationToken cancellationToken)
+    {
+        var period = await FindPeriodAsync(item.PeriodId, cancellationToken);
+        if (period is null)
+            return null;
+
+        var number = FindReport(period, FormatKey(item.ReportType), item.ReportingMonth);
+        if (number <= 1)
+            return null;
+
+        var reports = await ReadProgressAsync(period, item.PeriodId, item.TeacherKey, cancellationToken);
+        return reports[number - 1].BlockingReport;
+    }
+
+    private async Task<IReadOnlyList<DeliveryReportProgress>> ReadProgressAsync(
+        Period period, int periodId, string teacherKey, CancellationToken cancellationToken)
+    {
+        var tasks = await tutoring.Deliverables.AsNoTracking()
+            .Where(task => task.PeriodId == periodId && task.TeacherKey == teacherKey && !task.IsDeleted)
+            .Select(task => new { task.ReportType, task.ReportingMonth, task.Status })
+            .ToListAsync(cancellationToken);
+        var assignments = tasks.Select(task =>
+        {
+            var key = FormatKey(task.ReportType);
+            return (Key: key, Report: FindReport(period, key, task.ReportingMonth), task.Status);
+        }).ToLookup(task => (task.Report, task.Key));
+
+        var reports = new List<DeliveryReportProgress>(4);
+        DeliveryBlockingReport? blocker = null;
+        for (var number = 1; number <= 4; number++)
+        {
+            var required = Catalog.Where(doc => doc.Report == number && !doc.Optional)
+                .GroupBy(doc => doc.FormatKey).ToArray();
+            var pending = new List<PendingDeliveryFormat>();
+            foreach (var format in required)
+            {
+                var related = assignments[(number, format.Key)];
+                if (related.Any(task => task.Status is "OnTime" or "Late"))
+                    continue;
+
+                pending.Add(new(FormatTitle(format.Key, format.First().Title), related.Any()));
+            }
+
+            reports.Add(new(number, required.Length, pending, blocker));
+            if (blocker is null && pending.Count > 0)
+                blocker = new(number, pending);
+        }
+
+        return reports;
+    }
+
+    private static int FindReport(Period period, string format, int month) => format switch
+    {
+        "PlanTrabajo" or "DiagnosticoInicial" => 1,
+        "SeguimientoFinal" => 4,
+        _ => Catalog.FirstOrDefault(doc =>
+            doc.Report < 5 && doc.FormatKey == format && period.Months[doc.Report - 1].Month == month)?.Report ?? 0
+    };
+
+    private static string FormatTitle(string formatKey, string defaultTitle) => formatKey switch
+    {
+        "SeguimientoMensual" => "Seguimiento Mensual del Tutor",
+        "SeguimientoFinal" => "Seguimiento Final del Tutor",
+        _ => defaultTitle
+    };
+
+    internal static string FormatKey(string reportType) => reportType switch
+    {
+        FollowUpWorkbook.MonthlyReportType => "SeguimientoMensual",
+        FollowUpWorkbook.FinalReportType => "SeguimientoFinal",
+        _ => reportType
+    };
+
+    public async Task<DeliveryScheduleResult> SaveAsync(int periodId, SaveDeliveryScheduleRequest request,
+        string email, string ip, CancellationToken cancellationToken)
+    {
+        var period = await FindPeriodAsync(periodId, cancellationToken);
+        if (period is null || request.Items is not { Count: > 0 } items || items.Count > Catalog.Length)
+            return new(DeliveryScheduleOutcome.Invalid);
+
+        var schedule = await tutoring.DeliverySchedules
+            .SingleOrDefaultAsync(item => item.PeriodId == periodId && !item.IsDeleted, cancellationToken);
+        var currentDays = ReadDays(schedule);
+        var desiredDays = new Dictionary<string, int>(currentDays);
+        var seen = new HashSet<string>();
+        foreach (var change in items)
+        {
+            if (change is null)
+                return new(DeliveryScheduleOutcome.Invalid);
+
+            var doc = Catalog.SingleOrDefault(item => item.Report == change.EntregaNumero && item.Key == change.ItemKey);
+            if (doc is null || !seen.Add(doc.StorageKey))
+                return new(DeliveryScheduleOutcome.Invalid);
+
+            var month = period.Months[doc.Report - 1];
+            if (change.AssignedDueDay is int day)
+            {
+                if (day < 1 || day > DateTime.DaysInMonth(month.Year, month.Month))
+                    return new(DeliveryScheduleOutcome.Invalid);
+
+                desiredDays[doc.StorageKey] = day;
+            }
+            else
+            {
+                desiredDays.Remove(doc.StorageKey);
+            }
+        }
+
+        var currentVersion = schedule?.Version ?? 0;
+        if (currentDays.Count == desiredDays.Count && currentDays.All(pair =>
+            desiredDays.TryGetValue(pair.Key, out var day) && pair.Value == day))
+            return new(DeliveryScheduleOutcome.Saved, ToResponse(period, currentVersion, currentDays, true));
+
+        if (request.Version != currentVersion)
+            return new(DeliveryScheduleOutcome.Conflict);
+
+        if (schedule is null)
+        {
+            schedule = new TutoringDeliverySchedule { PeriodId = periodId, CreatedBy = email, CreatedIp = ip };
+            tutoring.DeliverySchedules.Add(schedule);
+        }
+        else
+        {
+            schedule.UpdatedBy = email;
+            schedule.UpdatedIp = ip;
+        }
+
+        schedule.DaysPayload = JsonSerializer.SerializeToElement(desiredDays);
+        try
+        {
+            await tutoring.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return new(DeliveryScheduleOutcome.Conflict);
+        }
+        catch (DbUpdateException exception) when (
+            exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            return new(DeliveryScheduleOutcome.Conflict);
+        }
+
+        return new(DeliveryScheduleOutcome.Saved, ToResponse(period, schedule.Version, desiredDays, true));
+    }
+
+    private sealed record Period(string Label, DateOnly[] Months);
+
+    private async Task<Period?> FindPeriodAsync(int periodId, CancellationToken cancellationToken)
+    {
+        if (periodId <= 0)
+            return null;
+
+        var label = await main.AcademicPeriods.Where(item => item.Id == periodId)
+            .Select(item => item.Label).SingleOrDefaultAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(label))
+            return null;
+
+        var text = label.Trim();
+        var start = Regex.Match(text, @"^(ene|feb|jul|ago)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        var year = Regex.Match(text, @"\b20\d{2}\b");
+        if (!start.Success || !int.TryParse(year.Value, CultureInfo.InvariantCulture, out var calendarYear))
+            return null;
+
+        var firstMonth = start.Value.ToLowerInvariant() is "ene" or "feb" ? 2 : 9;
+        var firstDate = new DateOnly(calendarYear, firstMonth, 1);
+        return new(label, Enumerable.Range(0, 5).Select(firstDate.AddMonths).ToArray());
+    }
+
+    private static Dictionary<string, int> ReadDays(TutoringDeliverySchedule? schedule) =>
+        schedule?.DaysPayload.Deserialize<Dictionary<string, int>>() ?? [];
+
+    private static DateOnly? ResolveDueDate(DateOnly month, IReadOnlyDictionary<string, int> days, string key) =>
+        days.TryGetValue(key, out var day) && day >= 1 && day <= DateTime.DaysInMonth(month.Year, month.Month)
+            ? new DateOnly(month.Year, month.Month, day)
+            : null;
+
+    private static DeliveryScheduleResponse ToResponse(Period period, uint version,
+        IReadOnlyDictionary<string, int> days, bool isAdmin)
+    {
+        var items = Catalog.Where(doc => isAdmin || doc.Report < 5).Select(doc =>
+        {
+            var month = period.Months[doc.Report - 1];
+            var due = ResolveDueDate(month, days, doc.StorageKey);
+            return new DeliveryScheduleDocument(doc.Report, doc.Order, doc.Key, doc.FormatKey, doc.Title, doc.Optional,
+                month.Month, month.Year, DateTime.DaysInMonth(month.Year, month.Month), due?.Day, due);
+        }).ToArray();
+        return new(period.Label, version, items);
+    }
+}

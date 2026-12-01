@@ -7,12 +7,15 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
 {
     public DbSet<User> Users => Set<User>();
     public DbSet<TutoringDeliverable> Deliverables => Set<TutoringDeliverable>();
+    public DbSet<TutoringDeliverablePhoto> DeliverablePhotos => Set<TutoringDeliverablePhoto>();
 
     public DbSet<TutoringReferral> Referrals => Set<TutoringReferral>();
 
     public DbSet<TutoringFailureReport> FailureReports => Set<TutoringFailureReport>();
 
     public DbSet<TutoringUnitFailureTracking> UnitFailureTracking => Set<TutoringUnitFailureTracking>();
+
+    public DbSet<TutoringDeliverySchedule> DeliverySchedules => Set<TutoringDeliverySchedule>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -36,6 +39,32 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
         deliverable.Property(item => item.FormPayload).HasColumnName("form_payload").HasColumnType("jsonb");
         deliverable.Property(item => item.Version).IsRowVersion();
         deliverable.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+
+        var photo = modelBuilder.Entity<TutoringDeliverablePhoto>();
+        photo.ToTable("tutoring_deliverable_photo_evidence");
+        photo.Property(item => item.Id).HasColumnName("id");
+        photo.Property(item => item.DeliverableId).HasColumnName("deliverable_id");
+        photo.Property(item => item.FileName).HasColumnName("file_name");
+        photo.Property(item => item.ContentType).HasColumnName("content_type");
+        photo.Property(item => item.ContentHash).HasColumnName("content_hash");
+        photo.Property(item => item.Content).HasColumnName("content");
+        photo.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
+        photo.Property(item => item.CreatedBy).HasColumnName("created_by");
+        photo.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        photo.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        photo.HasOne<TutoringDeliverable>().WithMany().HasForeignKey(item => item.DeliverableId);
+
+        var schedule = modelBuilder.Entity<TutoringDeliverySchedule>();
+        schedule.ToTable("tutoring_delivery_schedules");
+        schedule.HasKey(item => item.PeriodId);
+        schedule.Property(item => item.PeriodId).HasColumnName("periodo_id").ValueGeneratedNever();
+        schedule.Property(item => item.DaysPayload).HasColumnName("days_payload").HasColumnType("jsonb");
+        schedule.Property(item => item.CreatedBy).HasColumnName("created_by");
+        schedule.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        schedule.Property(item => item.UpdatedBy).HasColumnName("updated_by");
+        schedule.Property(item => item.UpdatedIp).HasColumnName("updated_ip");
+        schedule.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        schedule.Property(item => item.Version).IsRowVersion();
 
         var referral = modelBuilder.Entity<TutoringReferral>();
         referral.ToTable("tutoring_referrals");

@@ -21,12 +21,16 @@ public sealed record DeliverableListPage(
     IReadOnlyList<DeliverableListItem> Data, int Page, int Limit, int Total);
 
 public sealed record SaveDeliverableRequest(JsonElement FormPayload, bool Submit, string? TabKey);
+public sealed record SaveDeliverableMultipart(string? FormPayload, bool Submit, string? TabKey,
+    List<IFormFile>? PhotoEvidenceFiles);
 
 public sealed record DeliverableFormTask(
     Guid Id, string DocenteClave, int PeriodoId, short ReportingMonth, string Status,
     int DelayDays, DateTimeOffset? UpdatedAt, IReadOnlyDictionary<string, string> PrefilledData,
     JsonElement FormPayload, DateTimeOffset? ReviewedAt, string FormatKey)
 {
+    public DeliveryBlockingReport? BlockingReport { get; init; }
+
     public string Title => FormatKey switch
     {
         "SeguimientoFinal" => "Seguimiento Final del Tutor",
@@ -45,14 +49,16 @@ public sealed record DeliverableFormTask(
         "SeguimientoFinal" => FollowUpWorkbook.FinalTabs,
         _ => null
     };
-    public bool RequiresPhotoEvidence => false;
+    public bool RequiresPhotoEvidence => FormatKey == "SeguimientoFinal";
+    public IReadOnlyList<DeliverablePhoto> PhotoEvidence { get; init; } = [];
 }
 
-public sealed record DeliverableTab(string TabKey, string Label);
+public sealed record DeliverableTab(string TabKey, string Label, bool RequiresPhotoEvidence = false);
 
-public enum DeliverableSaveOutcome { Saved, NotFound, Invalid, Conflict }
+public enum DeliverableSaveOutcome { Saved, NotFound, Invalid, Conflict, Blocked, EvidenceCount, EvidenceSize, EvidenceType }
 
-public sealed record DeliverableSaveResult(DeliverableSaveOutcome Outcome, DeliverableFormTask? Task = null);
+public sealed record DeliverableSaveResult(DeliverableSaveOutcome Outcome, DeliverableFormTask? Task = null,
+    DeliveryBlockingReport? BlockingReport = null);
 
 public sealed record AssignPlanRequest(string? DocenteClave, int PeriodoId, short ReportingMonth);
 

@@ -67,6 +67,10 @@ builder.Services.AddDbContext<TecNMDbContext>(options => options.UseNpgsql(conne
 builder.Services.AddDbContext<MainDbContext>(options => options.UseNpgsql(mainConnectionString));
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<ComplianceService>();
+builder.Services.AddScoped<FormatComplianceService>();
+builder.Services.AddScoped<DeliveryScheduleService>();
+builder.Services.AddScoped<PhotoEvidenceService>();
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<ComplianceWorkbookExport>();
 builder.Services.AddScoped<ComplianceDocumentExport>();
 builder.Services.AddSingleton<CompliancePdfPreview>();

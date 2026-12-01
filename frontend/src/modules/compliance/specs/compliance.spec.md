@@ -192,3 +192,24 @@ La vista previa abre el PDF de la captura guardada. En los libros mensual y fina
 Admin abre Vista previa desde la fila de un entregable en Ver detalle. La vista previa ocupa el diálogo y al cerrarla se recupera el mismo detalle. En un libro se puede consultar el PDF completo o seleccionar una hoja. La ruta permanece en Cumplimiento.
 
 El tablero muestra un aviso si el registro es de demostración y carece de un PDF guardado. El HTML de la aplicación se revalida al recargar para tomar la versión desplegada.
+
+## Calendario de cinco informes
+
+El calendario en Cumplimiento muestra los documentos y fechas del periodo consultado. Coordinación fija el día de cada documento y consulta el quinto informe. Los docentes consultan los informes 1 a 4 en solo lectura. Los días se cargan y guardan en la API. Si el servidor rechaza la versión, se informa el conflicto y se puede recargar el calendario.
+Cada formulario muestra sus documentos programados para el mes de la asignación. El quinto informe se consulta desde el calendario de coordinación.
+
+## Avance entre informes
+
+La pantalla del docente muestra los cuatro informes y distingue los formatos pendientes de asignar de los pendientes de envío. En los formularios bloqueados se explica qué informe previo falta y se desactiva la captura. El Anexo 15 es opcional para el avance.
+
+## Puntualidad de las entregas
+
+El estado y los días de retraso que muestran las tablas y los indicadores se toman de la API al enviar. Se cuenta como a tiempo todo el día límite en Monclova. Los libros usan la última fecha programada entre sus documentos obligatorios. Sin fecha aplicable se conservan el estado «A tiempo» y cero días de retraso.
+
+## Evidencias del Informe final de tutores
+
+La hoja permite guardar hasta 10 fotografías JPG, PNG o WEBP de máximo 5 MiB cada una. Las fotos seleccionadas se guardan con el formulario, y las fotos persistidas se pueden abrir al volver al borrador o desde la consulta de coordinación. Solo se permite agregar fotos al tutor propietario de un borrador habilitado.
+
+## Cumplimiento por formato
+
+Coordinación selecciona uno de los cuatro informes de tutor y un formato para consultar el padrón activo y sus estados, incluido «Sin asignar». Puede buscar por clave o nombre, filtrar por estado y usar las acciones de formulario, vista previa, exportación y revisión de una tarea asignada.

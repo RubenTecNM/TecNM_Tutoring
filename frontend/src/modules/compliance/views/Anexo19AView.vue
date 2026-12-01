@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DeliveryContextBanner from '../components/DeliveryContextBanner.vue'
 import { computed, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {
@@ -130,7 +131,9 @@ const departmentHeadName = ref('M.C. Jefe de Departamento Académico')
 const isAdmin = computed(() => currentUser.value?.role === 'Admin')
 const isSubmitted = computed(() => Boolean(task.value && isPersistedTask(task.value.id)
   && task.value.status !== 'Pending'))
-const isReadOnly = computed(() => isAdmin.value || isSubmitted.value)
+const isReadOnly = computed(() =>
+  isAdmin.value || isSubmitted.value || Boolean(task.value?.blockingReport),
+)
 const canReview = computed(() => isAdmin.value && isSubmitted.value && !task.value?.reviewedAt)
 
 const totals = computed(() => {
@@ -489,6 +492,8 @@ onMounted(() => {
         </UiButton>
       </div>
     </template>
+
+    <DeliveryContextBanner v-if="task" :task="task" />
 
     <UiAlert
       v-if="successMessage"
