@@ -118,7 +118,7 @@ export function buildOfficialDownloadFileName(
 ): string {
   const meta = getOfficialTemplateMeta(formatKey)
   const period = resolveAcademicPeriodById(periodoId)
-  const termRange = period.term === 1 ? 'Enero-Junio' : 'Julio-Diciembre'
+  const termRange = period.term === 1 ? 'Febrero-Junio' : 'Agosto-Diciembre'
   const cleanTitle = sanitizeFileSegment(meta.title.replace(/\s*\(\d+\s*hojas\)$/i, ''))
   const deliverySegment = entregaNumero ? `Entrega${entregaNumero}` : undefined
   const parts = [cleanTitle, termRange, String(period.year), docenteClave, deliverySegment, tabKey]

@@ -23,20 +23,26 @@ frontend/src/
 
 ---
 
-## 2. Resolver Parametrizado de Periodos y Reportes (`academicPeriod.ts`)
+## 2. Resolver Parametrizado de Periodos, Ventanas y Semestres Impares/Pares (`academicPeriod.ts`)
 
-No existe ningún año fijo en lógica ni en fechas por defecto de formularios. Todo se deriva del par `(year, term)` o de `periodoId = year * 10 + term`:
+No existe ningún año fijo en lógica ni en fechas por defecto. Todo se deriva del par `(year, term)` o de `periodoId = year * 10 + term`:
 
-- **Primer periodo (`term = 1`, meses `1..6`):** `Enero - Junio <año>` (`id = <año>1`, ej. `20261`, `20271`)
-  - **Entrega 1 (Primer reporte):** Enero – Febrero (`months: [1, 2]`)
-  - **Entrega 2 (Segundo reporte):** Marzo – Abril (`months: [3, 4]`)
-  - **Entrega 3 (Tercer reporte):** Mayo – Junio (`months: [5, 6]`, nota de elaboración de informe final en Junio)
-  - **Entrega 4 (Cuarto reporte / Informe final):** Junio (`months: [6]`)
-- **Segundo periodo (`term = 2`, meses `7..12`):** `Julio - Diciembre <año>` (`id = <año>2`, ej. `20262`, `20272`)
-  - **Entrega 1 (Primer reporte):** Julio – Agosto (`months: [7, 8]`)
-  - **Entrega 2 (Segundo reporte):** Septiembre – Octubre (`months: [9, 10]`)
-  - **Entrega 3 (Tercer reporte):** Noviembre – Diciembre (`months: [11, 12]`, nota de elaboración de informe final en Diciembre)
-  - **Entrega 4 (Cuarto reporte / Informe final):** Diciembre (`months: [12]`)
+- **Primer periodo (`term = 1`, `id = <año>1`):**
+  - **Ventana administrativa/laboral:** `Enero – Junio <año>` (`preparationMonth = 1`, Enero: inscripción/reinscripción y preparación docente/tutorial).
+  - **Ventana escolar del alumno:** `Febrero – Junio <año>`.
+  - **Semestres habilitados:** **Pares (`2, 4, 6, 8`)** · Deshabilitados/ocultos: impares (`1, 3, 5, 7, 9`).
+  - **5 informes (mes fijo, día asignado solo por Coordinación):**
+    - 1° **Febrero** · 2° **Marzo** · 3° **Abril** · 4° **Mayo** *(Informe final tutor)* · 5° **Junio** *(Solo coordinación: Informe final coordinación)*.
+- **Segundo periodo (`term = 2`, `id = <año>2`):**
+  - **Ventana administrativa/laboral:** `Julio – Diciembre <año>` (`preparationMonth = 7`, Julio: inscripción/reinscripción y preparación docente/tutorial).
+  - **Ventana escolar del alumno:** `Agosto – Diciembre <año>`.
+  - **Semestres habilitados:** **Impares (`1, 3, 5, 7, 9`)** · Deshabilitados/ocultos: pares (`2, 4, 6, 8`).
+  - **5 informes (mes fijo, día asignado solo por Coordinación):**
+    - 1° **Septiembre** · 2° **Octubre** · 3° **Noviembre** · 4° **Diciembre** *(Informe final tutor)* · 5° **Enero `<año+1>`** *(Solo coordinación: Informe final coordinación)*.
+
+### Helpers de semestres habilitados
+- `getEnabledSemestersForPeriodo(periodoId)` · `getDisabledSemestersForPeriodo(periodoId)`
+- `isSemesterEnabledForPeriodo(periodoId, semester)` · `getSemesterOptionsForPeriodo(periodoId)`
 
 ### Sobreescritura de fechas y etiquetas por configuración
 

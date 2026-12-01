@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useUnsavedChangesGuard } from '../../../shared/composables/useUnsavedChangesGuard'
 import { sanitizePreviewUrl } from '../../../shared/utils/safePreviewUrl'
 import { getCurrentAcademicPeriod, getPeriodLabel } from '../../../shared/utils/academicPeriod'
+import { getTutorRosterContext, isDemoSeedEnabled } from '../../../shared/mocks/realisticSeed'
 import {
   UiAlert,
   UiBadge,
@@ -402,6 +403,10 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoFina
     if (sig.deliveryDate) deliveryDate.value = String(sig.deliveryDate)
   }
 
+  const roster = isDemoSeedEnabled()
+    ? getTutorRosterContext(loadedTask.periodoId, loadedTask.docenteClave)
+    : null
+
   if (tabKey === 'anexo_19_reporte_semestral') {
     if (Array.isArray(saved.rows) && saved.rows.length > 0) {
       tab19Rows.value = (saved.rows as typeof tab19Rows.value).map((r, idx) => ({
@@ -412,13 +417,27 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoFina
         referredCount: toText(r.referredCount),
         referredArea: toText(r.referredArea),
       }))
+    } else if (roster?.combinedRoster.length) {
+      tab19Rows.value = roster.combinedRoster.slice(0, 20).map((st, idx) => ({
+        listNumber: idx + 1,
+        studentName: st.displayName,
+        groupCount: '',
+        individualCount: '',
+        referredCount: '',
+        referredArea: '',
+      }))
     }
     if (saved.observations !== undefined) tab19Observations.value = toText(saved.observations as string)
   } else if (tabKey === 'informe_final_tutores') {
     if (saved.activitiesPerformed !== undefined) tabInforme.value.activitiesPerformed = String(saved.activitiesPerformed)
     if (saved.droppedOutCount !== undefined) tabInforme.value.droppedOutCount = String(saved.droppedOutCount)
+    else if (roster?.dropouts.length) tabInforme.value.droppedOutCount = String(roster.dropouts.length)
     if (saved.dropoutReasons !== undefined) tabInforme.value.dropoutReasons = String(saved.dropoutReasons)
+    else if (roster?.dropouts.length) {
+      tabInforme.value.dropoutReasons = roster.dropouts.map((d) => `${d.fullName}: ${d.reasonLabel}`).join('; ')
+    }
     if (saved.totalStudents !== undefined) tabInforme.value.totalStudents = String(saved.totalStudents)
+    else if (roster) tabInforme.value.totalStudents = String(roster.regularStudents.length + roster.dropouts.length)
     if (saved.approvedCount !== undefined) tabInforme.value.approvedCount = String(saved.approvedCount)
     if (saved.failedCount !== undefined) tabInforme.value.failedCount = String(saved.failedCount)
     if (saved.goalsMetSummary !== undefined) tabInforme.value.goalsMetSummary = String(saved.goalsMetSummary)
@@ -432,6 +451,12 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoFina
         subjectName: toText(r.subjectName),
         teacherName: toText(r.teacherName),
         units: Array.from({ length: 8 }, (_, i) => toText(r.units?.[i])),
+      }))
+    } else if (roster?.subjects.length) {
+      tabReprobRows.value = roster.subjects.slice(0, 6).map((sub) => ({
+        subjectName: sub.name,
+        teacherName: roster.tutor.fullName,
+        units: ['', '', '', '', '', '', '', ''],
       }))
     }
     if (saved.comments !== undefined) tabReprobComments.value = String(saved.comments)

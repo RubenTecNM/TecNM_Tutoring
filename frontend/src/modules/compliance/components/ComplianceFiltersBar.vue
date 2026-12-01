@@ -31,7 +31,11 @@ const periodoOptions = computed(() =>
   props.availablePeriodos.map((p) => ({ value: String(p.id), label: p.label })),
 )
 
-const entregaOptions = computed(() => getEntregaOptionsForPeriodo(props.modelValue.periodoId))
+const entregaOptions = computed(() =>
+  getEntregaOptionsForPeriodo(props.modelValue.periodoId, {
+    includeCoordinatorOnly: props.showTeacherSearch,
+  }),
+)
 
 const monthOptions = computed(() =>
   getMonthOptionsForPeriodo(props.modelValue.periodoId, props.modelValue.entregaNumero),

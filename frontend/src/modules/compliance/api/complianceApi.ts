@@ -1,14 +1,23 @@
 import { http } from '../../../shared/api/http'
 import { shouldFallbackToLocal } from '../../../shared/api/apiFallback'
 import {
+  getPeriodLabel,
   getReportWindowForEntrega,
   type EntregaNumero,
 } from '../../../shared/utils/academicPeriod'
 import {
+  getSeedTutorsForPeriod,
+  getTutorRosterContext,
+  isDemoSeedEnabled,
+  type DemoTutor,
+} from '../../../shared/mocks/realisticSeed'
+import {
   buildDeliveryContext,
+  buildDocumentDueDayList,
   DELIVERY_ITEM_BLUEPRINTS,
   getTaskLockState,
   resolveBlueprintByItemKey,
+  saveDueDayMapForPeriod,
 } from '../utils/deliverySchedule'
 import {
   getOfficialTemplateMeta,
@@ -18,26 +27,32 @@ import {
 import { fillOfficialTemplate } from '../utils/templateFiller'
 import type {
   ComplianceFilters,
+  DeliverableStatus,
   DeliverableTask,
   DeliveryContextMetadata,
   DocenteComplianceSummary,
+  DocumentDueDayConfig,
   FormatComplianceOverview,
   FormatKey,
   FormatTutorEntry,
   PaginatedResponse,
   PreviewFormat,
+  SaveDocumentDueDayItem,
   TemplatePreviewResult,
 } from '../types/compliance'
 
 export const MOCK_COMPLIANCE_TASKS_KEY = 'tecnm_compliance_tasks_v4'
 
-const DOCENTES_CATALOG = [
-  { clave: 'D0001', name: 'Ing. Carlos Alberto Mendoza Gómez' },
-  { clave: 'D0002', name: 'M.C. Laura Elena Sánchez Morales' },
-  { clave: 'D0003', name: 'Dr. Roberto García Villarreal' },
-  { clave: 'D0004', name: 'Ing. Patricia Guadalupe Garza Reyes' },
-  { clave: 'D0005', name: 'Lic. Fernando Ortiz Domínguez' },
-  { clave: 'D0006', name: 'M.A. Silvia Margarita Treviño Luna' },
+const REFERRAL_AREAS_CYCLE = [
+  'Psicología',
+  'Académico',
+  'Tutorías',
+  'Trabajo Social',
+  'Enfermería',
+  'Beca Manutención',
+  'Beca Transporte',
+  'Beca Alimenticia',
+  'Actividades Deportivas',
 ]
 
 export function resolveDocenteClave(username?: string): string {
@@ -47,20 +62,430 @@ export function resolveDocenteClave(username?: string): string {
   return username
 }
 
+function buildSeededPayloadForTask(
+  tutor: DemoTutor,
+  tutorIdx: number,
+  periodoId: number,
+  entregaNumero: EntregaNumero,
+  formatKey: FormatKey,
+  itemKey: string,
+  deliveryContext: DeliveryContextMetadata,
+  shouldSeedContent: boolean,
+): { formPayload: Record<string, unknown>; status: DeliverableStatus; delayDays: number; updatedAt?: string } {
+  const roster = getTutorRosterContext(periodoId, tutor.clave)
+  const subjects = roster?.subjects ?? []
+  const combined = roster?.combinedRoster ?? []
+  const dropouts = roster?.dropouts ?? []
+  const regularCount = roster?.regularStudents.length ?? 25
+  const retakerCount = roster?.retakerStudents.length ?? 0
+
+  if (!shouldSeedContent) {
+    return {
+      formPayload:
+        formatKey === 'SeguimientoMensual' || formatKey === 'SeguimientoFinal'
+          ? { tabs: {}, observations: '', deliveryContext }
+          : { checklist: [], observations: '', deliveryContext },
+      status: 'Pending',
+      delayDays: 0,
+    }
+  }
+
+  const nowIso = new Date(Date.now() - ((tutorIdx + 1) * 3 + entregaNumero) * 3600_000).toISOString()
+  const status: DeliverableStatus = (tutorIdx + entregaNumero) % 7 === 0 ? 'Late' : 'OnTime'
+  const delayDays = status === 'Late' ? 1 + (tutorIdx % 3) : 0
+  const periodLabel = getPeriodLabel(periodoId)
+
+  if (formatKey === 'PlanTrabajo') {
+    return {
+      status,
+      delayDays,
+      updatedAt: nowIso,
+      formPayload: {
+        semesterLabel: periodLabel,
+        groupSemester: `${tutor.groupName} (${tutor.semesterLabel})`,
+        career: tutor.careerName,
+        shift: tutor.shift === 'Nocturno' ? 'Vespertino' : 'Matutino',
+        generalObjective: `Acompañar la trayectoria académica de ${tutor.careerName} (${tutor.semesterLabel}) reduciendo reprobación y deserción.`,
+        sessions: Array.from({ length: 16 }, (_, sIdx) => ({
+          sessionNumber: sIdx + 1,
+          dateRange: `Semana ${sIdx + 1}`,
+          title: `Sesión tutorial ${sIdx + 1}`,
+          objective: 'Seguimiento académico y canalización preventiva.',
+          strategicActivities: 'Revisión de avances por asignatura y atención individual.',
+        })),
+        monthlyActivitiesConfirmed: true,
+        monthlyActivitiesNotes: `Grupo con ${regularCount} alumnos regulares y ${retakerCount} recursadores en seguimiento.`,
+        tutorName: tutor.fullName,
+        tutorSignatureConfirmed: true,
+        signatureMode: 'name_confirmation',
+        deliveryContext,
+      },
+    }
+  }
+
+  if (formatKey === 'DiagnosticoInicial') {
+    const failedCount = Math.max(2, Math.round(regularCount * (0.16 + (tutorIdx % 4) * 0.04)))
+    const droppedCount = dropouts.length
+    const approvedCount = Math.max(0, regularCount - failedCount - droppedCount)
+    return {
+      status,
+      delayDays,
+      updatedAt: nowIso,
+      formPayload: {
+        sheetKey: 'informe_del_diagnostico',
+        excelSheetName: 'Informe del Diagnóstico ',
+        tutorName: tutor.fullName,
+        reportDate: nowIso.slice(0, 10),
+        groupName: tutor.groupName,
+        shift: tutor.shift === 'Nocturno' ? 'Vespertino' : 'Matutino',
+        periodLabel,
+        totalReceivedStudents: regularCount + droppedCount,
+        droppedOutCount: droppedCount,
+        dropoutReasons: dropouts.map((d) => `${d.fullName}: ${d.reasonLabel}`).join('; '),
+        approvedCount,
+        failedCount,
+        groupCharacteristics: `Cohorte de ${tutor.careerName} (${tutor.semesterLabel}). Incluye ${retakerCount} estudiantes recursadores en materias clave.`,
+        deliveryContext,
+      },
+    }
+  }
+
+  if (formatKey === 'Anexo14') {
+    const subjectNames = Array.from({ length: 6 }, (_, i) => subjects[i]?.name ?? `Asignatura ${i + 1}`)
+    const sampleRows = combined.slice(0, Math.min(18, combined.length)).map((st, idx) => ({
+      listNumber: idx + 1,
+      controlNumber: st.matricula,
+      studentName: st.displayName,
+      incidencesBySubject: {
+        0: st.isRetaker || idx % 4 === 0 ? [1, 4] : [],
+        1: idx % 5 === 0 ? [2] : [],
+        2: st.isRetaker ? [1] : [],
+        3: [],
+        4: idx % 7 === 0 ? [5] : [],
+        5: [],
+      },
+    }))
+    return {
+      status,
+      delayDays,
+      updatedAt: nowIso,
+      formPayload: {
+        instituteName: 'Instituto Tecnológico Superior de Monclova',
+        career: tutor.careerName,
+        semester: tutor.semesterLabel,
+        monthLabel: deliveryContext.bimesterLabel,
+        tutorName: tutor.fullName,
+        groupName: tutor.groupName,
+        classroom: tutor.classroom,
+        partialEvaluation: `${entregaNumero}ra Evaluación Parcial`,
+        subjects: subjectNames,
+        students: sampleRows,
+        individualSessions: 4 + (tutorIdx % 5),
+        groupSessions: 4,
+        observations: `Seguimiento bimestral (${deliveryContext.bimesterLabel}). Atención prioritaria a ${retakerCount} recursadores.`,
+        reportDate: nowIso.slice(0, 10),
+        tutorSignatureConfirmed: true,
+        signatureMode: 'name_confirmation',
+        coordinatorName: 'Lic. María Fernanda López Garza',
+        deliveryContext,
+      },
+    }
+  }
+
+  if (formatKey === 'Anexo15') {
+    const targetStudent = combined.find((s) => s.isRetaker) ?? combined[0]
+    return {
+      status,
+      delayDays,
+      updatedAt: nowIso,
+      formPayload: {
+        semester: tutor.semesterLabel,
+        studentControlNumber: targetStudent?.matricula ?? '',
+        studentName: targetStudent?.displayName ?? '',
+        passingGrade: 70,
+        opcional: true,
+        subjects: Array.from({ length: 7 }, (_, i) => ({
+          rowNumber: i + 1,
+          subjectName: subjects[i]?.name ?? '',
+          topics: [
+            subjects[i]?.isHighFailure ? '62' : '84',
+            subjects[i]?.isHighFailure ? '58' : '80',
+            subjects[i] ? '76' : '',
+            '',
+            '',
+            '',
+            '',
+            '',
+          ],
+          observations: subjects[i]?.isHighFailure ? 'Requiere asesoría académica y seguimiento.' : '',
+        })),
+        deliveryContext,
+      },
+    }
+  }
+
+  if (formatKey === 'Anexo19AMensual') {
+    const rows = Array.from({ length: 25 }, (_, idx) => {
+      const st = combined[idx]
+      const referred = st && (st.isRetaker || (idx + tutorIdx + entregaNumero) % 6 === 0) ? '1' : '0'
+      const area =
+        referred === '1'
+          ? REFERRAL_AREAS_CYCLE[(tutorIdx + idx + entregaNumero) % REFERRAL_AREAS_CYCLE.length]
+          : ''
+      return {
+        listNumber: idx + 1,
+        studentName: st?.displayName ?? '',
+        groupTutoringCount: st ? '2' : '',
+        individualTutoringCount: st && (st.isRetaker || idx % 3 === 0) ? '1' : st ? '0' : '',
+        referredCount: st ? referred : '',
+        referredArea: area,
+      }
+    })
+    return {
+      status,
+      delayDays,
+      updatedAt: nowIso,
+      formPayload: {
+        instituteName: 'Instituto Tecnológico Superior de Monclova',
+        tutorName: tutor.fullName,
+        reportDate: nowIso.slice(0, 10),
+        educationalProgram: tutor.careerName,
+        groupName: tutor.groupName,
+        scheduleHour: tutor.shift === 'Nocturno' ? '18:00 - 19:00' : '10:00 - 11:00',
+        students: rows,
+        observations: `Reporte ${deliveryContext.reportLabel} (${deliveryContext.bimesterLabel}) — ${tutor.careerName}.`,
+        deliveryDate: nowIso.slice(0, 10),
+        tutorSignatureConfirmed: true,
+        signatureMode: 'name_confirmation',
+        coordinatorName: 'Lic. María Fernanda López Garza',
+        departmentHeadName: 'M.C. Jefe de Departamento Académico',
+        deliveryContext,
+      },
+    }
+  }
+
+  if (formatKey === 'SeguimientoMensual') {
+    const attendanceRows = combined.slice(0, Math.min(25, combined.length)).map((st, idx) => ({
+      listNumber: idx + 1,
+      matricula: st.matricula,
+      studentName: st.displayName,
+      s1: true,
+      s2: idx % 7 !== 0,
+      s3: idx % 5 !== 0,
+      s4: !st.isRetaker || idx % 2 === 0,
+    }))
+
+    const reprobRows = subjects.slice(0, 5).map((sub, sIdx) => {
+      const enrolled = regularCount + (sub.isHighFailure ? Math.min(retakerCount, 6) : 0)
+      const failRate = sub.isHighFailure
+        ? 0.28 + ((tutorIdx + entregaNumero + sIdx) % 4) * 0.05
+        : 0.1 + ((tutorIdx + sIdx) % 3) * 0.04
+      const failed = Math.min(enrolled, Math.max(1, Math.round(enrolled * failRate)))
+      return {
+        claveMateria: sub.code,
+        subjectName: sub.name,
+        enrolled: String(enrolled),
+        failed: String(failed),
+        failedUnits: sub.isHighFailure ? 'I, II' : 'I',
+        preventiveAction: sub.isHighFailure
+          ? 'Asesoría académica y seguimiento a recursadores.'
+          : 'Refuerzo en sesión grupal.',
+      }
+    })
+
+    const activeTab = itemKey === 'IndiceReprobacion' ? 'seguimiento_ind_reprob' : 'lista_asistencia'
+    return {
+      status,
+      delayDays,
+      updatedAt: nowIso,
+      formPayload: {
+        observations: `Seguimiento bimestral ${deliveryContext.bimesterLabel}.`,
+        deliveryContext,
+        tabs: {
+          lista_asistencia: {
+            sheetKey: 'lista_asistencia',
+            excelSheetName: 'LISTA DE ASISTENCIA',
+            rows: attendanceRows,
+            deliveryContext,
+          },
+          seguimiento_ind_reprob: {
+            sheetKey: 'seguimiento_ind_reprob',
+            excelSheetName: 'SEGUIMIENTO IND. REPROB.',
+            rows: reprobRows,
+            deliveryContext,
+          },
+          anexo_19a_mensual_tutor: {
+            sheetKey: 'anexo_19a_mensual_tutor',
+            excelSheetName: 'Anexo 19A Mensual del tutor',
+            rows: combined.slice(0, 12).map((st, idx) => ({
+              listNumber: idx + 1,
+              studentName: st.displayName,
+              referredCount: st.isRetaker || idx % 4 === 0 ? '1' : '0',
+              referredArea:
+                st.isRetaker || idx % 4 === 0
+                  ? REFERRAL_AREAS_CYCLE[(tutorIdx + idx) % REFERRAL_AREAS_CYCLE.length]
+                  : '',
+            })),
+            deliveryContext,
+          },
+          [activeTab]:
+            activeTab === 'seguimiento_ind_reprob'
+              ? {
+                  sheetKey: 'seguimiento_ind_reprob',
+                  excelSheetName: 'SEGUIMIENTO IND. REPROB.',
+                  rows: reprobRows,
+                  deliveryContext,
+                }
+              : {
+                  sheetKey: 'lista_asistencia',
+                  excelSheetName: 'LISTA DE ASISTENCIA',
+                  rows: attendanceRows,
+                  deliveryContext,
+                },
+        },
+      },
+    }
+  }
+
+  // SeguimientoFinal (Cuarta entrega)
+  const finalFailed = Math.max(2, Math.round(regularCount * (0.18 + (tutorIdx % 4) * 0.04)))
+  const finalApproved = Math.max(0, regularCount - finalFailed)
+  return {
+    status,
+    delayDays,
+    updatedAt: nowIso,
+    formPayload: {
+      observations: `Cierre semestral ${periodLabel} — ${tutor.careerName}.`,
+      deliveryContext,
+      tabs: {
+        caracteristicas_gpo: {
+          sheetKey: 'caracteristicas_gpo',
+          excelSheetName: 'CARACTERISTICAS DEL GPO.',
+          groupDescription: `Grupo ${tutor.groupName} de ${tutor.careerName} (${regularCount} activos, ${retakerCount} recursadores).`,
+          strengths: 'Participación activa en sesiones grupales y asesorías técnicas.',
+          opportunityAreas: 'Reforzar hábitos de estudio en asignaturas de ciencias básicas.',
+          recommendations: 'Mantener seguimiento temprano en las primeras 2 unidades.',
+          deliveryContext,
+        },
+        resultados_indice_reprob: {
+          sheetKey: 'resultados_indice_reprob',
+          excelSheetName: 'RESULTADOS DE INDICE DE REPROB.',
+          rows: subjects.slice(0, 5).map((sub, sIdx) => {
+            const base = sub.isHighFailure ? 31 + ((tutorIdx + sIdx) % 12) : 12 + ((tutorIdx + sIdx) % 9)
+            return {
+              subjectName: sub.name,
+              teacherName: tutor.fullName,
+              units: [String(base), String(Math.max(5, base - 3)), String(Math.max(4, base - 6)), '', '', '', '', ''],
+            }
+          }),
+          comments: `Incluye seguimiento de ${retakerCount} recursadores integrados en materias del semestre.`,
+          deliveryContext,
+        },
+        anexo_19_reporte_semestral: {
+          sheetKey: 'anexo_19_reporte_semestral',
+          excelSheetName: 'Anexo 19 Reporte Semestral',
+          rows: combined.slice(0, 15).map((st, idx) => ({
+            listNumber: idx + 1,
+            studentName: st.displayName,
+            groupCount: '8',
+            individualCount: st.isRetaker || idx % 3 === 0 ? '3' : '1',
+            referredCount: st.isRetaker || idx % 4 === 0 ? '1' : '0',
+            referredArea:
+              st.isRetaker || idx % 4 === 0
+                ? REFERRAL_AREAS_CYCLE[(tutorIdx + idx + 2) % REFERRAL_AREAS_CYCLE.length]
+                : '',
+          })),
+          observations: `Resumen semestral de canalizaciones (${tutor.careerName}).`,
+          deliveryContext,
+        },
+        informe_final_tutores: {
+          sheetKey: 'informe_final_tutores',
+          excelSheetName: 'informe final de tutores',
+          activitiesPerformed: 'Sesiones semanales, canalizaciones a áreas de apoyo y seguimiento a recursadores.',
+          droppedOutCount: String(dropouts.length),
+          dropoutReasons: dropouts.map((d) => `${d.fullName}: ${d.reasonLabel}`).join('; '),
+          totalStudents: String(regularCount + dropouts.length),
+          approvedCount: String(finalApproved),
+          failedCount: String(finalFailed),
+          goalsMetSummary: 'Se cumplió con la cobertura tutorial del grupo asignado.',
+          tutorialFeedback: 'Ampliar horarios de asesoría en materias con mayor índice de reprobación.',
+          deliveryContext,
+        },
+      },
+    },
+  }
+}
+
+function shouldPrecompleteTask(
+  tutor: DemoTutor,
+  tutorIdx: number,
+  entregaNumero: EntregaNumero,
+  itemKey: string,
+  opcional: boolean,
+): boolean {
+  // D0001 (usuario demo): 4 de 5 obligatorios de E1 enviados + Anexo15 opcional pendiente + ListaAsistencia pendiente
+  // Permite probar el candado E1 -> E2 y el desbloqueo sin llenar Anexo 15.
+  if (tutor.clave === 'D0001') {
+    if (entregaNumero === 1) {
+      return !opcional && itemKey !== 'ListaAsistencia'
+    }
+    return false
+  }
+  // D0002 (usuario2 demo): E1 completa (E2 desbloqueada), E2 en proceso (Anexo14 y Anexo19A enviados)
+  if (tutor.clave === 'D0002') {
+    if (entregaNumero === 1) return !opcional
+    if (entregaNumero === 2) return itemKey === 'Anexo14' || itemKey === 'Anexo19AMensual'
+    return false
+  }
+  // D0003..D0016 (14 tutores): 4 entregas completas (incluye Anexo15 en algunos tutores para probar opcionalidad)
+  if (tutorIdx <= 15) {
+    if (opcional) return tutorIdx % 3 === 0 && entregaNumero <= 2
+    return true
+  }
+  // D0017..D0020: entregas 1 y 2 completas, entrega 3 en curso
+  if (entregaNumero <= 2) return !opcional
+  if (entregaNumero === 3) return !opcional && itemKey !== 'ListaAsistencia'
+  return false
+}
+
 function buildDefaultTasks(periodoId: number): DeliverableTask[] {
+  if (!isDemoSeedEnabled()) return []
+
+  const tutors = getSeedTutorsForPeriod(periodoId)
   const all: DeliverableTask[] = []
 
-  for (const doc of DOCENTES_CATALOG) {
+  tutors.forEach((tutor, tutorIdx) => {
+    const roster = getTutorRosterContext(periodoId, tutor.clave)
+
     DELIVERY_ITEM_BLUEPRINTS.forEach((bp) => {
       const reportWindow = getReportWindowForEntrega(periodoId, bp.entregaNumero)
-      const deliveryContext = buildDeliveryContext(periodoId, bp.entregaNumero, bp.opcional)
-      const tabsPayload = bp.tabs
-        ? Object.fromEntries(bp.tabs.map((t) => [t.tabKey, { observations: '', items: [] }]))
-        : undefined
+      const deliveryContext = buildDeliveryContext(
+        periodoId,
+        bp.entregaNumero,
+        bp.opcional,
+        bp.itemKey,
+      )
+      const seedCompleted = shouldPrecompleteTask(
+        tutor,
+        tutorIdx,
+        bp.entregaNumero,
+        bp.itemKey,
+        bp.opcional,
+      )
+      const seeded = buildSeededPayloadForTask(
+        tutor,
+        tutorIdx,
+        periodoId,
+        bp.entregaNumero,
+        bp.formatKey,
+        bp.itemKey,
+        deliveryContext,
+        seedCompleted,
+      )
 
       all.push({
-        id: `${doc.clave}-E${bp.entregaNumero}-${bp.itemKey}-${periodoId}`,
-        docenteClave: doc.clave,
+        id: `${tutor.clave}-E${bp.entregaNumero}-${bp.itemKey}-${periodoId}`,
+        docenteClave: tutor.clave,
         periodoId,
         entregaNumero: bp.entregaNumero,
         itemKey: bp.itemKey,
@@ -79,26 +504,35 @@ function buildDefaultTasks(periodoId: number): DeliverableTask[] {
         elaborationWindowLabel: reportWindow.elaborationWindowLabel,
         finalReportNote: reportWindow.finalReportNote,
         deliveryContext,
-        status: 'Pending',
-        delayDays: 0,
+        status: seeded.status,
+        delayDays: seeded.delayDays,
+        updatedAt: seeded.updatedAt,
         requiresPhotoEvidence: bp.requiresPhotoEvidence,
         photoEvidenceUrls: [],
         prefilledData: {
-          docente_clave: doc.clave,
-          docente_nombre: doc.name,
+          docente_clave: tutor.clave,
+          docente_nombre: tutor.fullName,
           periodo_id: periodoId,
           entrega_numero: bp.entregaNumero,
           reporte_label: reportWindow.reportLabel,
           bimestre_label: reportWindow.bimesterLabel,
           ventana_elaboracion: reportWindow.elaborationWindowLabel,
+          carrera: tutor.careerName,
+          carrera_codigo: tutor.careerCode,
+          semestre: tutor.semesterLabel,
+          semestre_numero: tutor.assignedSemester,
+          grupo: tutor.groupName,
+          turno: tutor.shift,
+          aula: tutor.classroom,
+          total_alumnos: roster?.regularStudents.length ?? 0,
+          recursadores_count: roster?.retakerStudents.length ?? 0,
+          bajas_count: roster?.dropouts.length ?? 0,
           plantel: 'TecNM Campus Monclova',
         },
-        formPayload: bp.hasTabs
-          ? { tabs: tabsPayload, observations: '', deliveryContext }
-          : { checklist: [], observations: '', deliveryContext },
+        formPayload: seeded.formPayload,
       })
     })
-  }
+  })
 
   return all
 }
@@ -127,11 +561,22 @@ function saveMockStore(store: Record<string, DeliverableTask[]>): void {
 function hydrateTaskMetadata(task: DeliverableTask): DeliverableTask {
   const entregaNumero: EntregaNumero = task.entregaNumero ?? 1
   const win = getReportWindowForEntrega(task.periodoId, entregaNumero)
-  const deliveryContext = buildDeliveryContext(task.periodoId, entregaNumero, task.opcional)
+  const deliveryContext = buildDeliveryContext(
+    task.periodoId,
+    entregaNumero,
+    task.opcional,
+    task.itemKey,
+  )
   return {
     ...task,
     entregaNumero,
-    reportingMonth: task.reportingMonth ?? win.defaultMonth,
+    reportingMonth: win.fixedMonth,
+    fixedMonth: win.fixedMonth,
+    fixedMonthLabel: win.fixedMonthLabel,
+    dueYear: win.dueYear,
+    assignedDueDay: deliveryContext.assignedDueDay,
+    dueDateIso: deliveryContext.dueDateIso,
+    dueDateLabel: deliveryContext.dueDateLabel,
     reportLabel: win.reportLabel,
     bimesterLabel: win.bimesterLabel,
     elaborationWindowLabel: win.elaborationWindowLabel,
@@ -141,9 +586,13 @@ function hydrateTaskMetadata(task: DeliverableTask): DeliverableTask {
 }
 
 function getMockTasksForPeriod(periodoId: number): DeliverableTask[] {
+  if (!isDemoSeedEnabled()) return []
   const store = loadMockStore()
   const key = String(periodoId)
-  if (!store[key] || store[key].length === 0) {
+  // Si existía un store previo con menos de 20 tutores, regenerar con los 20 tutores del seed
+  const existing = store[key]
+  const uniqueTutors = existing ? new Set(existing.map((t) => t.docenteClave)).size : 0
+  if (!existing || existing.length === 0 || uniqueTutors < 20) {
     store[key] = buildDefaultTasks(periodoId)
     saveMockStore(store)
   }
@@ -172,7 +621,7 @@ export const complianceApi = {
       if (!shouldFallbackToLocal(error)) throw error
       const periodItems = getMockTasksForPeriod(periodoId)
       let items = periodItems.filter((d) => d.docenteClave === normalizedClave)
-      if (items.length === 0) {
+      if (items.length === 0 && periodItems.length > 0) {
         items = periodItems.filter((d) => d.docenteClave === 'D0001')
       }
       if (filters?.entregaNumero) {
@@ -215,9 +664,13 @@ export const complianceApi = {
       return data
     } catch (error) {
       if (!shouldFallbackToLocal(error)) throw error
+      if (!isDemoSeedEnabled()) {
+        return { data: [], page, limit, total: 0 }
+      }
       const periodItems = getMockTasksForPeriod(filters.periodoId)
+      const tutors = getSeedTutorsForPeriod(filters.periodoId)
 
-      let summaries: DocenteComplianceSummary[] = DOCENTES_CATALOG.map((doc) => {
+      let summaries: DocenteComplianceSummary[] = tutors.map((doc) => {
         let docItems = periodItems.filter((d) => d.docenteClave === doc.clave)
         if (filters.entregaNumero) {
           docItems = docItems.filter((i) => i.entregaNumero === filters.entregaNumero)
@@ -234,13 +687,12 @@ export const complianceApi = {
         const mandatoryItems = docItems.filter((d) => !d.opcional)
         const onTime = docItems.filter((d) => d.status === 'OnTime').length
         const late = docItems.filter((d) => d.status === 'Late').length
-        // Pendientes obligatorios para reflejar cumplimiento real sin penalizar Anexo 15 opcional
         const pending = mandatoryItems.filter((d) => d.status === 'Pending').length
         const totalDelayDays = docItems.reduce((acc, curr) => acc + curr.delayDays, 0)
 
         return {
           docenteClave: doc.clave,
-          docenteName: doc.name,
+          docenteName: `${doc.fullName} · ${doc.careerName} (${doc.semesterLabel})`,
           totalDeliverables: docItems.length,
           mandatoryDeliverables: mandatoryItems.length,
           onTime,
@@ -251,9 +703,11 @@ export const complianceApi = {
       })
 
       if (filters.search?.trim()) {
-        const q = filters.search.trim().toLowerCase()
+        const norm = (v: string) =>
+          v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+        const q = norm(filters.search.trim())
         summaries = summaries.filter(
-          (s) => s.docenteClave.toLowerCase().includes(q) || s.docenteName.toLowerCase().includes(q),
+          (s) => norm(s.docenteClave).includes(q) || norm(s.docenteName).includes(q),
         )
       }
 
@@ -360,7 +814,12 @@ export const complianceApi = {
 
           const resolvedContext =
             payload.deliveryContext ??
-            buildDeliveryContext(item.periodoId, item.entregaNumero ?? 1, item.opcional)
+            buildDeliveryContext(
+              item.periodoId,
+              item.entregaNumero ?? 1,
+              item.opcional,
+              item.itemKey,
+            )
           const enrichedFormPayload = {
             ...payload.formPayload,
             deliveryContext: resolvedContext,
@@ -467,6 +926,7 @@ export const complianceApi = {
     } catch (error) {
       if (!shouldFallbackToLocal(error)) throw error
       const periodItems = getMockTasksForPeriod(periodoId)
+      const totalTutors = isDemoSeedEnabled() ? getSeedTutorsForPeriod(periodoId).length : 0
 
       return OFFICIAL_FORMAT_TEMPLATES.filter((meta) =>
         entregaNumero ? meta.deliveries.includes(entregaNumero) : true,
@@ -491,7 +951,7 @@ export const complianceApi = {
 
         return {
           ...meta,
-          totalTutors: DOCENTES_CATALOG.length,
+          totalTutors,
           updatedCount: updatedTutors.size,
           deliveredCount,
           pendingCount: formatTasks.filter((t) => t.status === 'Pending').length,
@@ -514,7 +974,9 @@ export const complianceApi = {
       return data
     } catch (error) {
       if (!shouldFallbackToLocal(error)) throw error
+      if (!isDemoSeedEnabled()) return []
       const periodItems = getMockTasksForPeriod(periodoId)
+      const tutors = getSeedTutorsForPeriod(periodoId)
       const matchingTasks = periodItems.filter(
         (t) =>
           t.formatKey === formatKey &&
@@ -522,13 +984,13 @@ export const complianceApi = {
       )
 
       const entries: FormatTutorEntry[] = []
-      for (const doc of DOCENTES_CATALOG) {
+      for (const doc of tutors) {
         const docTasks = matchingTasks.filter((t) => t.docenteClave === doc.clave)
         for (const task of docTasks) {
           const updated = hasTaskUpdates(task)
           entries.push({
             docenteClave: doc.clave,
-            docenteName: doc.name,
+            docenteName: `${doc.fullName} · ${doc.careerName} (${doc.semesterLabel})`,
             task,
             hasUpdates: updated,
             updatedAt: task.updatedAt,
@@ -537,6 +999,43 @@ export const complianceApi = {
         }
       }
       return entries
+    }
+  },
+
+  async getDocumentDueDays(periodoId: number): Promise<DocumentDueDayConfig[]> {
+    try {
+      const { data } = await http.get<DocumentDueDayConfig[]>(`/compliance/schedule/${periodoId}`)
+      return data
+    } catch (error) {
+      if (!shouldFallbackToLocal(error)) throw error
+      return buildDocumentDueDayList(periodoId)
+    }
+  },
+
+  async saveDocumentDueDays(
+    periodoId: number,
+    items: SaveDocumentDueDayItem[],
+    role?: string,
+  ): Promise<DocumentDueDayConfig[]> {
+    if (role !== 'Admin') {
+      throw {
+        response: {
+          status: 403,
+          data: {
+            code: 'FORBIDDEN',
+            message: 'Solo el coordinador puede asignar o modificar los días de entrega.',
+          },
+        },
+      }
+    }
+    try {
+      const { data } = await http.put<DocumentDueDayConfig[]>(`/compliance/schedule/${periodoId}`, {
+        items,
+      })
+      return data
+    } catch (error) {
+      if (!shouldFallbackToLocal(error)) throw error
+      return saveDueDayMapForPeriod(periodoId, items)
     }
   },
 

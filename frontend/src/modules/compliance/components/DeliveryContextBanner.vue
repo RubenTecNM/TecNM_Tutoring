@@ -25,8 +25,8 @@ const ctx = computed(() => resolveTaskDeliveryContext(props.task))
         </div>
         <div class="context-meta">
           <span><strong>Periodo:</strong> {{ ctx.periodLabel }}</span>
-          <span><strong>Bimestre:</strong> {{ ctx.bimesterLabel }}</span>
-          <span><strong>{{ ctx.elaborationWindowLabel }}</strong></span>
+          <span><strong>Mes fijo:</strong> {{ ctx.fixedMonthLabel }} {{ ctx.dueYear }}</span>
+          <span><strong>Fecha límite (coordinación):</strong> {{ ctx.dueDateLabel }}</span>
         </div>
         <p v-if="ctx.finalReportNote" class="context-note">
           {{ ctx.finalReportNote }}

@@ -19,12 +19,18 @@ import {
   getReportWindowForEntrega,
   resolveAcademicPeriodById,
 } from '../../../shared/utils/academicPeriod'
+import {
+  DEMO_COORDINATORS,
+  isDemoSeedEnabled,
+  resetDemoSeed,
+} from '../../../shared/mocks/realisticSeed'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi, resolveDocenteClave } from '../api/complianceApi'
 import {
   ComplianceFiltersBar,
   ComplianceKpiCards,
+  CoordinatorDeliverySchedulePanel,
   DeliverableStatusBadge,
   FormatDocumentPreview,
 } from '../components'
@@ -142,6 +148,7 @@ const exportWarning = ref('')
 
 const docenteColumns: { key: keyof DeliverableRow & string; label: string }[] = [
   { key: 'title', label: 'Formato / Entregable' },
+  { key: 'dueDateLabel', label: 'Fecha límite (Coordinación)' },
   { key: 'status', label: 'Estado' },
   { key: 'delayDays', label: 'Retraso' },
   { key: 'actions', label: 'Acciones' },
@@ -159,6 +166,24 @@ const adminColumns: { key: keyof SummaryRow & string; label: string }[] = [
 ]
 
 const selectedPeriodInfo = computed(() => resolveAcademicPeriodById(filters.value.periodoId))
+const demoSeedActive = computed(() => isDemoSeedEnabled())
+
+function handleResetDemoData(): void {
+  const confirmed = window.confirm(
+    '¿Reiniciar los datos de prueba locales? Se restaurarán los 20 tutores, carreras, retículas y recursadores de demostración.',
+  )
+  if (!confirmed) return
+  resetDemoSeed()
+  successMessage.value = 'Datos de prueba reiniciados correctamente.'
+  void loadData()
+}
+
+function openCoordinatorFinalReport(): void {
+  void router.push({
+    name: 'metrics-reporte-semestral',
+    params: { periodoId: String(filters.value.periodoId) },
+  })
+}
 
 const prefilledLabels: Record<string, string> = {
   docente_clave: 'Clave docente',
@@ -780,10 +805,15 @@ onMounted(() => {
     :title="isAdmin ? 'Supervisión de Cumplimiento Institucional' : 'Mis Tareas y Formatos de Tutoría'"
     :description="
       isAdmin
-        ? 'Seguimiento general de docentes tutores, 4 entregas bimestrales y validación de formatos oficiales.'
-        : 'Entregas bimestrales secuenciales con formatos institucionales pre-rellenados, vista previa y exportación.'
+        ? `Supervisión global (3 coordinadores: Matutino, Nocturno y General) · ${selectedPeriodInfo.semesterParityLabel} · Ventana laboral ${selectedPeriodInfo.adminLabel}.`
+        : `Entregas bimestrales secuenciales · ${selectedPeriodInfo.semesterParityLabel} · Escolar ${selectedPeriodInfo.label} (Laboral ${selectedPeriodInfo.adminLabel}).`
     "
   >
+    <template v-if="isAdmin && demoSeedActive" #actions>
+      <UiButton variant="secondary" class="btn-sm" @click="handleResetDemoData">
+        Reiniciar datos de prueba
+      </UiButton>
+    </template>
     <UiAlert
       v-if="successMessage"
       tone="success"
@@ -831,10 +861,10 @@ onMounted(() => {
         <div class="schedule-overview-strip" aria-label="Calendario de entregas del periodo">
           <div class="schedule-overview-head">
             <div>
-              <h2 class="schedule-heading">Calendario de 4 entregas · {{ selectedPeriodInfo.label }}</h2>
+              <h2 class="schedule-heading">Calendario de 4 entregas de tutor · {{ selectedPeriodInfo.label }}</h2>
               <p class="schedule-subtitle">
-                Envía todos los formatos obligatorios de cada entrega para desbloquear el siguiente bimestre.
-                El <strong>Anexo 15</strong> es opcional y nunca bloquea el avance.
+                Cada informe tiene mes fijo; el día exacto de cada documento lo asigna Coordinación (solo lectura).
+                Envía todos los obligatorios de cada informe para desbloquear el siguiente. El <strong>Anexo 15</strong> es opcional y nunca bloquea el avance.
               </p>
             </div>
             <div class="schedule-stepper" role="list" aria-label="Estado de entregas">
@@ -953,6 +983,12 @@ onMounted(() => {
                 </div>
               </template>
 
+              <template #cell-dueDateLabel="{ row }">
+                <span class="due-date-readonly">
+                  {{ row.dueDateLabel || `Día pendiente (${row.bimesterLabel})` }}
+                </span>
+              </template>
+
               <template #cell-status="{ row }">
                 <DeliverableStatusBadge :status="row.status" />
               </template>
@@ -1000,6 +1036,32 @@ onMounted(() => {
 
     <!-- Bloque 3B: Vista Coordinador / Admin -->
     <template v-else>
+      <div v-if="demoSeedActive" class="compliance-block">
+        <div class="schedule-overview-strip" aria-label="Coordinadores y semestres habilitados">
+          <div class="schedule-overview-head">
+            <div>
+              <h2 class="schedule-heading">
+                Periodo escolar {{ selectedPeriodInfo.label }} · {{ selectedPeriodInfo.semesterParityLabel }}
+              </h2>
+              <p class="schedule-subtitle">
+                Ventana laboral: {{ selectedPeriodInfo.adminLabel }} ({{ selectedPeriodInfo.preparationNote }})
+                · Visibilidad global activa para {{ DEMO_COORDINATORS.map((c) => `${c.roleTitle} (${c.fullName})`).join(' · ') }}.
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Calendario de 5 informes y asignación de días de entrega (solo Coordinación) -->
+      <div class="compliance-block">
+        <CoordinatorDeliverySchedulePanel
+          :periodo-id="filters.periodoId"
+          :user-role="currentUser?.role"
+          @saved="loadData"
+          @open-final-coordinator="openCoordinatorFinalReport"
+        />
+      </div>
+
       <!-- Lista de archivos / anexos oficiales -->
       <div class="compliance-block">
         <UiCard
@@ -1711,6 +1773,14 @@ onMounted(() => {
   color: var(--color-warning-text, #92400e);
   max-width: 60ch;
   white-space: normal;
+}
+
+.due-date-readonly {
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--color-text-primary, #1e293b);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .format-cell {

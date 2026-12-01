@@ -89,7 +89,8 @@ const visibleEntries = computed(() => {
         <span><strong>Última actualización:</strong> {{ formattedUpdatedAt }}</span>
       </div>
       <div class="doc-meta-row">
-        <span>{{ deliveryCtx.elaborationWindowLabel }}</span>
+        <span><strong>Mes fijo:</strong> {{ deliveryCtx.fixedMonthLabel }} {{ deliveryCtx.dueYear }}</span>
+        <span><strong>Fecha límite (coordinación):</strong> {{ deliveryCtx.dueDateLabel }}</span>
         <span v-if="deliveryCtx.finalReportNote">{{ deliveryCtx.finalReportNote }}</span>
       </div>
     </div>

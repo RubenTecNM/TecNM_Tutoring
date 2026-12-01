@@ -14,6 +14,11 @@ import {
 } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
 import { sanitizePreviewUrl } from '../../../shared/utils/safePreviewUrl'
+import {
+  ACTIVE_CAREERS,
+  getTutorRosterContext,
+  isDemoSeedEnabled,
+} from '../../../shared/mocks/realisticSeed'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi } from '../api/complianceApi'
@@ -52,15 +57,7 @@ const previewError = ref('')
 const signatureCanvas = ref<HTMLCanvasElement | null>(null)
 const isDrawing = ref(false)
 
-const PROGRAM_OPTIONS = [
-  { value: 'Ingeniería en Sistemas Computacionales', label: 'Ingeniería en Sistemas Computacionales' },
-  { value: 'Ingeniería Industrial', label: 'Ingeniería Industrial' },
-  { value: 'Ingeniería Mecánica', label: 'Ingeniería Mecánica' },
-  { value: 'Ingeniería Electrónica', label: 'Ingeniería Electrónica' },
-  { value: 'Ingeniería en Gestión Empresarial', label: 'Ingeniería en Gestión Empresarial' },
-  { value: 'Ingeniería en Energías Renovables', label: 'Ingeniería en Energías Renovables' },
-  { value: 'Ingeniería Informática', label: 'Ingeniería Informática' },
-]
+const PROGRAM_OPTIONS = ACTIVE_CAREERS.map((c) => ({ value: c.name, label: c.name }))
 
 const REFERRED_AREA_OPTIONS = [
   { value: '', label: 'Ninguna' },
@@ -172,12 +169,16 @@ function onSignatureCheckboxChange(): void {
 function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): void {
   const pre = loadedTask.prefilledData ?? {}
   const saved = (loadedTask.formPayload ?? {}) as Partial<Anexo19APayload>
+  const roster = isDemoSeedEnabled()
+    ? getTutorRosterContext(loadedTask.periodoId, loadedTask.docenteClave)
+    : null
 
   instituteName.value = saved.instituteName || String(pre.plantel ?? 'Instituto Tecnológico Superior de Monclova')
   tutorName.value = saved.tutorName || String(pre.docente_nombre ?? '') || user?.name || 'Docente Tutor'
   reportDate.value = saved.reportDate || new Date().toISOString().slice(0, 10)
-  educationalProgram.value = saved.educationalProgram || String(pre.carrera ?? 'Ingeniería en Sistemas Computacionales')
-  groupName.value = saved.groupName || String(pre.grupo ?? '1°A')
+  educationalProgram.value =
+    saved.educationalProgram || String(pre.carrera ?? roster?.tutor.careerName ?? 'Ingeniería Industrial')
+  groupName.value = saved.groupName || String(pre.grupo ?? roster?.tutor.groupName ?? '1°A')
   scheduleHour.value = saved.scheduleHour || String(pre.hora ?? '10:00 - 11:00')
 
   if (Array.isArray(saved.students) && saved.students.length === 25) {
@@ -188,6 +189,15 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
       individualTutoringCount: toText(row.individualTutoringCount),
       referredCount: toText(row.referredCount),
       referredArea: toText(row.referredArea),
+    }))
+  } else if (roster?.combinedRoster.length) {
+    students.value = Array.from({ length: 25 }, (_, idx) => ({
+      listNumber: idx + 1,
+      studentName: roster.combinedRoster[idx]?.displayName ?? '',
+      groupTutoringCount: '',
+      individualTutoringCount: '',
+      referredCount: '',
+      referredArea: '',
     }))
   } else {
     students.value = buildDefaultRows()

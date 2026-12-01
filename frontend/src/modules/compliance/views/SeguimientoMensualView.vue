@@ -9,6 +9,10 @@ import {
   getPeriodLabel,
 } from '../../../shared/utils/academicPeriod'
 import {
+  getTutorRosterContext,
+  isDemoSeedEnabled,
+} from '../../../shared/mocks/realisticSeed'
+import {
   UiAlert,
   UiBadge,
   UiBasePage,
@@ -325,27 +329,82 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoMens
     signatureDataUrl.value = (sig.dataUrl as string | undefined) ?? signatureDataUrl.value
   }
 
+  const roster = isDemoSeedEnabled()
+    ? getTutorRosterContext(loadedTask.periodoId, loadedTask.docenteClave)
+    : null
+
   if (tabKey === 'anexo_14_trayectoria_academica') {
-    if (Array.isArray(saved.rows)) tab14Rows.value = saved.rows as typeof tab14Rows.value
+    if (Array.isArray(saved.rows) && saved.rows.length > 0) {
+      tab14Rows.value = saved.rows as typeof tab14Rows.value
+    } else if (roster?.combinedRoster.length) {
+      tab14Rows.value = roster.combinedRoster.slice(0, 20).map((st, idx) => ({
+        listNumber: idx + 1,
+        matricula: st.matricula,
+        studentName: st.displayName,
+        incidences: [] as Anexo14IncidenceCode[],
+        notes: st.isRetaker ? `Recursador (${st.semestreBase}° · ${st.retakingSubjectName})` : '',
+      }))
+    }
     tab14Observations.value = toText(saved.observations as string)
   } else if (tabKey === 'anexo_15_desempeno_acad') {
-    if (Array.isArray(saved.rows)) {
+    if (Array.isArray(saved.rows) && saved.rows.length > 0) {
       tab15Rows.value = (saved.rows as typeof tab15Rows.value).map((r, idx) => ({
         rowNumber: idx + 1,
         subjectName: toText(r.subjectName),
         topics: Array.from({ length: 8 }, (_, i) => toText(r.topics?.[i])),
         observations: toText(r.observations),
       }))
+    } else if (roster?.subjects.length) {
+      tab15Rows.value = Array.from({ length: 7 }, (_, idx) => ({
+        rowNumber: idx + 1,
+        subjectName: roster.subjects[idx]?.name ?? '',
+        topics: ['', '', '', '', '', '', '', ''],
+        observations: '',
+      }))
     }
   } else if (tabKey === 'seguimiento_ind_reprob') {
-    if (Array.isArray(saved.rows)) tabReprobRows.value = saved.rows as typeof tabReprobRows.value
+    if (Array.isArray(saved.rows) && saved.rows.length > 0) {
+      tabReprobRows.value = saved.rows as typeof tabReprobRows.value
+    } else if (roster?.subjects.length) {
+      tabReprobRows.value = roster.subjects.slice(0, 6).map((sub) => ({
+        claveMateria: sub.code,
+        subjectName: sub.name,
+        enrolled: String(roster.regularStudents.length + (sub.isHighFailure ? Math.min(roster.retakerStudents.length, 6) : 0)),
+        failed: '0',
+        failedUnits: '',
+        preventiveAction: '',
+      }))
+    }
   } else if (tabKey === 'anexo_19a_mensual_tutor') {
-    if (Array.isArray(saved.rows)) tab19ARows.value = saved.rows as typeof tab19ARows.value
+    if (Array.isArray(saved.rows) && saved.rows.length > 0) {
+      tab19ARows.value = saved.rows as typeof tab19ARows.value
+    } else if (roster?.combinedRoster.length) {
+      tab19ARows.value = roster.combinedRoster.slice(0, 20).map((st, idx) => ({
+        listNumber: idx + 1,
+        studentName: st.displayName,
+        groupCount: '',
+        individualCount: '',
+        referredCount: '',
+        referredArea: '',
+      }))
+    }
     tab19AObservations.value = toText(saved.observations as string)
   } else if (tabKey === 'seguimiento_individual') {
-    if (Array.isArray(saved.rows)) tabIndividualRows.value = saved.rows as typeof tabIndividualRows.value
+    if (Array.isArray(saved.rows) && saved.rows.length > 0) tabIndividualRows.value = saved.rows as typeof tabIndividualRows.value
   } else if (tabKey === 'lista_asistencia') {
-    if (Array.isArray(saved.rows)) tabAttendanceRows.value = saved.rows as typeof tabAttendanceRows.value
+    if (Array.isArray(saved.rows) && saved.rows.length > 0) {
+      tabAttendanceRows.value = saved.rows as typeof tabAttendanceRows.value
+    } else if (roster?.combinedRoster.length) {
+      tabAttendanceRows.value = roster.combinedRoster.slice(0, 25).map((st, idx) => ({
+        listNumber: idx + 1,
+        matricula: st.matricula,
+        studentName: st.displayName,
+        s1: true,
+        s2: true,
+        s3: false,
+        s4: false,
+      }))
+    }
   }
 
   isTabDirty.value = false

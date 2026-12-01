@@ -14,6 +14,7 @@ import {
 } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
 import { sanitizePreviewUrl } from '../../../shared/utils/safePreviewUrl'
+import { getTutorRosterContext, isDemoSeedEnabled } from '../../../shared/mocks/realisticSeed'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi } from '../api/complianceApi'
@@ -50,14 +51,9 @@ const previewFormat = ref<PreviewFormat>('pdf')
 const previewResult = ref<TemplatePreviewResult | null>(null)
 const previewError = ref('')
 
-const STUDENT_PRESETS: { value: string; controlNumber: string; label: string }[] = [
+const STUDENT_PRESETS = ref<{ value: string; controlNumber: string; label: string }[]>([
   { value: '', controlNumber: '', label: 'Capturar manualmente...' },
-  { value: 'Ana Sofía Rodríguez Fuentes', controlNumber: 'I21050012', label: 'I21050012 · Ana Sofía Rodríguez Fuentes' },
-  { value: 'Luis Fernando Torres Aguilar', controlNumber: 'I22050411', label: 'I22050411 · Luis Fernando Torres Aguilar' },
-  { value: 'Jorge Eduardo Morales Dávila', controlNumber: 'I21050330', label: 'I21050330 · Jorge Eduardo Morales Dávila' },
-  { value: 'Mateo Alejandro Garza Silva', controlNumber: 'I20050844', label: 'I20050844 · Mateo Alejandro Garza Silva' },
-  { value: 'Mariana Lizeth Cantú Ortiz', controlNumber: 'I22050189', label: 'I22050189 · Mariana Lizeth Cantú Ortiz' },
-]
+])
 
 const DEFAULT_SUBJECT_NAMES = [
   'Cálculo Diferencial',
@@ -143,7 +139,7 @@ const totalFailedTopics = computed(() =>
 
 function onStudentPresetChange(val: string): void {
   studentPreset.value = val
-  const found = STUDENT_PRESETS.find((p) => p.value === val)
+  const found = STUDENT_PRESETS.value.find((p) => p.value === val)
   if (val && found) {
     studentName.value = found.value
     studentControlNumber.value = found.controlNumber
@@ -153,7 +149,7 @@ function onStudentPresetChange(val: string): void {
 
 function onStudentNameInput(val: string): void {
   studentName.value = val
-  const found = STUDENT_PRESETS.find((p) => p.value === val)
+  const found = STUDENT_PRESETS.value.find((p) => p.value === val)
   studentPreset.value = found ? found.value : ''
   if (found) {
     studentControlNumber.value = found.controlNumber
@@ -164,10 +160,24 @@ function onStudentNameInput(val: string): void {
 function hydrateForm(loadedTask: DeliverableTask): void {
   const pre = loadedTask.prefilledData ?? {}
   const saved = (loadedTask.formPayload ?? {}) as Partial<Anexo15Payload>
+  const roster = isDemoSeedEnabled()
+    ? getTutorRosterContext(loadedTask.periodoId, loadedTask.docenteClave)
+    : null
 
-  semester.value = saved.semester || String(pre.semestre ?? '1er Semestre')
+  if (roster?.combinedRoster.length) {
+    STUDENT_PRESETS.value = [
+      { value: '', controlNumber: '', label: 'Capturar manualmente...' },
+      ...roster.combinedRoster.map((st) => ({
+        value: st.displayName,
+        controlNumber: st.matricula,
+        label: `${st.matricula} · ${st.displayName}`,
+      })),
+    ]
+  }
+
+  semester.value = saved.semester || String(pre.semestre ?? roster?.tutor.semesterLabel ?? '1er Semestre')
   studentName.value = saved.studentName || String(pre.alumno_nombre ?? '')
-  const matchedPreset = STUDENT_PRESETS.find((p) => p.value === studentName.value)
+  const matchedPreset = STUDENT_PRESETS.value.find((p) => p.value === studentName.value)
   studentPreset.value = matchedPreset ? matchedPreset.value : ''
   studentControlNumber.value =
     saved.studentControlNumber ||
@@ -181,6 +191,13 @@ function hydrateForm(loadedTask: DeliverableTask): void {
       subjectName: toText(row.subjectName),
       topics: Array.from({ length: 8 }, (_, tIdx) => toText(row.topics?.[tIdx])),
       observations: toText(row.observations),
+    }))
+  } else if (roster?.subjects.length) {
+    subjects.value = Array.from({ length: 7 }, (_, idx) => ({
+      rowNumber: idx + 1,
+      subjectName: roster.subjects[idx]?.name ?? '',
+      topics: ['', '', '', '', '', '', '', ''],
+      observations: '',
     }))
   } else {
     subjects.value = buildDefaultSubjects()

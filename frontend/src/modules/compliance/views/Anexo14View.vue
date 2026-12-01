@@ -19,6 +19,11 @@ import {
   getMonthName,
   resolveAcademicPeriodById,
 } from '../../../shared/utils/academicPeriod'
+import {
+  ACTIVE_CAREERS,
+  getTutorRosterContext,
+  isDemoSeedEnabled,
+} from '../../../shared/mocks/realisticSeed'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi } from '../api/complianceApi'
@@ -68,15 +73,7 @@ const INCIDENCE_CATALOG: { code: Anexo14IncidenceCode; short: string; label: str
   { code: 7, short: '7', label: '7. Otro' },
 ]
 
-const CAREER_OPTIONS = [
-  { value: 'Ingeniería en Sistemas Computacionales', label: 'Ingeniería en Sistemas Computacionales' },
-  { value: 'Ingeniería Industrial', label: 'Ingeniería Industrial' },
-  { value: 'Ingeniería Mecánica', label: 'Ingeniería Mecánica' },
-  { value: 'Ingeniería Electrónica', label: 'Ingeniería Electrónica' },
-  { value: 'Ingeniería en Gestión Empresarial', label: 'Ingeniería en Gestión Empresarial' },
-  { value: 'Ingeniería en Energías Renovables', label: 'Ingeniería en Energías Renovables' },
-  { value: 'Ingeniería Informática', label: 'Ingeniería Informática' },
-]
+const CAREER_OPTIONS = ACTIVE_CAREERS.map((c) => ({ value: c.name, label: c.name }))
 
 const MONTH_OPTIONS = computed(() => {
   const period = resolveAcademicPeriodById(task.value?.periodoId)
@@ -206,20 +203,27 @@ function removeStudentRow(idx: number): void {
 function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): void {
   const pre = loadedTask.prefilledData ?? {}
   const saved = (loadedTask.formPayload ?? {}) as Partial<Anexo14Payload>
+  const roster = isDemoSeedEnabled()
+    ? getTutorRosterContext(loadedTask.periodoId, loadedTask.docenteClave)
+    : null
 
   instituteName.value = saved.instituteName || String(pre.plantel ?? 'Instituto Tecnológico Superior de Monclova')
-  career.value = saved.career || String(pre.carrera ?? 'Ingeniería en Sistemas Computacionales')
-  semester.value = saved.semester || String(pre.semestre ?? '1er Semestre')
+  career.value = saved.career || String(pre.carrera ?? roster?.tutor.careerName ?? 'Ingeniería Industrial')
+  semester.value = saved.semester || String(pre.semestre ?? roster?.tutor.semesterLabel ?? '1er Semestre')
   monthLabel.value = saved.monthLabel || getDefaultMonthLabelForPeriodo(loadedTask.periodoId)
   tutorName.value = saved.tutorName || String(pre.docente_nombre ?? '') || user?.name || 'Docente Tutor'
-  groupName.value = saved.groupName || String(pre.grupo ?? '1°A')
-  classroom.value = saved.classroom || String(pre.aula ?? 'A-102')
+  groupName.value = saved.groupName || String(pre.grupo ?? roster?.tutor.groupName ?? '1°A')
+  classroom.value = saved.classroom || String(pre.aula ?? roster?.tutor.classroom ?? 'A-101')
   partialEvaluation.value = saved.partialEvaluation || '1ra Evaluación Parcial'
+
+  const seededSubjects = roster?.subjects.length
+    ? Array.from({ length: 6 }, (_, i) => roster.subjects[i]?.name ?? `Asignatura ${i + 1}`)
+    : [...DEFAULT_SUBJECTS]
 
   subjects.value =
     Array.isArray(saved.subjects) && saved.subjects.length === 6
       ? [...saved.subjects]
-      : [...DEFAULT_SUBJECTS]
+      : seededSubjects
 
   students.value =
     Array.isArray(saved.students) && saved.students.length > 0
@@ -236,7 +240,14 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
             5: [...(s.incidencesBySubject?.[5] ?? [])],
           },
         }))
-      : buildDefaultStudents()
+      : roster?.combinedRoster.length
+        ? roster.combinedRoster.slice(0, 20).map((st, idx) => ({
+            listNumber: idx + 1,
+            controlNumber: st.matricula,
+            studentName: st.displayName,
+            incidencesBySubject: { 0: [], 1: [], 2: [], 3: [], 4: [], 5: [] },
+          }))
+        : buildDefaultStudents()
 
   individualSessionsInput.value = String(saved.individualSessions ?? 0)
   groupSessionsInput.value = String(saved.groupSessions ?? 0)

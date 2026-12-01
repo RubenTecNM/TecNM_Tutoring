@@ -11,8 +11,8 @@ El módulo [`frontend/src/modules/metrics/`](../../frontend/src/modules/metrics/
   1. **Umbral del 90% (`ReadinessThresholdBanner.vue`):** calcula `completedDeliveries / totalExpectedDeliveries` únicamente sobre los entregables **obligatorios** (Anexo 15 opcional no penaliza el umbral). Requiere `>= 90%` (9 de 10 entregas) para habilitar el cierre oficial.
   2. **Libros Oficiales de Coordinación (solo `Admin`):** accesos directos a `ReporteSemestralCoordinadorView` y `MatrizControlCoordinacionView`.
   3. **Seguimiento de Índices de Reprobación por Unidad (`UnitFailureTrackingPanel.vue`):** tabla directa por periodo (`Materia`, `Docente`, unidades `I–VIII`, alerta `> 30%`, promedio por fila, `PROMEDIO FINAL DE REPROB.` y comentarios).
-  4. **Filtros (`MetricsFiltersBar.vue`):** filtra en sincronía por **Periodo semestral** (`Enero – Junio` / `Julio – Diciembre`), **Entrega / Reporte (`1..4`)**, **Mes evaluado**, **Nivel de riesgo** y búsqueda sin acentos (`NFD`).
-  5. **Gráficas Analíticas de los 4 Informes (`MetricsReportsCharts.vue`):** 3 visualizaciones SVG responsivas y accesibles.
+  4. **Filtros (`MetricsFiltersBar.vue`):** filtra en sincronía por **Periodo semestral** (`Febrero – Junio` / `Agosto – Diciembre`), **Informe (`1..5`, mes fijo `Feb–Jun` o `Sep–Dic` + `Ene`)**, **Mes evaluado**, **Nivel de riesgo** y búsqueda sin acentos (`NFD`).
+  5. **Gráficas Analíticas de los Informes (`MetricsReportsCharts.vue`):** 3 visualizaciones SVG responsivas y accesibles.
   6. **KPIs + Tabla Paginada de Alertas:** resumen de registros, intervención `> 30%`, riesgo crítico `>= 45%` y captura manual para Tutores.
 
 ---
@@ -50,5 +50,5 @@ Componente inline SVG sin dependencias externas adicionales, compatible con modo
 - **Vista:** [`MatrizControlCoordinacionView.vue`](../../frontend/src/modules/metrics/views/MatrizControlCoordinacionView.vue)
 - **Ruta:** `/metrics/matriz-control/:periodoId?` (`metrics-matriz-control`)
 - **Plantilla:** `tutores a-d 2026.xlsx`
-- **Pestañas:** `actividades` (`'actividades '`), `asesores` (`'asesores'`), `primero_y_tercero` (`'1°Y 3°'`), `quinto_y_septimo` (`'5° Y 7°'`).
+- **Pestañas:** `actividades` (`'actividades '`), `asesores` (`'asesores'`), `primero_y_tercero` (`'1°Y 3°'` — etiqueta dinámica `1º y 3º` en periodos impares Ago–Dic o `2º y 4º` en periodos pares Feb–Jun), `quinto_y_septimo` (`'5° Y 7°'` — etiqueta dinámica `5º, 7º y 9º` en impares o `6º y 8º` en pares).
 - **Controles:** validación numérica entera `>= 0`, porcentajes `0–100%`, inputs sin spinners, persistencia por pestaña con `rowVersion`, `useUnsavedChangesGuard`, vista previa y exportación `.xlsx`.

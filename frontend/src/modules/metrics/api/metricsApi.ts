@@ -9,6 +9,12 @@ import {
   resolveAcademicPeriodById,
   type EntregaNumero,
 } from '../../../shared/utils/academicPeriod'
+import {
+  getSeedTutorsForPeriod,
+  getTutorRosterContext,
+  isDemoSeedEnabled,
+} from '../../../shared/mocks/realisticSeed'
+import { complianceApi } from '../../compliance/api/complianceApi'
 import type { DeliverableTask, PreviewFormat } from '../../compliance/types/compliance'
 import type { Referral } from '../../referrals/types/referrals'
 import type {
@@ -62,63 +68,6 @@ function computeRiskLevel(percentage: number): RiskLevel {
 
 const DEFAULT_ACTIVE_PERIOD_ID = getCurrentAcademicPeriod().id
 
-const DEFAULT_FAILURES: FailureReportItem[] = [
-  {
-    id: 'fail-001',
-    periodoId: DEFAULT_ACTIVE_PERIOD_ID,
-    docenteClave: 'D0001',
-    docenteName: 'Ing. Carlos Alberto Mendoza Gómez',
-    claveMateria: 'ACF-0901',
-    subjectName: 'Cálculo Diferencial',
-    grupo: '1A',
-    reportingMonth: isSecondTerm(DEFAULT_ACTIVE_PERIOD_ID) ? 10 : 3,
-    totalStudents: 35,
-    failedStudents: 14,
-    failurePercentage: 40,
-    failedUnits: 'I, II',
-    riskLevel: 'High',
-    preventiveActions: 'Asesorías vespertinas en Ciencias Básicas y canalización a Tutorías.',
-    requiresIntervention: true,
-    createdAt: '2026-03-08T10:15:00Z',
-  },
-  {
-    id: 'fail-002',
-    periodoId: DEFAULT_ACTIVE_PERIOD_ID,
-    docenteClave: 'D0002',
-    docenteName: 'M.C. Laura Elena Sánchez Morales',
-    claveMateria: 'AED-1026',
-    subjectName: 'Estructura de Datos',
-    grupo: '3B',
-    reportingMonth: isSecondTerm(DEFAULT_ACTIVE_PERIOD_ID) ? 10 : 3,
-    totalStudents: 30,
-    failedStudents: 15,
-    failurePercentage: 50,
-    failedUnits: 'II, III',
-    riskLevel: 'Critical',
-    preventiveActions: 'Taller intensivo de práctica y seguimiento individual con tutor.',
-    requiresIntervention: true,
-    createdAt: '2026-03-09T14:20:00Z',
-  },
-  {
-    id: 'fail-003',
-    periodoId: DEFAULT_ACTIVE_PERIOD_ID,
-    docenteClave: 'D0003',
-    docenteName: 'Dr. Roberto García Villarreal',
-    claveMateria: 'ACA-0907',
-    subjectName: 'Taller de Ética',
-    grupo: '1C',
-    reportingMonth: isSecondTerm(DEFAULT_ACTIVE_PERIOD_ID) ? 9 : 2,
-    totalStudents: 40,
-    failedStudents: 4,
-    failurePercentage: 10,
-    failedUnits: 'I',
-    riskLevel: 'Low',
-    preventiveActions: 'Seguimiento regular en sesión grupal.',
-    requiresIntervention: false,
-    createdAt: '2026-02-12T09:00:00Z',
-  },
-]
-
 function loadJson<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key)
@@ -137,11 +86,69 @@ function saveJson(key: string, value: unknown): void {
   }
 }
 
-function getMockFailures(): FailureReportItem[] {
+function buildSeedFailuresForPeriod(periodoId: number): FailureReportItem[] {
+  if (!isDemoSeedEnabled()) return []
+  const period = resolveAcademicPeriodById(periodoId)
+  const tutors = getSeedTutorsForPeriod(periodoId)
+  const items: FailureReportItem[] = []
+
+  tutors.slice(0, 12).forEach((tutor, idx) => {
+    const roster = getTutorRosterContext(periodoId, tutor.clave)
+    const tough =
+      roster?.subjects.find((s) => s.isHighFailure) ??
+      roster?.subjects[0]
+    if (!tough) return
+
+    const total = (roster?.regularStudents.length ?? 28) + Math.min(roster?.retakerStudents.length ?? 0, 6)
+    const pctBase = tough.isHighFailure ? 28 + (idx % 5) * 6 : 12 + (idx % 4) * 5
+    const failed = Math.min(total, Math.max(1, Math.round((total * pctBase) / 100)))
+    const percentage = total > 0 ? Number(((failed * 100) / total).toFixed(2)) : 0
+    const reportingMonth = period.studentMonths[idx % period.studentMonths.length] ?? period.defaultMonth
+    const entrega = getEntregaForMonth(periodoId, reportingMonth)
+    const retakersCount = roster?.retakerStudents.length ?? 0
+
+    items.push({
+      id: `fail-${periodoId}-${tutor.clave}`,
+      periodoId,
+      entregaNumero: entrega,
+      docenteClave: tutor.clave,
+      docenteName: `${tutor.fullName} (${tutor.careerName})`,
+      claveMateria: tough.code,
+      subjectName: tough.name,
+      grupo: tutor.groupName,
+      reportingMonth,
+      totalStudents: total,
+      failedStudents: failed,
+      failurePercentage: percentage,
+      failedUnits: percentage >= 30 ? 'I, II, III' : 'I',
+      riskLevel: computeRiskLevel(percentage),
+      preventiveActions:
+        retakersCount > 0
+          ? `Asesorías de seguimiento en ${tutor.careerName} (${retakersCount} recursadores en cohorte).`
+          : `Seguimiento grupal e individual en ${tutor.careerName}.`,
+      requiresIntervention: percentage > 30,
+      createdAt: new Date(Date.now() - (idx + 1) * 86_400_000).toISOString(),
+    })
+  })
+
+  return items
+}
+
+function getMockFailures(periodoId?: number): FailureReportItem[] {
+  if (!isDemoSeedEnabled()) return []
   const existing = loadJson<FailureReportItem[] | null>(MOCK_FAILURES_KEY, null)
-  if (existing && Array.isArray(existing)) return existing
-  saveJson(MOCK_FAILURES_KEY, DEFAULT_FAILURES)
-  return [...DEFAULT_FAILURES]
+  const targetPeriod = periodoId ?? DEFAULT_ACTIVE_PERIOD_ID
+  if (existing && Array.isArray(existing)) {
+    const hasForPeriod = existing.some((f) => f.periodoId === targetPeriod)
+    if (hasForPeriod) return existing
+    const generated = buildSeedFailuresForPeriod(targetPeriod)
+    const merged = [...generated, ...existing]
+    saveJson(MOCK_FAILURES_KEY, merged)
+    return merged
+  }
+  const initial = buildSeedFailuresForPeriod(targetPeriod)
+  saveJson(MOCK_FAILURES_KEY, initial)
+  return initial
 }
 
 function computeMockReadiness(periodoId: number): FinalReportReadiness {
@@ -206,7 +213,7 @@ function mapAreaTextToCode(raw: string | undefined | null): string | null {
 
 function getEntregaForMonth(periodoId: number, month: number): EntregaNumero {
   const period = resolveAcademicPeriodById(periodoId)
-  const found = period.reports.find((r) => r.entregaNumero <= 3 && r.months.includes(month))
+  const found = period.reports.find((r) => r.fixedMonth === month)
   return found ? found.entregaNumero : 4
 }
 
@@ -216,7 +223,7 @@ function computeMockReportsAnalytics(
   const period = resolveAcademicPeriodById(filters.periodoId)
   const complianceStore = loadJson<Record<string, DeliverableTask[]>>(MOCK_COMPLIANCE_TASKS_KEY, {})
   const periodTasks = complianceStore[String(filters.periodoId)] ?? []
-  const failures = getMockFailures().filter((f) => f.periodoId === filters.periodoId)
+  const failures = getMockFailures(filters.periodoId).filter((f) => f.periodoId === filters.periodoId)
   const referrals = loadJson<Referral[]>(MOCK_REFERRALS_KEY, []).filter(
     (r) => !r.isDeleted && r.periodoId === filters.periodoId,
   )
@@ -321,7 +328,8 @@ function computeMockReportsAnalytics(
     // Cuarta entrega (Seguimiento Final: resultados_indice_reprob + anexo_19_reporte_semestral + informe_final_tutores)
     if (task.formatKey === 'SeguimientoFinal' && task.formPayload?.tabs) {
       const tabs = task.formPayload.tabs as Record<string, Record<string, unknown>>
-      const finalMonth = period.reportingMonths[period.reportingMonths.length - 1]
+      const finalReport = period.reports.find((r) => r.entregaNumero === 4)
+      const finalMonth = finalReport?.fixedMonth ?? period.defaultMonth
       const finalBucket = monthBuckets.get(finalMonth)
 
       const reprobFinal = tabs.resultados_indice_reprob
@@ -490,8 +498,8 @@ function computeMockReportsAnalytics(
         month: m,
         monthLabel: getMonthName(m),
         shortLabel: getShortMonthName(m),
-        entregaNumero: filters.entregaNumero === 4 ? 4 : entrega,
-        reportLabel: filters.entregaNumero === 4 ? 'Cuarto reporte / Informe final' : win.reportLabel,
+        entregaNumero: filters.entregaNumero ?? entrega,
+        reportLabel: win.reportLabel,
         failurePercentage: computedFailure,
         referralPercentage: computedReferral,
         totalStudents: baseStudents,
@@ -685,6 +693,13 @@ export const metricsApi = {
       return data
     } catch (error) {
       if (shouldRethrowBusinessError(error)) throw error
+      if (isDemoSeedEnabled()) {
+        // Asegurar que las tareas de los 20 tutores estén sembradas aunque el usuario abra /metrics antes que /compliance
+        const complianceStore = loadJson<Record<string, DeliverableTask[]>>(MOCK_COMPLIANCE_TASKS_KEY, {})
+        if (!complianceStore[String(filters.periodoId)]?.length) {
+          await complianceApi.getDocenteSummaries({ periodoId: filters.periodoId }, 1, 20).catch(() => undefined)
+        }
+      }
       return computeMockReportsAnalytics(filters)
     }
   },
@@ -701,7 +716,7 @@ export const metricsApi = {
       return data
     } catch (error) {
       if (shouldRethrowBusinessError(error)) throw error
-      let items = getMockFailures().filter((f) => f.periodoId === filters.periodoId)
+      let items = getMockFailures(filters.periodoId).filter((f) => f.periodoId === filters.periodoId)
       if (filters.entregaNumero) {
         const months = getMonthsForEntrega(filters.periodoId, filters.entregaNumero)
         items = items.filter(
@@ -861,28 +876,22 @@ export const metricsApi = {
       const map = loadJson<Record<string, UnitFailureTrackingPayload>>(MOCK_UNIT_TRACKING_KEY, {})
       const key = String(periodoId)
       if (!map[key]) {
+        const tutors = isDemoSeedEnabled() ? getSeedTutorsForPeriod(periodoId).slice(0, 6) : []
         map[key] = {
           periodoId,
-          rows: [
-            {
-              id: `ut-1-p${periodoId}`,
-              subjectName: 'Cálculo Diferencial',
-              teacherName: 'Ing. Carlos Alberto Mendoza Gómez',
-              units: ['28.5', '35.0', '31.2', '', '', '', '', ''],
-            },
-            {
-              id: `ut-2-p${periodoId}`,
-              subjectName: 'Estructura de Datos',
-              teacherName: 'M.C. Laura Elena Sánchez Morales',
-              units: ['20.0', '42.0', '48.5', '', '', '', '', ''],
-            },
-            {
-              id: `ut-3-p${periodoId}`,
-              subjectName: 'Taller de Ética',
-              teacherName: 'Dr. Roberto García Villarreal',
-              units: ['10.0', '8.5', '', '', '', '', '', ''],
-            },
-          ],
+          rows: tutors.map((t, idx) => {
+            const roster = getTutorRosterContext(periodoId, t.clave)
+            const sub = roster?.subjects.find((s) => s.isHighFailure) ?? roster?.subjects[0]
+            const u1 = String(18 + (idx % 4) * 6)
+            const u2 = String(24 + (idx % 5) * 5.5)
+            const u3 = String(20 + (idx % 4) * 7)
+            return {
+              id: `ut-${idx + 1}-p${periodoId}`,
+              subjectName: sub ? `${sub.name} (${t.careerCode} ${t.groupName})` : `Asignatura ${idx + 1}`,
+              teacherName: t.fullName,
+              units: [u1, u2, u3, '', '', '', '', ''],
+            }
+          }),
           comments: '',
         }
         saveJson(MOCK_UNIT_TRACKING_KEY, map)

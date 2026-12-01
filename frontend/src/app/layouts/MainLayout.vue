@@ -90,11 +90,14 @@ onMounted(async () => {
     <div v-if="currentUser" class="session-topbar" aria-label="Periodo escolar y usuario activo">
       <div class="period-pill" :class="{ closing: isClosingSoon }">
         <span class="period-current">
-          Periodo actual: <strong>{{ currentPeriod.label }}</strong>
-          · {{ currentReport.reportLabel }} ({{ currentReport.bimesterLabel }})
+          Escolar: <strong>{{ currentPeriod.label }}</strong>
+          · {{ currentPeriod.semesterParityLabel }}
         </span>
         <span class="period-meta">
-          <template v-if="currentStatus.daysRemaining === 0">Último día del periodo</template>
+          Laboral: {{ currentPeriod.adminLabel }}
+          · {{ currentReport.reportLabel }} ({{ currentReport.bimesterLabel }})
+          ·
+          <template v-if="currentStatus.daysRemaining === 0">Último día</template>
           <template v-else-if="currentStatus.daysRemaining === 1">Resta 1 día</template>
           <template v-else>Restan {{ currentStatus.daysRemaining }} días</template>
           · Próximo: {{ nextPeriod.label }}

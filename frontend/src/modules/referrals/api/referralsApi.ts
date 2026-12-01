@@ -1,11 +1,20 @@
 import { http } from '../../../shared/api/http'
 import { shouldFallbackToLocal } from '../../../shared/api/apiFallback'
 import { getCurrentAcademicPeriod } from '../../../shared/utils/academicPeriod'
+import {
+  DEMO_COORDINATORS,
+  getSeedDatasetForPeriod,
+  getSeedTutorsForPeriod,
+  isDemoSeedEnabled,
+} from '../../../shared/mocks/realisticSeed'
 import type {
   CreateReferralRequest,
   Referral,
   ReferralFilters,
+  ReferralReason,
+  ReferralStatus,
   StudentPreview,
+  SupportArea,
   TeacherDirectoryItem,
   UpdateReferralRequest,
   UpdateReferralStatusRequest,
@@ -26,77 +35,6 @@ export function resolveTutorClave(username?: string): string {
   return username
 }
 
-// Catálogo mock de alumnos (espejo temporal de MAIN_Alumnos en BD Principal)
-const STUDENT_CATALOG_MOCK: Record<string, StudentPreview> = {
-  I12345678: {
-    matricula: 'I12345678',
-    fullName: 'Diego Alejandro Ramírez Castillo',
-    career: 'Ingeniería en Sistemas Computacionales',
-    semester: 4,
-  },
-  I21050012: {
-    matricula: 'I21050012',
-    fullName: 'Ana Sofía Rodríguez Fuentes',
-    career: 'Ingeniería en Sistemas Computacionales',
-    semester: 4,
-  },
-  I22050411: {
-    matricula: 'I22050411',
-    fullName: 'Luis Fernando Torres Aguilar',
-    career: 'Ingeniería Electrónica',
-    semester: 4,
-  },
-  I21050330: {
-    matricula: 'I21050330',
-    fullName: 'Jorge Eduardo Morales Dávila',
-    career: 'Ingeniería Mecánica',
-    semester: 5,
-  },
-  I20050844: {
-    matricula: 'I20050844',
-    fullName: 'Mateo Alejandro Garza Silva',
-    career: 'Ingeniería Industrial',
-    semester: 6,
-  },
-  I22050189: {
-    matricula: 'I22050189',
-    fullName: 'Mariana Lizeth Cantú Ortiz',
-    career: 'Ingeniería en Gestión Empresarial',
-    semester: 2,
-  },
-  I23050077: {
-    matricula: 'I23050077',
-    fullName: 'Valeria Guadalupe Pérez Ramos',
-    career: 'Ingeniería Informática',
-    semester: 1,
-  },
-  I24050115: {
-    matricula: 'I24050115',
-    fullName: 'Sofía Valentina Herrera Lozano',
-    career: 'Ingeniería en Energías Renovables',
-    semester: 3,
-  },
-}
-
-// Directorio mock de docentes (espejo temporal de MAIN_Docentes en BD Principal)
-const TEACHER_DIRECTORY_MOCK: TeacherDirectoryItem[] = [
-  { clave: 'D0011', fullName: 'José Manuel Martínez López', department: 'Sistemas y Computación' },
-  { clave: 'D0012', fullName: 'Juan Antonio Jiménez Pérez', department: 'Ciencias Básicas' },
-  { clave: 'D0013', fullName: 'Julia Alejandra Morales Castro', department: 'Ingeniería Industrial' },
-  { clave: 'D0014', fullName: 'Javier Eduardo Castillo Flores', department: 'Metal-Mecánica' },
-  { clave: 'D0001', fullName: 'Carlos Alberto Mendoza Gómez', department: 'Sistemas y Computación' },
-  { clave: 'D0002', fullName: 'Laura Elena Sánchez Morales', department: 'Ingeniería Industrial' },
-  { clave: 'D0003', fullName: 'Roberto García Villarreal', department: 'Metal-Mecánica' },
-  { clave: 'D0004', fullName: 'Patricia Guadalupe Garza Reyes', department: 'Electrónica' },
-  { clave: 'D0005', fullName: 'Fernando Ortiz Domínguez', department: 'Ciencias Económico-Administrativas' },
-  { clave: 'D0006', fullName: 'Silvia Margarita Treviño Luna', department: 'Ciencias Básicas' },
-  { clave: 'D0015', fullName: 'Raúl Hernández Vela', department: 'Electrónica' },
-  { clave: 'D0016', fullName: 'Alejandro Ruiz Lozano', department: 'Ciencias Básicas' },
-  { clave: 'D0017', fullName: 'Sonia Patricia Morales Peña', department: 'Metal-Mecánica' },
-  { clave: 'D0018', fullName: 'Miguel Ángel Delgado Ramos', department: 'Sistemas y Computación' },
-  { clave: 'D0019', fullName: 'María del Carmen Flores Navarro', department: 'Ingeniería en Gestión Empresarial' },
-]
-
 function normalizeText(text: string): string {
   return text
     .normalize('NFD')
@@ -107,58 +45,74 @@ function normalizeText(text: string): string {
 
 const ACTIVE_PERIOD_ID = getCurrentAcademicPeriod().id
 
-// Sin datos demo para usuario (D0001) ni usuario2 (D0002): inician limpios.
-const DEFAULT_MOCK_REFERRALS: Referral[] = [
-  {
-    id: 'ref-006',
-    periodoId: ACTIVE_PERIOD_ID,
-    matricula: 'I22050411',
-    studentName: 'Luis Fernando Torres Aguilar',
-    studentCareer: 'Ingeniería Electrónica',
-    studentSemester: 4,
-    tutorClave: 'D0004',
-    tutorName: 'Ing. Patricia Guadalupe Garza Reyes',
-    detectionSource: 'Docente',
-    detectedByTeacherName: 'Raúl Hernández Vela',
-    supportArea: 'Performance',
-    referralReason: 'Academic',
-    observations: 'Descenso marcado en el rendimiento de prácticas de laboratorio durante las últimas tres semanas.',
-    status: 'Sent',
-    createdAt: '2026-03-03T11:10:00Z',
-  },
-  {
-    id: 'ref-004',
-    periodoId: ACTIVE_PERIOD_ID,
-    matricula: 'I21050330',
-    studentName: 'Jorge Eduardo Morales Dávila',
-    studentCareer: 'Ingeniería Mecánica',
-    studentSemester: 5,
-    tutorClave: 'D0003',
-    tutorName: 'Dr. Roberto García Villarreal',
-    detectionSource: 'Docente',
-    detectedByTeacherName: 'Sonia Patricia Morales Peña',
-    supportArea: 'Nursing',
-    referralReason: 'Health',
-    observations: 'Cuadro constante de fatiga y mareos durante clases matutinas.',
-    coordinatorNotes: 'Valoración realizada en enfermería del campus. Seguimiento concluido.',
-    status: 'Attended',
-    createdAt: '2026-02-14T11:45:00Z',
-    updatedAt: '2026-02-20T16:00:00Z',
-  },
-]
+function buildSeededMockReferrals(periodoId: number): Referral[] {
+  if (!isDemoSeedEnabled()) return []
+  const dataset = getSeedDatasetForPeriod(periodoId)
+  const areas: SupportArea[] = ['Psychology', 'Academic', 'Tutoring', 'SocialWork', 'Nursing', 'Performance']
+  const reasons: ReferralReason[] = ['Academic', 'Emotional', 'Personal', 'Socioeconomic', 'Health', 'Discipline']
+  const statuses: ReferralStatus[] = ['Sent', 'Received', 'Read', 'Attended', 'Sent', 'Attended']
 
-function loadMockReferrals(): Referral[] {
+  const list: Referral[] = []
+  // Crear canalizaciones realistas vinculadas a los 20 tutores (dejando D0001/D0002 con casos reales de su carrera)
+  dataset.tutors.slice(2, 16).forEach((tutor, idx) => {
+    const student =
+      dataset.students.find(
+        (st) => st.careerCode === tutor.careerCode && st.semestreBase === tutor.assignedSemester,
+      ) ?? dataset.students[idx]
+    if (!student) return
+    const area = areas[idx % areas.length]
+    const reason = reasons[idx % reasons.length]
+    const status = statuses[idx % statuses.length]
+    list.push({
+      id: `ref-seed-${periodoId}-${idx + 1}`,
+      periodoId,
+      matricula: student.matricula,
+      studentName: student.fullName,
+      studentCareer: student.careerName,
+      studentSemester: student.semestreBase,
+      tutorClave: tutor.clave,
+      tutorName: tutor.fullName,
+      detectionSource: idx % 2 === 0 ? 'Tutor' : 'Docente',
+      detectedByTeacherName: idx % 2 === 0 ? undefined : tutor.fullName,
+      supportArea: area,
+      referralReason: reason,
+      observations:
+        student.retakingSubjects.length > 0
+          ? `Seguimiento prioritario: estudiante recursando ${student.retakingSubjects[0].subjectName}.`
+          : `Canalización preventiva detectada en ${tutor.careerName} (${tutor.semesterLabel}).`,
+      coordinatorNotes:
+        status === 'Attended'
+          ? 'Atención registrada por Coordinación Institucional de Tutorías.'
+          : undefined,
+      status,
+      createdAt: new Date(Date.now() - (idx + 2) * 86_400_000).toISOString(),
+      updatedAt: status === 'Attended' ? new Date(Date.now() - (idx + 1) * 86_400_000).toISOString() : undefined,
+    })
+  })
+  return list
+}
+
+function loadMockReferrals(periodoId = ACTIVE_PERIOD_ID): Referral[] {
+  if (!isDemoSeedEnabled()) return []
   try {
     const raw = localStorage.getItem(MOCK_STORAGE_KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as Referral[]
-      if (Array.isArray(parsed)) return parsed
+      if (Array.isArray(parsed) && parsed.some((r) => r.periodoId === periodoId)) {
+        return parsed
+      }
+      if (Array.isArray(parsed)) {
+        const merged = [...buildSeededMockReferrals(periodoId), ...parsed]
+        saveMockReferrals(merged)
+        return merged
+      }
     }
   } catch {
     // Ignorar errores de acceso a localStorage
   }
-  saveMockReferrals(DEFAULT_MOCK_REFERRALS)
-  return [...DEFAULT_MOCK_REFERRALS]
+  const initial = buildSeededMockReferrals(periodoId)
+  saveMockReferrals(initial)
+  return initial
 }
 
 function saveMockReferrals(items: Referral[]): void {
@@ -179,16 +133,24 @@ export const referralsApi = {
       return data
     } catch (error) {
       if (!shouldFallbackToLocal(error)) throw error
-      if (STUDENT_CATALOG_MOCK[clean]) {
-        return STUDENT_CATALOG_MOCK[clean]
+      if (!isDemoSeedEnabled()) return null
+      const dataset = getSeedDatasetForPeriod(ACTIVE_PERIOD_ID)
+      const matched = dataset.students.find((s) => s.matricula === clean)
+      if (matched) {
+        return {
+          matricula: matched.matricula,
+          fullName: matched.fullName,
+          career: matched.careerName,
+          semester: matched.semestreBase,
+        }
       }
-      // Fallback institucional estructurado cuando la matrícula tiene formato válido pero aún no está en catálogo mock
-      const semesterDigit = (Number(clean.slice(-1)) % 8) + 1
+      const enabled = dataset.enabledSemesters
+      const fallbackSem = enabled[Number(clean.slice(-1)) % enabled.length] ?? enabled[0]
       return {
         matricula: clean,
         fullName: `Alumno Registrado (${clean})`,
-        career: 'Ingeniería en Sistemas Computacionales',
-        semester: semesterDigit,
+        career: 'Ingeniería Industrial',
+        semester: fallbackSem,
       }
     }
   },
@@ -200,14 +162,26 @@ export const referralsApi = {
       return data
     } catch (error) {
       if (!shouldFallbackToLocal(error)) throw error
-      if (!clean) return TEACHER_DIRECTORY_MOCK.slice(0, 8)
+      if (!isDemoSeedEnabled()) return []
+      const directory: TeacherDirectoryItem[] = [
+        ...getSeedTutorsForPeriod(ACTIVE_PERIOD_ID).map((t) => ({
+          clave: t.clave,
+          fullName: t.fullName,
+          department: `${t.department} · ${t.careerName} (${t.semesterLabel})`,
+        })),
+        ...DEMO_COORDINATORS.map((c) => ({
+          clave: c.clave,
+          fullName: c.fullName,
+          department: c.roleTitle,
+        })),
+      ]
+      if (!clean) return directory.slice(0, 10)
 
-      // Priorizar docentes cuyo primer nombre o cualquier palabra del nombre empiece por la búsqueda
       const startsWithFirstName: TeacherDirectoryItem[] = []
       const startsWithWord: TeacherDirectoryItem[] = []
       const containsAnywhere: TeacherDirectoryItem[] = []
 
-      for (const teacher of TEACHER_DIRECTORY_MOCK) {
+      for (const teacher of directory) {
         const normName = normalizeText(teacher.fullName)
         const words = normName.split(/\s+/)
         if (normName.startsWith(clean)) {
@@ -219,7 +193,7 @@ export const referralsApi = {
         }
       }
 
-      return [...startsWithFirstName, ...startsWithWord, ...containsAnywhere].slice(0, 8)
+      return [...startsWithFirstName, ...startsWithWord, ...containsAnywhere].slice(0, 10)
     }
   },
 
@@ -238,7 +212,7 @@ export const referralsApi = {
       return data.filter((r) => !r.isDeleted)
     } catch (error) {
       if (!shouldFallbackToLocal(error)) throw error
-      let mock = loadMockReferrals().filter((r) => !r.isDeleted)
+      let mock = loadMockReferrals(filters?.periodoId ?? ACTIVE_PERIOD_ID).filter((r) => !r.isDeleted)
       if (filters?.periodoId) {
         mock = mock.filter((r) => r.periodoId === filters.periodoId)
       }
@@ -260,15 +234,17 @@ export const referralsApi = {
     } catch (error) {
       if (!shouldFallbackToLocal(error)) throw error
       const cleanMatricula = payload.matricula.trim().toUpperCase()
-      const studentInfo = STUDENT_CATALOG_MOCK[cleanMatricula]
+      const seedStudent = isDemoSeedEnabled()
+        ? getSeedDatasetForPeriod(payload.periodoId).students.find((s) => s.matricula === cleanMatricula)
+        : undefined
       const tutorClave = resolveTutorClave(currentUser?.username) || 'D0001'
       const created: Referral = {
         id: `ref-${Date.now()}`,
         periodoId: payload.periodoId,
         matricula: cleanMatricula,
-        studentName: payload.studentName || studentInfo?.fullName || `Alumno Registrado (${cleanMatricula})`,
-        studentCareer: payload.studentCareer || studentInfo?.career || 'Ingeniería en Sistemas Computacionales',
-        studentSemester: payload.studentSemester ?? studentInfo?.semester ?? 1,
+        studentName: payload.studentName || seedStudent?.fullName || `Alumno Registrado (${cleanMatricula})`,
+        studentCareer: payload.studentCareer || seedStudent?.careerName || 'Ingeniería Industrial',
+        studentSemester: payload.studentSemester ?? seedStudent?.semestreBase ?? 1,
         tutorClave,
         tutorName: currentUser?.name || 'Docente Tutor',
         detectionSource: payload.detectionSource,
@@ -298,13 +274,15 @@ export const referralsApi = {
       const idx = existing.findIndex((r) => r.id === referralId)
       if (idx === -1) return null
       const cleanMatricula = payload.matricula.trim().toUpperCase()
-      const studentInfo = STUDENT_CATALOG_MOCK[cleanMatricula]
+      const seedStudent = isDemoSeedEnabled()
+        ? getSeedDatasetForPeriod(existing[idx].periodoId).students.find((s) => s.matricula === cleanMatricula)
+        : undefined
       const updated: Referral = {
         ...existing[idx],
         matricula: cleanMatricula,
-        studentName: payload.studentName || studentInfo?.fullName || existing[idx].studentName,
+        studentName: payload.studentName || seedStudent?.fullName || existing[idx].studentName,
         studentCareer: payload.studentCareer,
-        studentSemester: payload.studentSemester ?? studentInfo?.semester ?? existing[idx].studentSemester,
+        studentSemester: payload.studentSemester ?? seedStudent?.semestreBase ?? existing[idx].studentSemester,
         detectionSource: payload.detectionSource,
         detectedByTeacherName:
           payload.detectionSource === 'Docente' ? payload.detectedByTeacherName : undefined,

@@ -44,8 +44,45 @@ export interface DeliveryContextMetadata {
   finalReportNote?: string
   periodoId: number
   periodLabel: string
+  /** Mes fijo asignado al informe (1..12), no modificable */
+  fixedMonth: number
+  fixedMonthLabel: string
+  /** Año calendario correspondiente al mes fijo */
+  dueYear: number
+  /** Último día válido del mes fijo (28, 29, 30 o 31) */
+  maxDay: number
+  /** Día exacto asignado únicamente por Coordinación (1..maxDay) o null si aún no se asigna */
+  assignedDueDay: number | null
+  /** Fecha límite ISO (YYYY-MM-DD) cuando el coordinador asignó día */
+  dueDateIso?: string
+  /** Etiqueta legible de fecha límite para UI y vista previa */
+  dueDateLabel: string
+  coordinatorOnly?: boolean
   opcional?: boolean
   optionalNote?: string
+}
+
+export interface DocumentDueDayConfig {
+  periodoId: number
+  entregaNumero: EntregaNumero
+  orderInDelivery: number
+  itemKey: string
+  title: string
+  opcional?: boolean
+  coordinatorOnly?: boolean
+  fixedMonth: number
+  fixedMonthLabel: string
+  dueYear: number
+  maxDay: number
+  assignedDueDay: number | null
+  dueDateIso?: string
+  dueDateLabel: string
+}
+
+export interface SaveDocumentDueDayItem {
+  entregaNumero: EntregaNumero
+  itemKey: string
+  assignedDueDay: number | null
 }
 
 export interface DeliverableTask {
@@ -65,6 +102,12 @@ export interface DeliverableTask {
   activeTabKey?: string
   defaultTabKey?: string
   reportingMonth?: number
+  fixedMonth?: number
+  fixedMonthLabel?: string
+  dueYear?: number
+  assignedDueDay?: number | null
+  dueDateIso?: string
+  dueDateLabel?: string
   reportLabel?: string
   bimesterLabel?: string
   elaborationWindowLabel?: string

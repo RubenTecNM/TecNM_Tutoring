@@ -89,21 +89,39 @@ interface SemestreControlRow {
   r4: boolean
 }
 
-const TABS: TabMeta[] = [
-  { tabKey: 'actividades', label: 'actividades', excelSheetName: 'actividades ' },
-  { tabKey: 'asesores', label: 'asesores', excelSheetName: 'asesores' },
-  { tabKey: 'primero_y_tercero', label: '1º y 3º', excelSheetName: '1°Y 3°' },
-  { tabKey: 'quinto_y_septimo', label: '5º y 7º', excelSheetName: '5° Y 7°' },
-]
+const route = useRoute()
+const router = useRouter()
+
+const periodoInfo = computed(() =>
+  resolveAcademicPeriodById(
+    (route.params.periodoId ?? route.query.periodoId) as string | undefined,
+  ),
+)
+const periodoId = computed(() => periodoInfo.value.id)
+
+const TABS = computed<TabMeta[]>(() => {
+  const isOdd = periodoInfo.value.semesterParity === 'odd'
+  return [
+    { tabKey: 'actividades', label: 'actividades', excelSheetName: 'actividades ' },
+    { tabKey: 'asesores', label: 'asesores', excelSheetName: 'asesores' },
+    {
+      tabKey: 'primero_y_tercero',
+      label: isOdd ? '1º y 3º' : '2º y 4º',
+      excelSheetName: '1°Y 3°',
+    },
+    {
+      tabKey: 'quinto_y_septimo',
+      label: isOdd ? '5º, 7º y 9º' : '6º y 8º',
+      excelSheetName: '5° Y 7°',
+    },
+  ]
+})
 
 const DELIVERY_MARKS: { value: DeliveryMark; label: string }[] = [
   { value: '', label: '—' },
   { value: '√', label: '√' },
   { value: 'x', label: 'x' },
 ]
-
-const route = useRoute()
-const router = useRouter()
 
 const currentUser = ref<UserResponse | null>(null)
 const workbook = ref<CoordinatorWorkbook | null>(null)
@@ -123,12 +141,6 @@ const isPreviewOpen = ref(false)
 const previewFormat = ref<PreviewFormat>('pdf')
 const previewResult = ref<WorkbookPreviewResult | null>(null)
 const previewError = ref('')
-
-const periodoId = computed(() =>
-  resolveAcademicPeriodById(
-    (route.params.periodoId ?? route.query.periodoId) as string | undefined,
-  ).id,
-)
 
 // Encabezado compartido
 const header = ref({
@@ -377,7 +389,9 @@ const tabNotes = ref('')
 const isReadOnly = computed(
   () => workbook.value?.status === 'Finalized' || currentUser.value?.role !== 'Admin',
 )
-const activeTabMeta = computed(() => TABS.find((t) => t.tabKey === activeTabKey.value) ?? TABS[0])
+const activeTabMeta = computed(
+  () => TABS.value.find((t) => t.tabKey === activeTabKey.value) ?? TABS.value[0],
+)
 const activeWorkbookTab = computed(() =>
   workbook.value?.tabs.find((t) => t.tabKey === activeTabKey.value),
 )
@@ -477,7 +491,7 @@ function addSemestreRow(): void {
 function getTabPayload(tabKey: MatrizTabKey): Record<string, unknown> {
   const base = {
     sheetKey: tabKey,
-    excelSheetName: TABS.find((t) => t.tabKey === tabKey)?.excelSheetName ?? tabKey,
+    excelSheetName: TABS.value.find((t) => t.tabKey === tabKey)?.excelSheetName ?? tabKey,
     header: { ...header.value },
     summaryNotes: toText(tabNotes.value),
   }

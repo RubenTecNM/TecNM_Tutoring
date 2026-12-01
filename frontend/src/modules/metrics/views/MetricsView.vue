@@ -18,7 +18,9 @@ import {
   getCurrentAcademicPeriod,
   getMonthName,
   isSecondTerm,
+  resolveAcademicPeriodById,
 } from '../../../shared/utils/academicPeriod'
+import { isDemoSeedEnabled, resetDemoSeed } from '../../../shared/mocks/realisticSeed'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { metricsApi } from '../api/metricsApi'
@@ -254,6 +256,18 @@ async function handleCreateFailure(): Promise<void> {
 }
 
 const router = useRouter()
+const demoSeedActive = computed(() => isDemoSeedEnabled())
+const selectedPeriod = computed(() => resolveAcademicPeriodById(filters.value.periodoId))
+
+function handleResetDemoData(): void {
+  const confirmed = window.confirm(
+    '¿Reiniciar los datos de prueba locales de métricas, cumplimiento y canalizaciones?',
+  )
+  if (!confirmed) return
+  resetDemoSeed()
+  successMessage.value = 'Datos de prueba reiniciados correctamente.'
+  void loadData()
+}
 
 function openMatrizControlView(): void {
   void router.push({
@@ -280,12 +294,20 @@ onMounted(() => {
     :title="isAdmin ? 'Métricas, Alertas y Reporte Semestral Final' : 'Métricas e Índices de Reprobación'"
     :description="
       isAdmin
-        ? 'Consolidación de coordinación, seguimiento de índices de reprobación por unidad (I–VIII) y cierre al alcanzar el 90% (9 de 10).'
-        : 'Captura de índices de reprobación por unidad/materia y seguimiento de alertas tempranas directamente en el sistema.'
+        ? `Consolidación global · ${selectedPeriod.semesterParityLabel} · Escolar ${selectedPeriod.label} (Laboral ${selectedPeriod.adminLabel}) y cierre al 90%.`
+        : `Índices de reprobación y alertas tempranas · ${selectedPeriod.semesterParityLabel} (${selectedPeriod.label}).`
     "
   >
     <template #actions>
       <div class="header-actions">
+        <UiButton
+          v-if="isAdmin && demoSeedActive"
+          variant="secondary"
+          class="btn-sm"
+          @click="handleResetDemoData"
+        >
+          Reiniciar datos de prueba
+        </UiButton>
         <UiButton v-if="!isAdmin" variant="primary" @click="isCreateFailureOpen = true">
           + Capturar Reprobación
         </UiButton>

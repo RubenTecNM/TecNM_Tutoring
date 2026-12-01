@@ -2,15 +2,27 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 export type AcademicTerm = 1 | 2
 export type AcademicPeriodStatus = 'finished' | 'active' | 'upcoming'
-export type EntregaNumero = 1 | 2 | 3 | 4
+export type EntregaNumero = 1 | 2 | 3 | 4 | 5
+export type TutorEntregaNumero = 1 | 2 | 3 | 4
+export type SemesterParity = 'odd' | 'even'
 
 export interface AcademicReportWindow {
   entregaNumero: EntregaNumero
   deliveryLabel: string
   reportLabel: string
+  /** Mes fijo del informe (1..12) */
+  fixedMonth: number
+  fixedMonthLabel: string
+  /** Año calendario correspondiente al mes fijo (ej. Enero del 5to informe de P2 es year + 1) */
+  dueYear: number
+  /** Último día válido del mes fijo (28, 29, 30 o 31) */
+  maxDay: number
+  /** Etiqueta visible de mes/periodo del informe (ej. "Febrero 2026", "Enero 2027") */
   bimesterLabel: string
   elaborationWindowLabel: string
   finalReportNote?: string
+  /** True solo para el 5to informe (Informe final coordinación, no asignado a tutores) */
+  coordinatorOnly?: boolean
   months: number[]
   defaultMonth: number
   startDate: Date
@@ -36,28 +48,53 @@ export type AcademicReportWindowOverride = Partial<
 export interface AcademicPeriodOverride {
   label?: string
   shortLabel?: string
+  adminLabel?: string
+  adminShortLabel?: string
   code?: string
   startDate?: Date | string
   endDate?: Date | string
+  studentStartDate?: Date | string
+  studentEndDate?: Date | string
   reportingMonths?: number[]
+  studentMonths?: number[]
   defaultMonth?: number
+  enabledSemesters?: number[]
+  disabledSemesters?: number[]
   reports?: Partial<Record<EntregaNumero, AcademicReportWindowOverride>>
 }
 
 export interface AcademicPeriodInfo {
-  /** Entero determinista YYYYT (ej. 20261 = Ene-Jun 2026, 20262 = Jul-Dic 2026) */
+  /** Entero determinista YYYYT (ej. 20261 = Feb-Jun / Ene-Jun 2026, 20262 = Ago-Dic / Jul-Dic 2026) */
   id: number
   year: number
   term: AcademicTerm
+  /** Etiqueta escolar visible del alumno (Febrero - Junio / Agosto - Diciembre) */
   label: string
   shortLabel: string
+  /** Etiqueta administrativa / laboral (Enero - Junio / Julio - Diciembre) */
+  adminLabel: string
+  adminShortLabel: string
+  /** Mes de inscripción/reinscripción y preparación docente/tutorial (1 = Enero, 7 = Julio) */
+  preparationMonth: number
+  preparationNote: string
   code: string
+  /** Ventana administrativa/laboral completa */
   startDate: Date
   endDate: Date
-  /** Meses hábiles de entrega dentro del periodo (1..12) */
+  /** Ventana escolar efectiva del alumno */
+  studentStartDate: Date
+  studentEndDate: Date
+  /** Meses fijos de reporte del periodo (Feb–Jun en P1; Sep–Dic + Ene en P2) */
   reportingMonths: number[]
+  /** Meses escolares efectivos del alumno */
+  studentMonths: number[]
   defaultMonth: number
-  /** Ventanas parametrizadas de los 4 reportes/entregas del semestre */
+  /** Paridad de semestres habilitados: pares (2,4,6,8) en Feb-Jun; impares (1,3,5,7,9) en Ago-Dic */
+  semesterParity: SemesterParity
+  semesterParityLabel: string
+  enabledSemesters: number[]
+  disabledSemesters: number[]
+  /** Ventanas parametrizadas de los 5 informes del periodo (4 de tutor + 5to solo coordinación) */
   reports: AcademicReportWindow[]
 }
 
@@ -91,8 +128,15 @@ const SHORT_MONTH_LABELS: Record<number, string> = {
   12: 'Dic',
 }
 
+const ODD_SEMESTERS = [1, 3, 5, 7, 9]
+const EVEN_SEMESTERS = [2, 4, 6, 8]
+
 const PERIOD_OVERRIDES_STORAGE_KEY = 'tecnm_academic_period_overrides_v1'
 let runtimePeriodOverrides: Record<number, AcademicPeriodOverride> = {}
+
+export function getDaysInMonth(year: number, month1Based: number): number {
+  return new Date(year, month1Based, 0).getDate()
+}
 
 function loadStoredOverrides(): Record<number, AcademicPeriodOverride> {
   if (typeof window === 'undefined' || !window.localStorage) return {}
@@ -129,10 +173,6 @@ function startOfMonthDate(year: number, month1Based: number): Date {
   return new Date(year, month1Based - 1, 1, 0, 0, 0, 0)
 }
 
-/**
- * Permite ajustar o sobreescribir etiquetas/fechas por periodo desde configuración o API
- * sin modificar el código fuente ni fijar un año de forma rígida.
- */
 export function configureAcademicPeriodOverrides(
   overrides: Record<number, AcademicPeriodOverride>,
   persist = false,
@@ -180,105 +220,67 @@ export function encodePeriodoId(year: number, term: AcademicTerm): number {
   return year * 10 + term
 }
 
+function makeFixedMonthReport(
+  entregaNumero: EntregaNumero,
+  deliveryLabel: string,
+  reportLabel: string,
+  dueYear: number,
+  fixedMonth: number,
+  options?: { finalReportNote?: string; coordinatorOnly?: boolean },
+): AcademicReportWindow {
+  const fixedMonthLabel = MONTH_LABELS[fixedMonth] ?? `Mes ${fixedMonth}`
+  const maxDay = getDaysInMonth(dueYear, fixedMonth)
+  return {
+    entregaNumero,
+    deliveryLabel,
+    reportLabel,
+    fixedMonth,
+    fixedMonthLabel,
+    dueYear,
+    maxDay,
+    bimesterLabel: `${fixedMonthLabel} ${dueYear}`,
+    elaborationWindowLabel: `Mes fijo de entrega: ${fixedMonthLabel} ${dueYear} (día asignado por coordinación, 1–${maxDay})`,
+    finalReportNote: options?.finalReportNote,
+    coordinatorOnly: Boolean(options?.coordinatorOnly),
+    months: [fixedMonth],
+    defaultMonth: fixedMonth,
+    startDate: startOfMonthDate(dueYear, fixedMonth),
+    endDate: endOfMonthDate(dueYear, fixedMonth),
+  }
+}
+
+/**
+ * Calendario oficial de 5 informes con mes fijo por periodo:
+ * - P1 (Feb–Jun / Ene–Jun): Febrero (1°), Marzo (2°), Abril (3°), Mayo (4° Final tutor), Junio (5° Solo coordinación)
+ * - P2 (Ago–Dic / Jul–Dic): Septiembre (1°), Octubre (2°), Noviembre (3°), Diciembre (4° Final tutor), Enero año+1 (5° Solo coordinación)
+ */
 function buildDefaultReportWindows(year: number, term: AcademicTerm): AcademicReportWindow[] {
   if (term === 1) {
     return [
-      {
-        entregaNumero: 1,
-        deliveryLabel: 'Primera entrega',
-        reportLabel: 'Primer reporte',
-        bimesterLabel: 'Enero – Febrero',
-        elaborationWindowLabel: `Elaboración y entrega: Enero – Febrero ${year}`,
-        months: [1, 2],
-        defaultMonth: 2,
-        startDate: startOfMonthDate(year, 1),
-        endDate: endOfMonthDate(year, 2),
-      },
-      {
-        entregaNumero: 2,
-        deliveryLabel: 'Segunda entrega',
-        reportLabel: 'Segundo reporte',
-        bimesterLabel: 'Marzo – Abril',
-        elaborationWindowLabel: `Elaboración y entrega: Marzo – Abril ${year}`,
-        months: [3, 4],
-        defaultMonth: 4,
-        startDate: startOfMonthDate(year, 3),
-        endDate: endOfMonthDate(year, 4),
-      },
-      {
-        entregaNumero: 3,
-        deliveryLabel: 'Tercera entrega',
-        reportLabel: 'Tercer reporte',
-        bimesterLabel: 'Mayo – Junio',
-        elaborationWindowLabel: `Elaboración y entrega: Mayo – Junio ${year}`,
-        finalReportNote: `En Junio ${year} se elabora también el cuarto reporte / informe final del periodo.`,
-        months: [5, 6],
-        defaultMonth: 6,
-        startDate: startOfMonthDate(year, 5),
-        endDate: endOfMonthDate(year, 6),
-      },
-      {
-        entregaNumero: 4,
-        deliveryLabel: 'Cuarta entrega',
-        reportLabel: 'Cuarto reporte / Informe final',
-        bimesterLabel: 'Junio (Cierre de periodo)',
-        elaborationWindowLabel: `Elaboración y entrega: Junio ${year}`,
-        finalReportNote: `Cierre del periodo Enero – Junio ${year} (elaborado en Junio).`,
-        months: [6],
-        defaultMonth: 6,
-        startDate: startOfMonthDate(year, 6),
-        endDate: endOfMonthDate(year, 6),
-      },
+      makeFixedMonthReport(1, 'Primera entrega', 'Primer informe', year, 2),
+      makeFixedMonthReport(2, 'Segunda entrega', 'Segundo informe', year, 3),
+      makeFixedMonthReport(3, 'Tercera entrega', 'Tercer informe', year, 4),
+      makeFixedMonthReport(4, 'Cuarta entrega', 'Cuarto informe — Informe final', year, 5, {
+        finalReportNote: `Cierre tutorial de tutores en Mayo ${year}.`,
+      }),
+      makeFixedMonthReport(5, 'Quinto informe', 'Informe final coordinación', year, 6, {
+        coordinatorOnly: true,
+        finalReportNote: `Exclusivo de Coordinación en Junio ${year} (no se asigna como entrega de tutor).`,
+      }),
     ]
   }
 
   return [
-    {
-      entregaNumero: 1,
-      deliveryLabel: 'Primera entrega',
-      reportLabel: 'Primer reporte',
-      bimesterLabel: 'Julio – Agosto',
-      elaborationWindowLabel: `Elaboración y entrega: Julio – Agosto ${year}`,
-      months: [7, 8],
-      defaultMonth: 8,
-      startDate: startOfMonthDate(year, 7),
-      endDate: endOfMonthDate(year, 8),
-    },
-    {
-      entregaNumero: 2,
-      deliveryLabel: 'Segunda entrega',
-      reportLabel: 'Segundo reporte',
-      bimesterLabel: 'Septiembre – Octubre',
-      elaborationWindowLabel: `Elaboración y entrega: Septiembre – Octubre ${year}`,
-      months: [9, 10],
-      defaultMonth: 10,
-      startDate: startOfMonthDate(year, 9),
-      endDate: endOfMonthDate(year, 10),
-    },
-    {
-      entregaNumero: 3,
-      deliveryLabel: 'Tercera entrega',
-      reportLabel: 'Tercer reporte',
-      bimesterLabel: 'Noviembre – Diciembre',
-      elaborationWindowLabel: `Elaboración y entrega: Noviembre – Diciembre ${year}`,
-      finalReportNote: `En Diciembre ${year} se elabora también el cuarto reporte / informe final del periodo.`,
-      months: [11, 12],
-      defaultMonth: 12,
-      startDate: startOfMonthDate(year, 11),
-      endDate: endOfMonthDate(year, 12),
-    },
-    {
-      entregaNumero: 4,
-      deliveryLabel: 'Cuarta entrega',
-      reportLabel: 'Cuarto reporte / Informe final',
-      bimesterLabel: 'Diciembre (Cierre de periodo)',
-      elaborationWindowLabel: `Elaboración y entrega: Diciembre ${year}`,
-      finalReportNote: `Cierre del periodo Julio – Diciembre ${year} (elaborado en Diciembre).`,
-      months: [12],
-      defaultMonth: 12,
-      startDate: startOfMonthDate(year, 12),
-      endDate: endOfMonthDate(year, 12),
-    },
+    makeFixedMonthReport(1, 'Primera entrega', 'Primer informe', year, 9),
+    makeFixedMonthReport(2, 'Segunda entrega', 'Segundo informe', year, 10),
+    makeFixedMonthReport(3, 'Tercera entrega', 'Tercer informe', year, 11),
+    makeFixedMonthReport(4, 'Cuarta entrega', 'Cuarto informe — Informe final', year, 12, {
+      finalReportNote: `Cierre tutorial de tutores en Diciembre ${year}.`,
+    }),
+    makeFixedMonthReport(5, 'Quinto informe', 'Informe final coordinación', year + 1, 1, {
+      coordinatorOnly: true,
+      finalReportNote: `Exclusivo de Coordinación en Enero ${year + 1} (no se asigna como entrega de tutor).`,
+    }),
   ]
 }
 
@@ -320,26 +322,48 @@ export function buildAcademicPeriod(
           id,
           year,
           term: 1,
-          label: `Enero - Junio ${year}`,
-          shortLabel: `Ene - Jun ${year}`,
-          code: `EJ${shortYear}`,
+          label: `Febrero - Junio ${year}`,
+          shortLabel: `Feb - Jun ${year}`,
+          adminLabel: `Enero - Junio ${year}`,
+          adminShortLabel: `Ene - Jun ${year}`,
+          preparationMonth: 1,
+          preparationNote: `Enero ${year}: inscripción/reinscripción y preparación docente/tutorial.`,
+          code: `FJ${shortYear}`,
           startDate: startOfMonthDate(year, 1),
           endDate: endOfMonthDate(year, 6),
-          reportingMonths: [1, 2, 3, 4, 5, 6],
-          defaultMonth: 6,
+          studentStartDate: startOfMonthDate(year, 2),
+          studentEndDate: endOfMonthDate(year, 6),
+          reportingMonths: [2, 3, 4, 5, 6],
+          studentMonths: [2, 3, 4, 5, 6],
+          defaultMonth: 5,
+          semesterParity: 'even',
+          semesterParityLabel: 'Semestres pares (2°, 4°, 6°, 8°)',
+          enabledSemesters: [...EVEN_SEMESTERS],
+          disabledSemesters: [...ODD_SEMESTERS],
           reports: buildDefaultReportWindows(year, 1),
         }
       : {
           id,
           year,
           term: 2,
-          label: `Julio - Diciembre ${year}`,
-          shortLabel: `Jul - Dic ${year}`,
-          code: `JD${shortYear}`,
+          label: `Agosto - Diciembre ${year}`,
+          shortLabel: `Ago - Dic ${year}`,
+          adminLabel: `Julio - Diciembre ${year}`,
+          adminShortLabel: `Jul - Dic ${year}`,
+          preparationMonth: 7,
+          preparationNote: `Julio ${year}: inscripción/reinscripción y preparación docente/tutorial.`,
+          code: `AD${shortYear}`,
           startDate: startOfMonthDate(year, 7),
           endDate: endOfMonthDate(year, 12),
-          reportingMonths: [7, 8, 9, 10, 11, 12],
+          studentStartDate: startOfMonthDate(year, 8),
+          studentEndDate: endOfMonthDate(year, 12),
+          reportingMonths: [9, 10, 11, 12, 1],
+          studentMonths: [8, 9, 10, 11, 12],
           defaultMonth: 12,
+          semesterParity: 'odd',
+          semesterParityLabel: 'Semestres impares (1°, 3°, 5°, 7°, 9°)',
+          enabledSemesters: [...ODD_SEMESTERS],
+          disabledSemesters: [...EVEN_SEMESTERS],
           reports: buildDefaultReportWindows(year, 2),
         }
 
@@ -349,22 +373,28 @@ export function buildAcademicPeriod(
     ...base,
     label: override.label ?? base.label,
     shortLabel: override.shortLabel ?? base.shortLabel,
+    adminLabel: override.adminLabel ?? base.adminLabel,
+    adminShortLabel: override.adminShortLabel ?? base.adminShortLabel,
     code: override.code ?? base.code,
     startDate: toDateValue(override.startDate, base.startDate),
     endDate: toDateValue(override.endDate, base.endDate),
+    studentStartDate: toDateValue(override.studentStartDate, base.studentStartDate),
+    studentEndDate: toDateValue(override.studentEndDate, base.studentEndDate),
     reportingMonths: override.reportingMonths?.length
       ? [...override.reportingMonths]
       : base.reportingMonths,
+    studentMonths: override.studentMonths?.length ? [...override.studentMonths] : base.studentMonths,
     defaultMonth: override.defaultMonth ?? base.defaultMonth,
+    enabledSemesters: override.enabledSemesters?.length
+      ? [...override.enabledSemesters]
+      : base.enabledSemesters,
+    disabledSemesters: override.disabledSemesters?.length
+      ? [...override.disabledSemesters]
+      : base.disabledSemesters,
     reports: mergeReportWindows(base.reports, override.reports),
   }
 }
 
-/**
- * Detecta el periodo semestral vigente según la fecha actual del sistema:
- * - Enero a Junio (meses 1..6) -> Primer periodo (Enero - Junio <año>)
- * - Julio a Diciembre (meses 7..12) -> Segundo periodo (Julio - Diciembre <año>)
- */
 export function getCurrentAcademicPeriod(now: Date = new Date()): AcademicPeriodInfo {
   const year = now.getFullYear()
   const month = now.getMonth() + 1
@@ -372,11 +402,6 @@ export function getCurrentAcademicPeriod(now: Date = new Date()): AcademicPeriod
   return buildAcademicPeriod(year, term)
 }
 
-/**
- * Calcula el periodo inmediato siguiente:
- * - Ene-Jun <año> -> Jul-Dic <año>
- * - Jul-Dic <año> -> Ene-Jun <año + 1>
- */
 export function getNextAcademicPeriod(
   period: Pick<AcademicPeriodInfo, 'year' | 'term'>,
 ): AcademicPeriodInfo {
@@ -393,9 +418,6 @@ export function getPreviousAcademicPeriod(
     : buildAcademicPeriod(period.year - 1, 2)
 }
 
-/**
- * Resuelve tanto IDs dinámicos (20261, 20262, 20271...) como IDs legados (1, 2).
- */
 export function resolveAcademicPeriodById(
   periodoId: number | string | undefined | null,
   now: Date = new Date(),
@@ -415,11 +437,60 @@ export function resolveAcademicPeriodById(
   return getCurrentAcademicPeriod(now)
 }
 
+export function getEnabledSemestersForPeriodo(
+  periodoId: number | string | undefined | null,
+): number[] {
+  return resolveAcademicPeriodById(periodoId).enabledSemesters
+}
+
+export function getDisabledSemestersForPeriodo(
+  periodoId: number | string | undefined | null,
+): number[] {
+  return resolveAcademicPeriodById(periodoId).disabledSemesters
+}
+
+export function isSemesterEnabledForPeriodo(
+  periodoId: number | string | undefined | null,
+  semester: number,
+): boolean {
+  return getEnabledSemestersForPeriodo(periodoId).includes(semester)
+}
+
+export function formatSemesterLabel(semester: number): string {
+  const ordinals: Record<number, string> = {
+    1: '1er Semestre',
+    2: '2do Semestre',
+    3: '3er Semestre',
+    4: '4to Semestre',
+    5: '5to Semestre',
+    6: '6to Semestre',
+    7: '7mo Semestre',
+    8: '8vo Semestre',
+    9: '9no Semestre',
+  }
+  return ordinals[semester] ?? `${semester}° Semestre`
+}
+
+export function getSemesterOptionsForPeriodo(
+  periodoId: number | string | undefined | null,
+): { value: string; label: string; semester: number }[] {
+  return getEnabledSemestersForPeriodo(periodoId).map((sem) => ({
+    value: formatSemesterLabel(sem),
+    label: formatSemesterLabel(sem),
+    semester: sem,
+  }))
+}
+
 export function resolveAcademicPeriodReports(
   periodoId: number | string | undefined | null,
   override?: AcademicPeriodOverride,
+  options?: { includeCoordinatorOnly?: boolean },
 ): AcademicReportWindow[] {
-  return resolveAcademicPeriodById(periodoId, new Date(), override).reports
+  const reports = resolveAcademicPeriodById(periodoId, new Date(), override).reports
+  if (options?.includeCoordinatorOnly === false) {
+    return reports.filter((r) => !r.coordinatorOnly)
+  }
+  return reports
 }
 
 export function getReportWindowForEntrega(
@@ -427,7 +498,7 @@ export function getReportWindowForEntrega(
   entregaNumero: EntregaNumero,
   override?: AcademicPeriodOverride,
 ): AcademicReportWindow {
-  const reports = resolveAcademicPeriodReports(periodoId, override)
+  const reports = resolveAcademicPeriodReports(periodoId, override, { includeCoordinatorOnly: true })
   return reports.find((r) => r.entregaNumero === entregaNumero) ?? reports[0]
 }
 
@@ -437,16 +508,19 @@ export function getActiveReportWindow(
 ): AcademicReportWindow {
   const period = periodoId ? resolveAcademicPeriodById(periodoId, now) : getCurrentAcademicPeriod(now)
   const month = now.getMonth() + 1
-  const match = period.reports.find((r) => r.entregaNumero <= 3 && r.months.includes(month))
+  const match = period.reports.find((r) => r.fixedMonth === month)
   return match ?? period.reports[0]
 }
 
 export function getEntregaOptionsForPeriodo(
   periodoId: number | string | undefined | null,
+  options?: { includeCoordinatorOnly?: boolean },
 ): { value: string; label: string }[] {
-  const reports = resolveAcademicPeriodReports(periodoId)
+  const reports = resolveAcademicPeriodReports(periodoId, undefined, {
+    includeCoordinatorOnly: options?.includeCoordinatorOnly ?? true,
+  })
   return [
-    { value: '', label: 'Todas las entregas / reportes' },
+    { value: '', label: 'Todos los informes' },
     ...reports.map((r) => ({
       value: String(r.entregaNumero),
       label: `${r.deliveryLabel} · ${r.reportLabel} (${r.bimesterLabel})`,
@@ -494,9 +568,6 @@ export function getPeriodStatus(
   return { status: 'active', daysRemaining }
 }
 
-/**
- * Opciones para selectores de periodo: anterior (Finalizado), actual (En curso) y próximo.
- */
 export function getAvailableAcademicPeriods(
   now: Date = new Date(),
 ): { id: number; label: string; status: AcademicPeriodStatus }[] {
@@ -505,9 +576,21 @@ export function getAvailableAcademicPeriods(
   const next = getNextAcademicPeriod(current)
 
   return [
-    { id: previous.id, label: `${previous.shortLabel} (Finalizado)`, status: 'finished' },
-    { id: current.id, label: `${current.shortLabel} (En curso)`, status: 'active' },
-    { id: next.id, label: `${next.shortLabel} (Próximo)`, status: 'upcoming' },
+    {
+      id: previous.id,
+      label: `${previous.shortLabel} · ${previous.semesterParity === 'odd' ? 'Impares' : 'Pares'} (Finalizado)`,
+      status: 'finished',
+    },
+    {
+      id: current.id,
+      label: `${current.shortLabel} · ${current.semesterParity === 'odd' ? 'Impares' : 'Pares'} (En curso)`,
+      status: 'active',
+    },
+    {
+      id: next.id,
+      label: `${next.shortLabel} · ${next.semesterParity === 'odd' ? 'Impares' : 'Pares'} (Próximo)`,
+      status: 'upcoming',
+    },
   ]
 }
 
@@ -515,12 +598,16 @@ export function getMonthOptionsForPeriodo(
   periodoId: number | string | undefined | null,
   entregaNumero?: EntregaNumero,
 ): { value: string; label: string }[] {
+  const period = resolveAcademicPeriodById(periodoId)
   const months = getMonthsForEntrega(periodoId, entregaNumero)
   return [
     { value: '', label: 'Todos los meses' },
     ...months.map((m) => ({
       value: String(m),
-      label: MONTH_LABELS[m] ?? `Mes ${m}`,
+      label:
+        m === 1 && period.term === 2
+          ? `${MONTH_LABELS[m]} ${period.year + 1} (5° informe coordinación)`
+          : (MONTH_LABELS[m] ?? `Mes ${m}`),
     })),
   ]
 }
@@ -534,7 +621,7 @@ export function getDefaultMonthLabelForPeriodo(
   if (period.reportingMonths.includes(currentMonth)) {
     return MONTH_LABELS[currentMonth]
   }
-  return MONTH_LABELS[period.defaultMonth] ?? 'Junio'
+  return MONTH_LABELS[period.defaultMonth] ?? 'Mayo'
 }
 
 export function getMonthName(month: number): string {
@@ -545,10 +632,6 @@ export function getShortMonthName(month: number): string {
   return SHORT_MONTH_LABELS[month] ?? `M${month}`
 }
 
-/**
- * Composable reactivo que vigila el cambio automático de periodo/año y reporte activo
- * al cruzar medianoche o al volver a enfocar la pestaña.
- */
 export function useAcademicPeriod() {
   const clock = ref(new Date())
   let timerId: number | undefined

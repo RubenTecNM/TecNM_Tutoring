@@ -4,14 +4,17 @@ El dashboard [`ComplianceView.vue`](../../frontend/src/modules/compliance/views/
 
 ---
 
-## 1. Agrupación y Orden Definitivo de las 4 Entregas
+## 1. Calendario de 5 Informes (Mes Fijo) y Orden por Documento
 
-| Entrega | Reporte | Bimestre (`Ene–Jun` / `Jul–Dic`) | Formatos en orden estricto | Obligatorios / Opcional |
+Cada informe tiene **mes fijo** por periodo (`Feb–Jun` en P1; `Sep–Dic` + `Ene año+1` en P2). El **día exacto de entrega** (`1..maxDay`) lo asigna y edita únicamente el rol de **Coordinación (`Admin`)** por cada documento vía [`CoordinatorDeliverySchedulePanel.vue`](../../frontend/src/modules/compliance/components/CoordinatorDeliverySchedulePanel.vue); el rol **Tutor (`User`)** lo visualiza en **solo lectura** en tarjetas, tablas, [`DeliveryContextBanner.vue`](../../frontend/src/modules/compliance/components/DeliveryContextBanner.vue) y [`FormatDocumentPreview.vue`](../../frontend/src/modules/compliance/components/FormatDocumentPreview.vue).
+
+| Informe | Mes fijo (`P1` / `P2`) | Audiencia | Documentos en orden estricto | Regla |
 | :---: | :--- | :--- | :--- | :---: |
-| **1** | Primer reporte | Enero – Febrero / Julio – Agosto | 1. Plan de Trabajo (`PlanTrabajo`)<br>2. Informe Diagnóstico (`DiagnosticoInicial`)<br>3. Anexo 14 (`Anexo14`)<br>4. Anexo 15 (`Anexo15` — **opcional**)<br>5. Anexo 19-A (`Anexo19AMensual`)<br>6. Lista de asistencia (`SeguimientoMensual`, hoja `lista_asistencia`) | 5 oblig. + 1 opc. |
-| **2** | Segundo reporte | Marzo – Abril / Septiembre – Octubre | 1. Anexo 14 (`Anexo14`)<br>2. Anexo 15 (`Anexo15` — **opcional**)<br>3. Anexo 19-A (`Anexo19AMensual`)<br>4. Índice de reprobación (`SeguimientoMensual`, hoja `seguimiento_ind_reprob`)<br>5. Lista de asistencia (`SeguimientoMensual`, hoja `lista_asistencia`) | 4 oblig. + 1 opc. |
-| **3** | Tercer reporte | Mayo – Junio / Noviembre – Diciembre *(elaboración de informe final en Junio / Diciembre)* | 1. Anexo 14 (`Anexo14`)<br>2. Anexo 15 (`Anexo15` — **opcional**)<br>3. Anexo 19-A (`Anexo19AMensual`)<br>4. Índice de reprobación (`SeguimientoMensual`, hoja `seguimiento_ind_reprob`)<br>5. Lista de asistencia (`SeguimientoMensual`, hoja `lista_asistencia`) | 4 oblig. + 1 opc. |
-| **4** | Cuarto reporte / Informe final | Junio / Diciembre (cierre de periodo) | 1. Características de grupo (`SeguimientoFinal`, hoja `caracteristicas_gpo`)<br>2. Índice de reprobación (`SeguimientoFinal`, hoja `resultados_indice_reprob`)<br>3. Anexo 19 Reporte semestral (`SeguimientoFinal`, hoja `anexo_19_reporte_semestral`)<br>4. Informe final de tutores (`SeguimientoFinal`, hoja `informe_final_tutores`, con evidencia fotográfica) | 4 oblig. |
+| **1** | **Febrero** / **Septiembre** | Tutor | 1. Plan de Trabajo (`PlanTrabajo`)<br>2. Informe Diagnóstico (`DiagnosticoInicial`)<br>3. Anexo 14 (`Anexo14`)<br>4. Anexo 15 (`Anexo15` — **opcional**)<br>5. Anexo 19-A (`Anexo19AMensual`)<br>6. Lista de asistencia (`SeguimientoMensual`, hoja `lista_asistencia`) | 5 oblig. + 1 opc. |
+| **2** | **Marzo** / **Octubre** | Tutor | 1. Anexo 14 (`Anexo14`)<br>2. Anexo 15 (`Anexo15` — **opcional**)<br>3. Anexo 19-A (`Anexo19AMensual`)<br>4. Índice de reprobación (`SeguimientoMensual`, hoja `seguimiento_ind_reprob`)<br>5. Lista de asistencia (`SeguimientoMensual`, hoja `lista_asistencia`) | 4 oblig. + 1 opc. |
+| **3** | **Abril** / **Noviembre** | Tutor | Igual que el 2° informe (Anexo 14, Anexo 15 **opcional**, Anexo 19-A, Índice de reprobación y Lista de asistencia) | 4 oblig. + 1 opc. |
+| **4** | **Mayo** / **Diciembre** | Tutor | 1. Características de grupo (`SeguimientoFinal`, hoja `caracteristicas_gpo`)<br>2. Índice de reprobación (`SeguimientoFinal`, hoja `resultados_indice_reprob`)<br>3. Anexo 19 Reporte semestral (`SeguimientoFinal`, hoja `anexo_19_reporte_semestral`)<br>4. Informe final de tutores (`SeguimientoFinal`, hoja `informe_final_tutores`, con evidencia fotográfica) | 4 oblig. |
+| **5** | **Junio** / **Enero (`año+1`)** | **Solo Coordinación** | 1. Informe final coordinación (`InformeFinalCoordinacion` → `ReporteSemestralCoordinadorView`) | Exclusivo Admin (no asignado a tutores) |
 
 ---
 
@@ -56,8 +59,10 @@ Al guardar borrador o entregar (`saveDeliverableForm`), `deliveryContext` se env
 
 ---
 
-## 5. Supervisión de Coordinación en `ComplianceView.vue` (`Admin`)
+## 5. Supervisión de Coordinación y Consumo del Seed Realista
 
+- **Coordinadores (3):** Matutino, Nocturno y General operan con visibilidad global sobre los 20 tutores y 6 carreras activas, mostrando el banner de periodo escolar vs. laboral, semestres habilitados (`Impares` en Ago–Dic; `Pares` en Feb–Jun) y botón **Reiniciar datos de prueba** (`Admin`).
+- **Aislamiento de tutor (1 carrera · 1 semestre):** cada tutor (`D0001`–`D0020`) recibe en `prefilledData` y en sus vistas dedicadas las materias reales de su retícula y su cohorte activa + alumnos **recursadores** etiquetados `[Recursador X° · Materia]` en `Anexo14View`, `Anexo15View`, `Anexo19AView`, `SeguimientoMensualView` (`lista_asistencia`, `seguimiento_ind_reprob`) y `SeguimientoFinalView`.
 - Filtros por **Periodo semestral**, **Entrega / Reporte (`1..4`)**, **Mes**, **Estado**, **Formato** y búsqueda de docente.
 - **Archivos y Anexos Oficiales de Tutoría:** muestra badges de entregas (`E1`–`E4`), indicador `Opcional` en Anexo 15, conteo de tutores actualizados y panel `Ver detalles` con todos los tutores activos para inspeccionar modificaciones, previsualizar y descargar el formato llenado.
 - **Lista de Docentes Tutores:** muestra pendientes obligatorios y diálogo de detalle con columna `Entrega / Bimestre`.

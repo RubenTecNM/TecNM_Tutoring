@@ -17,7 +17,9 @@ Referencia directa de lo que el frontend consume en `complianceApi.ts`, `metrics
 | `GET` | `/compliance/summary` | `periodoId, entregaNumero?, month?, formatKey?, status?, search?, page, limit` | `PaginatedResponse<DocenteComplianceSummary>` |
 | `GET` | `/compliance/formats/overview` | `periodoId, entregaNumero?` | `FormatComplianceOverview[]` |
 | `GET` | `/compliance/formats/{formatKey}/tutors` | `periodoId, entregaNumero?` | `FormatTutorEntry[]` |
-| `GET` | `/compliance/tasks/{deliverableId}` | `tabKey?` | `DeliverableTask` (incluye `prefilledData`, `formPayload` y `deliveryContext`) |
+| `GET` | `/compliance/schedule/{periodoId}` | — | `DocumentDueDayConfig[]` (mes fijo + `assignedDueDay` por documento en informes `1..5`) |
+| `PUT` | `/compliance/schedule/{periodoId}` | `{ items: [{ entregaNumero, itemKey, assignedDueDay }] }` *(solo rol `Admin`)* | `DocumentDueDayConfig[]` o `403 FORBIDDEN` / `422 VALIDATION_ERROR` |
+| `GET` | `/compliance/tasks/{deliverableId}` | `tabKey?` | `DeliverableTask` (incluye `prefilledData`, `formPayload`, `assignedDueDay`, `dueDateIso` y `deliveryContext`) |
 | `PUT` | `/compliance/tasks/{deliverableId}/form` | `{ tabKey?, formPayload, deliveryContext?, submit }` | `DeliverableTask` actualizado o `409 DELIVERY_LOCKED` |
 | `POST` | `/compliance/tasks/{deliverableId}/form` | `multipart/form-data` (`formPayload` JSON, `tabKey?`, `deliveryContext?`, `submit`, `photoEvidenceFiles[]`) | `DeliverableTask` actualizado o `409 DELIVERY_LOCKED` |
 | `GET` | `/compliance/tasks/{deliverableId}/preview` | `tabKey?, format=pdf\|xlsx` | `TemplatePreviewResult` |
@@ -46,13 +48,21 @@ Referencia directa de lo que el frontend consume en `complianceApi.ts`, `metrics
   "deliveryContext": {
     "entregaNumero": 2,
     "deliveryLabel": "Segunda entrega",
-    "reportLabel": "Segundo reporte",
-    "bimesterLabel": "Septiembre – Octubre",
-    "elaborationWindowLabel": "Elaboración y entrega: Septiembre – Octubre 2026",
+    "reportLabel": "Segundo informe",
+    "bimesterLabel": "Octubre 2026",
+    "elaborationWindowLabel": "Mes fijo de entrega: Octubre 2026 (día asignado por coordinación, 1–31)",
     "periodoId": 20262,
-    "periodLabel": "Julio - Diciembre 2026",
+    "periodLabel": "Agosto - Diciembre 2026",
+    "fixedMonth": 10,
+    "fixedMonthLabel": "Octubre",
+    "dueYear": 2026,
+    "maxDay": 31,
+    "assignedDueDay": 24,
+    "dueDateIso": "2026-10-24",
+    "dueDateLabel": "24 de Octubre de 2026",
+    "coordinatorOnly": false,
     "opcional": true,
-    "optionalNote": "Opcional: solo se proporciona a estudiantes cuando no conocen sus evaluaciones; su omisión no bloquea el cumplimiento de la entrega ni el avance al siguiente bimestre."
+    "optionalNote": "Opcional: solo se proporciona a estudiantes cuando no conocen sus evaluaciones; su omisión no bloquea el cumplimiento de la entrega ni el avance al siguiente informe."
   },
   "status": "Pending",
   "delayDays": 0
@@ -139,7 +149,18 @@ Referencia directa de lo que el frontend consume en `complianceApi.ts`, `metrics
 | `415` | `UNSUPPORTED_MEDIA_TYPE` | Extensión o MIME no permitido |
 | `422` | `VALIDATION_ERROR` | Mensaje de validación y `fieldErrors[]` |
 
-> **Fallback local (solo dev/offline cuando backend retorna `404`/`502`/`503`/`504` o red caída):** persiste en `localStorage` bajo `tecnm_compliance_tasks_v4`, `tecnm_metrics_*`, `tecnm_referrals_mock_v5` y `tecnm_academic_period_overrides_v1`.
+> **Fallback local y modo de datos de prueba (`realisticSeed.ts`):** cuando el endpoint backend aún no existe (`404`/`502`/`503`/`504` o red caída) y `isDemoSeedEnabled() === true`, los servicios cargan el seed realista desde [`frontend/src/shared/mocks/realisticSeed.ts`](../../frontend/src/shared/mocks/realisticSeed.ts) y persisten cambios locales en `localStorage` (`tecnm_compliance_tasks_v4`, `tecnm_metrics_*`, `tecnm_referrals_mock_v5`, `tecnm_academic_period_overrides_v1`).
+>
+> ### Cómo desactivar y purgar datos de prueba en Producción
+> 1. **En compilación / CI:** definir `VITE_ENABLE_DEMO_SEED=false` antes de ejecutar `vite build` (bloquea toda generación de seed local).
+> 2. **En runtime / DevTools:** ejecutar `window.__TECNM_DEMO__.resetDemoSeed({ disableAfterReset: true })` (elimina todas las llaves `DEMO_SEED_STORAGE_KEYS` de `localStorage` y marca `tecnm_demo_seed_disabled = 'true'`).
+> 3. **Reinicio rápido en QA:** botón **Reiniciar datos de prueba** visible para `Admin` en `ComplianceView` y `MetricsView` cuando el modo demo está activo.
+>
+> ### Esquema del Seed Realista
+> - **Coordinadores (`DEMO_COORDINATORS`):** 3 (`C0001` Matutino, `C0002` Nocturno, `C0003` General) con `globalVisibility: true`.
+> - **Carreras (`CAREER_CATALOG`):** 6 activas con retícula completa `1..9` (`IND`, `MEC`, `ELE`, `IGE`, `IER`, `INF`) + 2 preparadas (`MCT` Mecatrónica, `MII` Maestría en Ingeniería Industrial).
+> - **Tutores (`getSeedTutorsForPeriod`):** 20 (`D0001`–`D0020`), asignación 1:1 a una sola carrera y un solo semestre habilitado (`1,3,5,7,9` en Ago–Dic; `2,4,6,8` en Feb–Jun).
+> - **Alumnos (`getSeedDatasetForPeriod`):** 40 en 1.er semestre por carrera, reducción progresiva de 1–5 por semestre, 5–10 en semestres finales, bajas tipificadas (`baja_temporal`, `baja_definitiva`, `cambio_carrera`, `desercion_academica`) y ~10 recursadores por carrera con `semestreBase` preservado y `retakingSubjects[]` en materias previas.
 
 ---
 

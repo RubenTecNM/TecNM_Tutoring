@@ -29,14 +29,25 @@ Guía técnica para frontend, backend (.NET 10) y revisión de entregables del S
 
 ---
 
-## Parametrización Semestral de Periodos y Reportes
+## Parametrización Semestral de Periodos, Ventanas y Semestres Habilitados
 
-Resuelta en [`frontend/src/shared/utils/academicPeriod.ts`](../../frontend/src/shared/utils/academicPeriod.ts) por año y semestre (sin año fijo en código, con soporte de sobreescritura vía `configureAcademicPeriodOverrides`):
+Resuelta en [`frontend/src/shared/utils/academicPeriod.ts`](../../frontend/src/shared/utils/academicPeriod.ts) (sin año fijo en código, con soporte `configureAcademicPeriodOverrides`):
 
-| Semestre | Código ID | 1er reporte (E1) | 2do reporte (E2) | 3er reporte (E3) | 4to reporte / Final (E4) |
+| Periodo escolar (alumno) | Ventana laboral | Mes preparación | Semestres habilitados | Deshabilitados | Calendario fijo de 5 informes (día asignado por Coordinación) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Primer periodo (Enero – Junio)** | `<año>1` | Enero – Febrero | Marzo – Abril | Mayo – Junio *(elaboración de informe final en Junio)* | Junio (cierre de periodo) |
-| **Segundo periodo (Julio – Diciembre)** | `<año>2` | Julio – Agosto | Septiembre – Octubre | Noviembre – Diciembre *(elaboración de informe final en Diciembre)* | Diciembre (cierre de periodo) |
+| **Febrero – Junio** (`<año>1`) | **Enero – Junio** | Enero | **Pares:** `2, 4, 6, 8` | `1, 3, 5, 7, 9` | 1° **Feb** · 2° **Mar** · 3° **Abr** · 4° **May** *(Final tutor)* · 5° **Jun** *(Solo coordinación)* |
+| **Agosto – Diciembre** (`<año>2`) | **Julio – Diciembre** | Julio | **Impares:** `1, 3, 5, 7, 9` | `2, 4, 6, 8` | 1° **Sep** · 2° **Oct** · 3° **Nov** · 4° **Dic** *(Final tutor)* · 5° **Ene año+1** *(Solo coordinación)* |
+
+---
+
+## Modo de Datos de Prueba Realistas (`realisticSeed.ts`)
+
+Aislado en [`frontend/src/shared/mocks/realisticSeed.ts`](../../frontend/src/shared/mocks/realisticSeed.ts):
+- **3 Coordinadores** con visibilidad global (`Coordinador Matutino`, `Coordinador Nocturno`, `Coordinador General`).
+- **6 Carreras con retículas completas (semestres 1–9):** Ingeniería Industrial, Mecánica, Electrónica, Gestión Empresarial, Energías Renovables e Informática (+ estructura extensible preparada para `Ingeniería Mecatrónica` y `Maestría en Ingeniería Industrial`).
+- **20 Tutores** con regla estricta: **1 carrera y 1 semestre habilitado por tutor**.
+- **Matrícula progresiva + recursadores:** 40 alumnos en 1.er semestre por carrera, reducción gradual de 1–5 por semestre (5–10 en semestres finales, nunca 0), bajas tipificadas (`baja_temporal`, `baja_definitiva`, `cambio_carrera`, `desercion_academica`) y ~10 recursadores por carrera inscritos en materias de semestres previos conservando su `semestreBase`.
+- **Desactivación / limpieza para producción:** definir `VITE_ENABLE_DEMO_SEED=false` en build/env, ejecutar `window.__TECNM_DEMO__.resetDemoSeed({ disableAfterReset: true })` en consola o usar el botón **Reiniciar datos de prueba** en Compliance/Metrics (solo `Admin`).
 
 ---
 

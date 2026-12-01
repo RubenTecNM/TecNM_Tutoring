@@ -19,6 +19,7 @@ import {
   getPeriodLabel,
   resolveAcademicPeriodById,
 } from '../../../shared/utils/academicPeriod'
+import { ACTIVE_CAREERS } from '../../../shared/mocks/realisticSeed'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi } from '../api/complianceApi'
@@ -65,15 +66,7 @@ const NORMATIVE_MONTHLY_ACTIVITIES = [
   'Diferentes actividades de acuerdo a las necesidades, sugerencias y propuestas del grupo tutorado y por la Coordinación de Tutorías.',
 ]
 
-const CAREER_OPTIONS = [
-  { value: 'Ingeniería en Sistemas Computacionales', label: 'Ingeniería en Sistemas Computacionales' },
-  { value: 'Ingeniería Industrial', label: 'Ingeniería Industrial' },
-  { value: 'Ingeniería Mecánica', label: 'Ingeniería Mecánica' },
-  { value: 'Ingeniería Electrónica', label: 'Ingeniería Electrónica' },
-  { value: 'Ingeniería en Gestión Empresarial', label: 'Ingeniería en Gestión Empresarial' },
-  { value: 'Ingeniería en Energías Renovables', label: 'Ingeniería en Energías Renovables' },
-  { value: 'Ingeniería Informática', label: 'Ingeniería Informática' },
-]
+const CAREER_OPTIONS = ACTIVE_CAREERS.map((c) => ({ value: c.name, label: c.name }))
 
 const SHIFT_OPTIONS = [
   { value: 'Matutino', label: 'Matutino' },
