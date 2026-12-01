@@ -10,6 +10,10 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
 
     public DbSet<TutoringReferral> Referrals => Set<TutoringReferral>();
 
+    public DbSet<TutoringFailureReport> FailureReports => Set<TutoringFailureReport>();
+
+    public DbSet<TutoringUnitFailureTracking> UnitFailureTracking => Set<TutoringUnitFailureTracking>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         var deliverable = modelBuilder.Entity<TutoringDeliverable>();
@@ -58,6 +62,42 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
         referral.Property(item => item.DeletedBy).HasColumnName("deleted_by");
         referral.Property(item => item.DeletedIp).HasColumnName("deleted_ip");
         referral.Property(item => item.Version).IsRowVersion();
+
+        var report = modelBuilder.Entity<TutoringFailureReport>();
+        report.ToTable("tutoring_failure_reports");
+        report.Property(item => item.Id).HasColumnName("id");
+        report.Property(item => item.PeriodId).HasColumnName("periodo_id");
+        report.Property(item => item.TeacherKey).HasColumnName("docente_clave");
+        report.Property(item => item.SubjectKey).HasColumnName("clave_materia");
+        report.Property(item => item.Group).HasColumnName("grupo");
+        report.Property(item => item.ReportingMonth).HasColumnName("reporting_month");
+        report.Property(item => item.TotalStudents).HasColumnName("total_students");
+        report.Property(item => item.FailedStudents).HasColumnName("failed_students");
+        report.Property(item => item.FailurePercentage).HasColumnName("failure_percentage").HasPrecision(5, 2);
+        report.Property(item => item.FailedUnits).HasColumnName("failed_units");
+        report.Property(item => item.RiskLevel).HasColumnName("risk_level");
+        report.Property(item => item.PreventiveActions).HasColumnName("preventive_actions");
+        report.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
+        report.Property(item => item.CreatedBy).HasColumnName("created_by");
+        report.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        report.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+
+        var tracking = modelBuilder.Entity<TutoringUnitFailureTracking>();
+        tracking.ToTable("tutoring_unit_failure_tracking");
+        tracking.Property(item => item.Id).HasColumnName("id");
+        tracking.Property(item => item.PeriodId).HasColumnName("periodo_id");
+        tracking.Property(item => item.TeacherKey).HasColumnName("docente_clave");
+        tracking.Property(item => item.RowsPayload).HasColumnName("rows_payload").HasColumnType("jsonb");
+        tracking.Property(item => item.Comments).HasColumnName("comments");
+        tracking.Property(item => item.Version).HasColumnName("version");
+        tracking.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
+        tracking.Property(item => item.CreatedBy).HasColumnName("created_by");
+        tracking.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        tracking.Property(item => item.UpdatedAt).HasColumnName("updated_at").ValueGeneratedOnAddOrUpdate();
+        tracking.Property(item => item.UpdatedBy).HasColumnName("updated_by");
+        tracking.Property(item => item.UpdatedIp).HasColumnName("updated_ip");
+        tracking.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        tracking.Property(item => item.RowVersion).IsRowVersion();
 
         var user = modelBuilder.Entity<User>();
 
