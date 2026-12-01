@@ -8,6 +8,7 @@ COPY package.json package-lock.json* pnpm-lock.yaml* ./
 RUN if [ -f pnpm-lock.yaml ]; then pnpm install --frozen-lockfile; else npm install; fi
 
 COPY . .
+ENV VITE_API_BASE_URL=/api
 RUN if [ -f pnpm-lock.yaml ]; then pnpm build; else npm run build; fi
 
 # Etapa 2: Servidor de Producción Nginx 1.26 Stable
