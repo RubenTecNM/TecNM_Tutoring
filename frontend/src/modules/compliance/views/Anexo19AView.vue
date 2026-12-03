@@ -25,7 +25,7 @@ import type {
   DeliverableTask,
   PlanTrabajoSignatureMode,
 } from '../types/compliance'
-import { useDeliverablePreview } from '../deliverablePreview'
+import DeliverablePreviewPane from '../components/DeliverablePreviewPane.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -35,7 +35,6 @@ const task = ref<DeliverableTask | null>(null)
 const isLoading = ref(true)
 const isSaving = ref(false)
 const isReviewing = ref(false)
-const isPreviewing = ref(false)
 const isExporting = ref(false)
 const isDirty = ref(false)
 const errorMessage = ref('')
@@ -43,7 +42,6 @@ const successMessage = ref('')
 
 // Vista previa
 const isPreviewOpen = ref(false)
-const { previewResult, setPreviewResult } = useDeliverablePreview(isPreviewOpen)
 const previewError = ref('')
 
 // Firma canvas opcional
@@ -68,6 +66,10 @@ const REFERRED_AREA_OPTIONS = [
   { value: 'Tutorías', label: 'Tutorías' },
   { value: 'Académico', label: 'Académico' },
   { value: 'Desempeño', label: 'Desempeño' },
+  { value: 'Actividades Deportivas', label: 'Actividades Deportivas' },
+  { value: 'Beca Manutención', label: 'Beca Manutención' },
+  { value: 'Beca Transporte', label: 'Beca Transporte' },
+  { value: 'Beca Alimenticia', label: 'Beca Alimenticia' },
 ]
 
 const SIGNATURE_MODE_OPTIONS: { value: PlanTrabajoSignatureMode; label: string }[] = [
@@ -193,8 +195,17 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
       referredCount: toText(row.referredCount),
       referredArea: toText(row.referredArea),
     }))
+  } else if (isReal && loadedTask.groupStudents?.length) {
+    students.value = loadedTask.groupStudents.map((s, idx) => ({
+      listNumber: idx + 1,
+      studentName: s.fullName,
+      groupTutoringCount: '',
+      individualTutoringCount: '',
+      referredCount: '',
+      referredArea: '',
+    }))
   } else {
-    students.value = buildDefaultRows().map((row) => isPersistedTask(loadedTask.id) ? { ...row, studentName: '' } : row)
+    students.value = buildDefaultRows().map((row) => isReal ? { ...row, studentName: '' } : row)
   }
 
   observations.value = saved.observations ?? ''
@@ -382,19 +393,10 @@ async function handleSignatureImageUpload(event: Event): Promise<void> {
   }
 }
 // Vista previa y exportación .docx
-async function openPreview(): Promise<void> {
-  if (!task.value || isPreviewing.value) return
-  isPreviewOpen.value = true
-  isPreviewing.value = true
+function openPreview(): void {
+  if (!task.value) return
   previewError.value = ''
-
-  try {
-    setPreviewResult(await complianceApi.previewDeliverableTemplate(task.value.id))
-  } catch (error) {
-    previewError.value = normalizeApiError(error).message
-  } finally {
-    isPreviewing.value = false
-  }
+  isPreviewOpen.value = true
 }
 
 async function handleExport(): Promise<void> {
@@ -409,17 +411,7 @@ async function handleExport(): Promise<void> {
   previewError.value = ''
 
   try {
-    const blob = await complianceApi.exportDeliverableTemplate(task.value.id)
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    const { docenteClave, periodoId, reportingMonth } = task.value
-    const month = String(reportingMonth ?? '').padStart(2, '0')
-    link.download = `Anexo19AMensual-${docenteClave}-${periodoId}-${month}.docx`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
+    await complianceApi.downloadDeliverableTemplate(task.value)
     successMessage.value = 'Anexo 19-A exportado desde la plantilla oficial (.docx).'
   } catch (error) {
     const normalized = normalizeApiError(error)
@@ -464,7 +456,7 @@ onMounted(() => {
         <UiButton variant="secondary" @click="goBack">
           ← Volver a Cumplimiento
         </UiButton>
-        <UiButton variant="secondary" :disabled="isLoading || isPreviewing" @click="openPreview">
+        <UiButton variant="secondary" :disabled="isLoading" @click="openPreview">
           Vista previa
         </UiButton>
         <UiButton variant="secondary" :loading="isExporting" :disabled="isLoading" @click="handleExport">
@@ -762,61 +754,54 @@ onMounted(() => {
     </template>
 
     <!-- Diálogo de Vista Previa -->
-    <UiDialog v-model="isPreviewOpen" title="Vista previa: Anexo 19-A — Reporte Mensual del Tutor" class="preview-dialog">
+    <UiDialog v-model="isPreviewOpen" title="Vista previa: Anexo 19-A — Reporte Mensual del Tutor" class="compliance-preview-dialog">
       <div class="dialog-body">
-        <UiAlert v-if="previewError" tone="danger" title="Aviso">
+        <UiAlert v-if="previewError" tone="danger" title="No se pudo descargar">
           <UiText>{{ previewError }}</UiText>
         </UiAlert>
-        <UiAlert v-if="isPreviewing" tone="info" title="Generando vista previa..." />
-
-        <iframe
-          v-else-if="previewResult?.previewUrlOrContent"
-          :src="previewResult.previewUrlOrContent"
-          class="preview-frame"
-          title="Vista previa Anexo 19-A"
-        />
-
-        <div v-else-if="!previewError" class="docx-preview">
-          <div class="docx-header">
-            <h3>ANEXO 19-A · REPORTE MENSUAL DEL TUTOR</h3>
-            <p>{{ instituteName }} · {{ educationalProgram }} · Grupo {{ groupName }} · Hora: {{ scheduleHour }}</p>
-            <p>Tutor: {{ tutorName }} · Fecha: {{ reportDate }} · Entrega: {{ deliveryDate }}</p>
+        <UiAlert v-if="isDirty" tone="warning" title="Cambios sin guardar">
+          <UiText>La vista previa muestra la captura actual. La exportación usa la última versión guardada.</UiText>
+        </UiAlert>
+        <DeliverablePreviewPane v-if="task" :task="task">
+          <div class="docx-preview" tabindex="0" role="region" aria-label="Contenido del documento">
+            <div class="docx-header">
+              <h3>ANEXO 19-A · REPORTE MENSUAL DEL TUTOR</h3>
+              <p>{{ instituteName }} · {{ educationalProgram }} · Grupo {{ groupName }} · Hora: {{ scheduleHour }}</p>
+              <p>Tutor: {{ tutorName }} · Fecha: {{ reportDate }} · Entrega: {{ deliveryDate }}</p>
+            </div>
+            <table class="docx-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Lista de estudiantes</th>
+                  <th>Grupal</th>
+                  <th>Individual</th>
+                  <th>Canalizados</th>
+                  <th>Área canalizada</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in students.filter((s) => toText(s.studentName) || parseCount(s.groupTutoringCount) || parseCount(s.individualTutoringCount) || parseCount(s.referredCount))" :key="`p-${row.listNumber}`">
+                  <td>{{ row.listNumber }}</td>
+                  <td>{{ row.studentName || '—' }}</td>
+                  <td>{{ row.groupTutoringCount || '0' }}</td>
+                  <td>{{ row.individualTutoringCount || '0' }}</td>
+                  <td>{{ row.referredCount || '0' }}</td>
+                  <td>{{ row.referredArea || '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p><strong>Observaciones:</strong> {{ observations || '—' }}</p>
+            <div class="docx-signs">
+              <div><strong>Tutor:</strong> {{ tutorName }}</div>
+              <div><strong>Coordinador de Tutoría:</strong> {{ coordinatorName }}</div>
+              <div><strong>Jefe de Departamento:</strong> {{ departmentHeadName }}</div>
+            </div>
           </div>
-          <table class="docx-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Lista de estudiantes</th>
-                <th>Grupal</th>
-                <th>Individual</th>
-                <th>Canalizados</th>
-                <th>Área canalizada</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in students.filter((s) => toText(s.studentName) || parseCount(s.groupTutoringCount) || parseCount(s.individualTutoringCount) || parseCount(s.referredCount))" :key="`p-${row.listNumber}`">
-                <td>{{ row.listNumber }}</td>
-                <td>{{ row.studentName || '—' }}</td>
-                <td>{{ row.groupTutoringCount || '0' }}</td>
-                <td>{{ row.individualTutoringCount || '0' }}</td>
-                <td>{{ row.referredCount || '0' }}</td>
-                <td>{{ row.referredArea || '—' }}</td>
-              </tr>
-            </tbody>
-          </table>
-          <p><strong>Observaciones:</strong> {{ observations || '—' }}</p>
-          <div class="docx-signs">
-            <div><strong>Tutor:</strong> {{ tutorName }}</div>
-            <div><strong>Coordinador de Tutoría:</strong> {{ coordinatorName }}</div>
-            <div><strong>Jefe de Departamento:</strong> {{ departmentHeadName }}</div>
-          </div>
-        </div>
-
+        </DeliverablePreviewPane>
         <div class="dialog-actions">
           <UiButton variant="secondary" @click="isPreviewOpen = false">Cerrar</UiButton>
-          <UiButton variant="primary" :loading="isExporting" @click="handleExport">
-            Exportar .docx
-          </UiButton>
+          <UiButton variant="primary" :loading="isExporting" @click="handleExport">Exportar .docx</UiButton>
         </div>
       </div>
     </UiDialog>
@@ -1021,9 +1006,6 @@ onMounted(() => {
   cursor: pointer;
 }
 
-.preview-dialog {
-  max-width: 880px;
-}
 
 .dialog-body {
   display: flex;
@@ -1031,12 +1013,6 @@ onMounted(() => {
   gap: 1rem;
 }
 
-.preview-frame {
-  width: 100%;
-  height: 460px;
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 6px;
-}
 
 .docx-preview {
   padding: 1rem;
@@ -1044,7 +1020,7 @@ onMounted(() => {
   color: #0f172a;
   border: 1px solid var(--color-border, #e2e8f0);
   border-radius: 8px;
-  max-height: 480px;
+  max-height: min(30rem, 62dvh);
   overflow: auto;
   font-size: 0.78rem;
 }

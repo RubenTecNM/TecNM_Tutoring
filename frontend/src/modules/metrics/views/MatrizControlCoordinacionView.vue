@@ -1,5 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import {
+  academicMonthLabel,
+  academicPeriodErrorMessage,
+  getAcademicPeriods,
+  selectAcademicPeriod,
+  type AcademicPeriod,
+} from '../../../shared/api/academicPeriods'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {
   UiAlert,
@@ -7,19 +14,17 @@ import {
   UiBasePage,
   UiButton,
   UiCard,
-  UiDialog,
   UiField,
   UiText,
 } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
-import type { PreviewFormat } from '../../compliance/types/compliance'
 import { metricsApi } from '../api/metricsApi'
+import CoordinatorWorkbookPreview from '../components/CoordinatorWorkbookPreview.vue'
 import type {
   CoordinatorSheetKey,
   CoordinatorWorkbook,
-  WorkbookPreviewResult,
 } from '../types/metrics'
 
 type MatrizTabKey = 'actividades' | 'asesores' | 'primero_y_tercero' | 'quinto_y_septimo'
@@ -65,6 +70,7 @@ interface SemestreControlRow {
   tutorName: string
   career: string
   semester: string
+  groupName?: string
   shift: 'Matutino' | 'Nocturno'
   totalStudents: string
   planTrabajo: DeliveryMark
@@ -105,33 +111,29 @@ const markTabCompleted = ref(false)
 
 const isLoading = ref(true)
 const isSaving = ref(false)
-const isPreviewing = ref(false)
 const isExporting = ref(false)
 const isTabDirty = ref(false)
+let editRevision = 0
 const errorMessage = ref('')
 const successMessage = ref('')
 
 // Vista previa
 const isPreviewOpen = ref(false)
-const previewFormat = ref<PreviewFormat>('pdf')
-const previewResult = ref<WorkbookPreviewResult | null>(null)
-const previewError = ref('')
 
-const periodoId = computed(() => {
-  const raw = Number(route.params.periodoId ?? route.query.periodoId ?? 1)
-  return raw === 2 ? 2 : 1
-})
+const periodoId = ref<number | undefined>()
+const reportMonths = ref<AcademicPeriod['reportMonths']>([])
 
 // Encabezado compartido
-const header = ref({
+let defaultHeader = {
   campus: 'TecNM Campus Monclova',
   coordinatorName: '',
-  periodLabel: 'Enero - Junio 2026',
-  reviewMonth: 'Mayo 2026',
-})
+  periodLabel: '',
+  reviewMonth: '',
+}
+const header = ref({ ...defaultHeader })
 
 // Datos iniciales por pestaña (basados en tutores a-d 2026.xlsx)
-const actividadesRows = ref<ActividadRow[]>([
+const actividadesDefaults: ActividadRow[] = [
   {
     no: 1,
     tutorName: 'ARANDA ALARCON GRACIELA',
@@ -188,9 +190,10 @@ const actividadesRows = ref<ActividadRow[]>([
     studentsCompleted: '0',
     muralesTapitas: true,
   },
-])
+]
+const actividadesRows = ref<ActividadRow[]>([])
 
-const asesoresRows = ref<AsesorRow[]>([
+const asesoresDefaults: AsesorRow[] = [
   {
     no: 1,
     teacherName: 'ARANDA ALARCON GRACIELA',
@@ -230,9 +233,10 @@ const asesoresRows = ref<AsesorRow[]>([
     may: false,
     jun: false,
   },
-])
+]
+const asesoresRows = ref<AsesorRow[]>([])
 
-const primeroTerceroRows = ref<SemestreControlRow[]>([
+const primeroTerceroDefaults: SemestreControlRow[] = [
   {
     no: 1,
     tutorName: 'ARANDA ALARCON GRACIELA',
@@ -296,9 +300,10 @@ const primeroTerceroRows = ref<SemestreControlRow[]>([
     r3: false,
     r4: false,
   },
-])
+]
+const primeroTerceroRows = ref<SemestreControlRow[]>([])
 
-const quintoSeptimoRows = ref<SemestreControlRow[]>([
+const quintoSeptimoDefaults: SemestreControlRow[] = [
   {
     no: 1,
     tutorName: 'JASSO IBARRA SANDRA LILIA',
@@ -362,12 +367,23 @@ const quintoSeptimoRows = ref<SemestreControlRow[]>([
     r3: false,
     r4: false,
   },
-])
+]
+const quintoSeptimoRows = ref<SemestreControlRow[]>([])
 
 const tabNotes = ref('')
 
-const isReadOnly = computed(() => workbook.value?.status === 'Finalized')
-const activeTabMeta = computed(() => TABS.find((t) => t.tabKey === activeTabKey.value) ?? TABS[0])
+const isReadOnly = computed(() => !workbook.value || currentUser.value?.role !== 'Admin' || workbook.value.status === 'Finalized')
+const displayTabs = computed(() => TABS.map(tab => {
+  const savedTab = workbook.value?.tabs.find(item => item.tabKey === tab.tabKey)
+  return savedTab ? { ...tab, label: savedTab.label, excelSheetName: savedTab.excelSheetName } : tab
+}))
+const activeTabMeta = computed(() => displayTabs.value.find(tab => tab.tabKey === activeTabKey.value) ?? displayTabs.value[0])
+const periodIsOdd = computed(() => workbook.value?.tabs[0]?.prefilledData.semestre_paridad === 'odd'
+  || reportMonths.value[0]?.slice(5, 7) === '09')
+const monthHeadings = computed(() => Array.from({ length: 5 }, (_, index) => {
+  const date = reportMonths.value[index]
+  return date ? academicMonthLabel(Number(date.slice(5, 7))) : `Informe ${index + 1}`
+}))
 const activeWorkbookTab = computed(() =>
   workbook.value?.tabs.find((t) => t.tabKey === activeTabKey.value),
 )
@@ -391,6 +407,7 @@ function isHighPercent(raw: string | number | null | undefined): boolean {
 }
 
 function markDirty(): void {
+  editRevision++
   isTabDirty.value = true
 }
 
@@ -438,13 +455,15 @@ function addAsesorRow(): void {
 
 function addSemestreRow(): void {
   if (isReadOnly.value) return
-  const target =
-    activeTabKey.value === 'primero_y_tercero' ? primeroTerceroRows.value : quintoSeptimoRows.value
+  const firstGroup = activeTabKey.value === 'primero_y_tercero'
+  const target = firstGroup ? primeroTerceroRows.value : quintoSeptimoRows.value
+  const firstSemester = firstGroup ? 1 : 5
   target.push({
     no: target.length + 1,
     tutorName: '',
     career: '',
-    semester: activeTabKey.value === 'primero_y_tercero' ? '1' : '5',
+    semester: String(firstSemester + (periodIsOdd.value ? 0 : 1)),
+    groupName: '',
     shift: 'Matutino',
     totalStudents: '0',
     planTrabajo: '',
@@ -467,7 +486,7 @@ function addSemestreRow(): void {
 function getTabPayload(tabKey: MatrizTabKey): Record<string, unknown> {
   const base = {
     sheetKey: tabKey,
-    excelSheetName: TABS.find((t) => t.tabKey === tabKey)?.excelSheetName ?? tabKey,
+    excelSheetName: displayTabs.value.find(tab => tab.tabKey === tabKey)?.excelSheetName ?? tabKey,
     header: { ...header.value },
     summaryNotes: toText(tabNotes.value),
   }
@@ -488,17 +507,25 @@ function hydrateTab(wb: CoordinatorWorkbook, tabKey: MatrizTabKey): void {
   const tab = wb.tabs.find((t) => t.tabKey === tabKey)
   const saved = (tab?.tabPayload ?? {}) as Record<string, unknown>
 
-  if (saved.header && typeof saved.header === 'object') {
-    header.value = { ...header.value, ...(saved.header as typeof header.value) }
-  }
+  const savedHeader = saved.header && typeof saved.header === 'object' ? saved.header : {}
+  header.value = { ...defaultHeader, ...savedHeader }
   tabNotes.value = toText(saved.summaryNotes as string)
   markTabCompleted.value = Boolean(tab?.isCompleted)
 
-  if (Array.isArray(saved.rows) && saved.rows.length > 0) {
-    if (tabKey === 'actividades') actividadesRows.value = saved.rows as ActividadRow[]
-    else if (tabKey === 'asesores') asesoresRows.value = saved.rows as AsesorRow[]
-    else if (tabKey === 'primero_y_tercero') primeroTerceroRows.value = saved.rows as SemestreControlRow[]
-    else if (tabKey === 'quinto_y_septimo') quintoSeptimoRows.value = saved.rows as SemestreControlRow[]
+  const rows = Array.isArray(saved.rows) ? saved.rows : null
+  switch (tabKey) {
+    case 'actividades':
+      actividadesRows.value = (rows ?? actividadesDefaults).map(row => ({ ...row }))
+      break
+    case 'asesores':
+      asesoresRows.value = (rows ?? asesoresDefaults).map(row => ({ ...row }))
+      break
+    case 'primero_y_tercero':
+      primeroTerceroRows.value = (rows ?? primeroTerceroDefaults).map(row => ({ ...row }))
+      break
+    case 'quinto_y_septimo':
+      quintoSeptimoRows.value = (rows ?? quintoSeptimoDefaults).map(row => ({ ...row }))
+      break
   }
 
   isTabDirty.value = false
@@ -509,26 +536,30 @@ async function loadWorkbook(): Promise<void> {
   errorMessage.value = ''
 
   try {
+    const routePeriod = route.params.periodoId || route.query.periodoId
+    const period = selectAcademicPeriod(await getAcademicPeriods(), routePeriod ? Number(routePeriod) : undefined)
+    periodoId.value = period.id
+    reportMonths.value = period.reportMonths
     currentUser.value = await me()
     const loaded = await metricsApi.getCoordinatorWorkbook(
       'MatrizControlCoordinacion',
-      periodoId.value,
+      period.id,
     )
     workbook.value = loaded
     const pre = (loaded.tabs[0]?.prefilledData ?? {}) as Record<string, unknown>
-    header.value = {
+    const reviewDate = period.reportMonths.find(date => ['05', '11'].includes(date.slice(5, 7)))
+    const reviewLabel = reviewDate
+      ? `${academicMonthLabel(Number(reviewDate.slice(5, 7)))} ${reviewDate.slice(0, 4)}`
+      : ''
+    defaultHeader = {
       campus: String(pre.plantel ?? 'TecNM Campus Monclova'),
       coordinatorName: String(pre.coordinador ?? currentUser.value?.name ?? 'Coordinación de Tutorías'),
-      periodLabel: String(
-        pre.periodo ?? (periodoId.value === 2 ? 'Agosto - Diciembre 2026' : 'Enero - Junio 2026'),
-      ),
-      reviewMonth: String(
-        pre.mes_revision ?? (periodoId.value === 2 ? 'Noviembre 2026' : 'Mayo 2026'),
-      ),
+      periodLabel: String(pre.periodo ?? period.label),
+      reviewMonth: String(pre.mes_revision ?? reviewLabel),
     }
     hydrateTab(loaded, activeTabKey.value)
   } catch (error) {
-    errorMessage.value = normalizeApiError(error).message
+    errorMessage.value = academicPeriodErrorMessage(error)
   } finally {
     isLoading.value = false
   }
@@ -607,6 +638,7 @@ async function handleSaveTab(): Promise<void> {
     return
   }
 
+  const savedRevision = editRevision
   isSaving.value = true
   errorMessage.value = ''
   successMessage.value = ''
@@ -619,7 +651,7 @@ async function handleSaveTab(): Promise<void> {
       tabPayload: getTabPayload(activeTabKey.value),
     })
     workbook.value = updated
-    isTabDirty.value = false
+    if (editRevision === savedRevision) isTabDirty.value = false
     successMessage.value = `Pestaña "${activeTabMeta.value.label}" guardada correctamente.`
   } catch (error) {
     errorMessage.value = normalizeApiError(error).message
@@ -628,70 +660,23 @@ async function handleSaveTab(): Promise<void> {
   }
 }
 
-async function openPreview(): Promise<void> {
-  if (!workbook.value || isPreviewing.value) return
-  isPreviewOpen.value = true
-  await fetchPreview()
-}
-
-async function fetchPreview(): Promise<void> {
-  if (!workbook.value || isPreviewing.value) return
-  isPreviewing.value = true
-  previewError.value = ''
-  try {
-    previewResult.value = await metricsApi.previewWorkbook(
-      workbook.value.id,
-      activeTabKey.value as CoordinatorSheetKey,
-      previewFormat.value,
-    )
-  } catch (error) {
-    previewError.value = normalizeApiError(error).message
-  } finally {
-    isPreviewing.value = false
-  }
-}
-
-async function switchPreviewFormat(fmt: PreviewFormat): Promise<void> {
-  if (previewFormat.value === fmt || isPreviewing.value) return
-  previewFormat.value = fmt
-  await fetchPreview()
-}
-
 async function handleExport(): Promise<void> {
   if (!workbook.value || isExporting.value) return
   isExporting.value = true
   errorMessage.value = ''
-  previewError.value = ''
 
   try {
-    const blob = await metricsApi.exportWorkbook(
-      workbook.value.id,
-      activeTabKey.value as CoordinatorSheetKey,
-    )
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = workbook.value.templateFileName || 'tutores a-d 2026.xlsx'
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
-    successMessage.value = 'Libro exportado desde plantilla oficial (tutores a-d 2026.xlsx).'
+    await metricsApi.exportWorkbook(workbook.value.id, activeTabKey.value)
+    successMessage.value = 'Se descargó la pestaña en Excel con los datos guardados.'
   } catch (error) {
-    const normalized = normalizeApiError(error)
-    const msg =
-      normalized.status === 404 || normalized.status === 0
-        ? 'El servicio de exportación .xlsx en backend aún no está activo.'
-        : normalized.message
-    if (isPreviewOpen.value) previewError.value = msg
-    else errorMessage.value = msg
+    errorMessage.value = normalizeApiError(error).message
   } finally {
     isExporting.value = false
   }
 }
 
 function goBack(): void {
-  void router.push({ name: 'metrics-dashboard' })
+  void router.push({ name: 'metrics-dashboard', query: { periodoId: periodoId.value } })
 }
 
 onBeforeRouteLeave(() => {
@@ -708,15 +693,15 @@ onMounted(() => {
   <UiBasePage
     fluid
     title="Matriz de Control de Coordinación (4 Hojas)"
-    description="Plantilla oficial: tutores a-d 2026.xlsx · Persistencia independiente por hoja conservando celdas combinadas, estilos y fórmulas."
+    description="Captura y guarda la información de cada hoja para el periodo seleccionado."
   >
     <template #actions>
       <div class="top-actions">
         <UiButton variant="secondary" @click="goBack">← Volver a Métricas</UiButton>
-        <UiButton variant="secondary" :disabled="isLoading || isPreviewing" @click="openPreview">
+        <UiButton variant="secondary" :disabled="isLoading || !workbook" @click="isPreviewOpen = true">
           Vista previa
         </UiButton>
-        <UiButton variant="secondary" :loading="isExporting" :disabled="isLoading" @click="handleExport">
+        <UiButton variant="secondary" :loading="isExporting" :disabled="isLoading || !workbook" @click="handleExport">
           Exportar .xlsx
         </UiButton>
         <UiButton
@@ -770,7 +755,7 @@ onMounted(() => {
         >
           <div class="sheet-tabs" role="tablist" aria-label="Hojas de tutores a-d 2026.xlsx">
             <button
-              v-for="tab in TABS"
+              v-for="tab in displayTabs"
               :key="tab.tabKey"
               type="button"
               role="tab"
@@ -842,11 +827,7 @@ onMounted(() => {
                     <th>Carrera</th>
                     <th class="col-num-cell">Horas</th>
                     <th class="col-check">Plan Trab.</th>
-                    <th class="col-check">Feb</th>
-                    <th class="col-check">Mar</th>
-                    <th class="col-check">Abr</th>
-                    <th class="col-check">May</th>
-                    <th class="col-check">Jun</th>
+                    <th v-for="month in monthHeadings" :key="month" class="col-check">{{ month }}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -881,14 +862,12 @@ onMounted(() => {
                     <th>Docente Tutor</th>
                     <th>Carrera</th>
                     <th class="col-sm">Sem.</th>
+                    <th>Grupo</th>
                     <th>Turno</th>
                     <th class="col-num-cell">Alumnos</th>
                     <th class="col-mark">Plan</th>
                     <th class="col-mark">Diag.</th>
-                    <th class="col-mark">Feb</th>
-                    <th class="col-mark">Mar</th>
-                    <th class="col-mark">Abr</th>
-                    <th class="col-mark">May</th>
+                    <th v-for="month in monthHeadings.slice(0, 4)" :key="month" class="col-mark">{{ month }}</th>
                     <th class="col-mark">Final</th>
                     <th class="col-mark">Eval.</th>
                     <th class="col-num-cell">% R</th>
@@ -904,6 +883,11 @@ onMounted(() => {
                     <td><input :value="row.tutorName" type="text" class="cell-input min-name" :disabled="isReadOnly" @input="updateStringField(row, 'tutorName', $event)" /></td>
                     <td><input :value="row.career" type="text" class="cell-input" :disabled="isReadOnly" @input="updateStringField(row, 'career', $event)" /></td>
                     <td class="col-sm"><input :value="row.semester" type="text" class="num-input" :disabled="isReadOnly" @input="updateStringField(row, 'semester', $event)" /></td>
+                    <td>
+                      <input :value="row.groupName ?? ''" type="text" class="cell-input" maxlength="16"
+                        :aria-label="`Grupo de la fila ${row.no}`" placeholder="Ej. 2A" :disabled="isReadOnly"
+                        @input="updateStringField(row, 'groupName', $event)" />
+                    </td>
                     <td>
                       <select :value="row.shift" class="cell-input" :disabled="isReadOnly" @change="updateStringField(row, 'shift', $event)">
                         <option value="Matutino">Matutino</option>
@@ -944,6 +928,7 @@ onMounted(() => {
             <UiButton v-if="!isReadOnly" variant="secondary" class="btn-sm" @click="addSemestreRow">
               + Agregar docente tutor
             </UiButton>
+            <UiText variant="caption">Al guardar, las filas con docente, carrera, semestre y grupo se registran en el padrón.</UiText>
           </div>
 
           <div class="tab-footer">
@@ -973,25 +958,14 @@ onMounted(() => {
       </div>
     </template>
 
-    <!-- Diálogo de Vista Previa (PDF / XLSX) -->
-    <UiDialog v-model="isPreviewOpen" :title="`Vista previa: ${activeTabMeta.label}`" class="preview-dialog">
-      <div class="dialog-body">
-        <div class="preview-toolbar">
-          <div class="format-switch">
-            <UiButton :variant="previewFormat === 'pdf' ? 'primary' : 'secondary'" class="btn-sm" @click="switchPreviewFormat('pdf')">Vista PDF</UiButton>
-            <UiButton :variant="previewFormat === 'xlsx' ? 'primary' : 'secondary'" class="btn-sm" @click="switchPreviewFormat('xlsx')">Vista XLSX</UiButton>
-          </div>
-          <UiButton variant="primary" class="btn-sm" :loading="isExporting" @click="handleExport">Exportar .xlsx</UiButton>
-        </div>
-        <UiAlert v-if="previewError" tone="danger" title="Aviso"><UiText>{{ previewError }}</UiText></UiAlert>
-        <UiAlert v-if="isPreviewing" tone="info" title="Generando vista previa..." />
-        <iframe v-else-if="previewResult?.previewUrlOrContent" :src="previewResult.previewUrlOrContent" class="preview-frame" title="Vista previa coordinación" />
-        <pre v-else class="payload-preview">{{ JSON.stringify(getTabPayload(activeTabKey), null, 2) }}</pre>
-        <div class="dialog-actions">
-          <UiButton variant="secondary" @click="isPreviewOpen = false">Cerrar</UiButton>
-        </div>
-      </div>
-    </UiDialog>
+    <CoordinatorWorkbookPreview
+      v-if="workbook"
+      v-model="isPreviewOpen"
+      :workbook="workbook"
+      :tab-key="activeTabKey"
+      :label="activeTabMeta.label"
+      :has-unsaved-changes="isTabDirty"
+    />
   </UiBasePage>
 </template>
 
@@ -1027,11 +1001,6 @@ onMounted(() => {
 .field-label { font-size: 0.82rem; font-weight: 600; color: var(--color-text-primary, #0f172a); }
 .footer-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; }
 .confirm-checkbox { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; cursor: pointer; }
-.preview-dialog { max-width: 860px; }
-.dialog-body { display: flex; flex-direction: column; gap: 1rem; }
-.preview-toolbar, .format-switch, .dialog-actions { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-.dialog-actions { justify-content: flex-end; }
-.preview-frame { width: 100%; height: 460px; border: 1px solid var(--color-border, #e2e8f0); border-radius: 6px; }
-.payload-preview { margin: 0; padding: 0.75rem; max-height: 360px; overflow: auto; font-size: 0.76rem; background: var(--color-bg-light, #f8fafc); border: 1px solid var(--color-border, #e2e8f0); border-radius: 6px; }
+
 .btn-sm { padding: 0.3rem 0.7rem; font-size: 0.8125rem; width: fit-content; }
 </style>

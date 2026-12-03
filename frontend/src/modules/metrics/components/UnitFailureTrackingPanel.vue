@@ -3,6 +3,7 @@ import { computed, ref, useId, watch } from 'vue'
 import { UiAlert, UiBadge, UiButton, UiCard, UiText } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
 import { metricsApi } from '../api/metricsApi'
+import UnitFailureChart from './UnitFailureChart.vue'
 import type { UnitFailureTrackingPayload } from '../types/metrics'
 
 const UNIT_HEADERS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'] as const
@@ -233,6 +234,8 @@ watch(() => props.periodoId, loadTracking, { immediate: true })
       </UiAlert>
       <UiAlert v-if="isLoading" tone="info" title="Consultando seguimiento..." />
       <UiText v-else-if="tracking && !rows.length">Todavía no hay materias capturadas para este periodo.</UiText>
+
+      <UnitFailureChart v-if="tracking?.rows.length" :rows="tracking.rows" :unit-labels="UNIT_HEADERS" />
 
       <div v-if="rows.length" class="table-wrap">
         <table class="data-table" aria-label="Seguimiento por unidad">

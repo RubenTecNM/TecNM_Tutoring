@@ -2,25 +2,29 @@
 import { computed, ref, watch } from 'vue'
 import { UiAlert, UiBadge, UiButton, UiCard, UiField, UiTable, UiText } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
-import { complianceApi } from '../api/complianceApi'
+import { complianceApi, getFormatTabs } from '../api/complianceApi'
 import DeliverableStatusBadge from './DeliverableStatusBadge.vue'
 import type { FormatComplianceOverview, FormatKey, FormatTaskAction, FormatTutorEntry } from '../types/compliance'
 
-const props = defineProps<{ periodoId: number; busy: boolean }>()
-const emit = defineEmits<{ taskAction: [action: FormatTaskAction, taskId: string] }>()
+const props = defineProps<{ periodoId: number; busy: boolean; refreshVersion: number }>()
+const emit = defineEmits<{ taskAction: [action: FormatTaskAction, taskId: string, tabKey?: string] }>()
 interface TutorRow extends FormatTutorEntry {
   id: string
   status: 'OnTime' | 'Late' | 'Pending' | 'Unassigned'
+  effectiveHasUpdates: boolean
+  workbookSummary?: string
   delayDays?: number
   actions?: string
 }
 
 const report = ref('1')
 const formatKey = ref('')
+const selectedTab = ref('')
 const formats = ref<FormatComplianceOverview[]>([])
 const tutors = ref<FormatTutorEntry[]>([])
 const search = ref('')
 const status = ref('')
+const updates = ref('')
 const isLoadingFormats = ref(false)
 const isLoadingTutors = ref(false)
 const reviewingTask = ref('')
@@ -35,43 +39,113 @@ const statusOptions = [
   { value: 'Pending', label: 'Pendiente' },
   { value: 'Unassigned', label: 'Sin asignar' },
 ]
+const updateOptions = [
+  { value: '', label: 'Todas las capturas' },
+  { value: 'updated', label: 'Con actualizaciones' },
+  { value: 'unchanged', label: 'Sin cambios' },
+]
+const updateFormatter = new Intl.DateTimeFormat('es-MX', {
+  dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Monterrey',
+})
 const columns: { key: keyof TutorRow; label: string }[] = [
   { key: 'docenteName', label: 'Docente' },
   { key: 'status', label: 'Estado' },
+  { key: 'hasUpdates', label: 'Captura / Última actualización' },
   { key: 'delayDays', label: 'Días de retraso' },
   { key: 'actions', label: 'Acciones' },
 ]
 const selectedFormat = computed(() => formats.value.find(format => format.formatKey === formatKey.value))
+const tabOptions = computed(() => selectedFormat.value?.scheduledTabs?.map(tab => ({
+  value: tab.tabKey,
+  label: tab.label,
+})) ?? [])
+watch(tabOptions, options => {
+  if (!options.some(option => option.value === selectedTab.value))
+    selectedTab.value = options[0]?.value ?? ''
+})
 const formatOptions = computed(() => formats.value.map(format => ({
   value: format.formatKey,
   label: format.optional ? `${format.title} (opcional)` : format.title,
 })))
+
+function tutorHasUpdatesForSelection(tutor: FormatTutorEntry): boolean {
+  if (!tutor.task) return false
+  if (tutor.task.status === 'OnTime' || tutor.task.status === 'Late') return true
+  if (selectedTab.value && Array.isArray(tutor.updatedTabKeys)) {
+    return tutor.updatedTabKeys.includes(selectedTab.value)
+  }
+  return tutor.hasUpdates
+}
+
+const activeUpdatedCount = computed(() => {
+  if (!selectedFormat.value) return 0
+  if (!tutors.value.length && !isLoadingTutors.value) return selectedFormat.value.updatedCount
+  if (!selectedTab.value) return selectedFormat.value.updatedCount
+  return tutors.value.filter(tutorHasUpdatesForSelection).length
+})
+
+const activeUnchangedCount = computed(() => {
+  if (!selectedFormat.value) return 0
+  return Math.max(0, selectedFormat.value.totalTutors - activeUpdatedCount.value)
+})
+
+const activeLatestUpdateAt = computed<string | null>(() => {
+  if (!selectedFormat.value) return null
+  if (!selectedTab.value || !tutors.value.length) return selectedFormat.value.latestUpdateAt
+  const dates = tutors.value
+    .filter(tutorHasUpdatesForSelection)
+    .map(tutor => tutor.task?.updatedAt)
+    .filter((iso): iso is string => Boolean(iso))
+    .sort()
+  return dates.at(-1) ?? null
+})
+
 const rows = computed<TutorRow[]>(() => {
+  const format = selectedFormat.value
+  const workbookTabs = format ? getFormatTabs(format.formatKey) : []
   const query = search.value.trim().toLocaleLowerCase('es-MX')
-  return tutors.value.map<TutorRow>(tutor => ({
-    ...tutor,
-    id: tutor.docenteClave,
-    status: tutor.task?.status ?? 'Unassigned',
-    delayDays: tutor.task?.delayDays,
-  })).filter(row =>
+  return tutors.value.map<TutorRow>(tutor => {
+    const effectiveHasUpdates = tutorHasUpdatesForSelection(tutor)
+    let workbookSummary: string | undefined
+    if (tutor.task && workbookTabs.length && tutor.updatedTabKeys) {
+      const savedTabs = workbookTabs.filter(tab => tutor.updatedTabKeys?.includes(tab.tabKey)).length
+      const label = tutor.task.status === 'Pending' ? 'Borrador' : 'Entregado'
+      workbookSummary = `${label} (${savedTabs}/${workbookTabs.length} hojas)`
+    }
+    return {
+      ...tutor,
+      id: tutor.docenteClave,
+      status: tutor.task?.status ?? 'Unassigned',
+      effectiveHasUpdates,
+      workbookSummary,
+      delayDays: tutor.task?.delayDays,
+    }
+  }).filter(row =>
     (!status.value || row.status === status.value)
+    && (updates.value === ''
+      || (updates.value === 'updated' ? row.effectiveHasUpdates : !row.effectiveHasUpdates))
     && (!query || `${row.docenteClave} ${row.docenteName}`.toLocaleLowerCase('es-MX').includes(query)),
   )
 })
 
-watch(report, async (selected, _, onCleanup) => {
+const refresh = () => props.refreshVersion
+
+watch([report, refresh], async ([selected], [previousReport], onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
   isLoadingFormats.value = true
-  formats.value = []
-  formatKey.value = ''
+  if (selected !== previousReport) {
+    formats.value = []
+    formatKey.value = ''
+  }
   errorMessage.value = ''
   successMessage.value = ''
   try {
     const result = await complianceApi.getFormatsOverview(props.periodoId, Number(selected))
     if (active) {
       formats.value = result
-      formatKey.value = result[0]?.formatKey ?? ''
+      if (!result.some(format => format.formatKey === formatKey.value))
+        formatKey.value = result[0]?.formatKey ?? ''
     }
   } catch (error) {
     if (active) errorMessage.value = normalizeApiError(error).message
@@ -80,7 +154,7 @@ watch(report, async (selected, _, onCleanup) => {
   }
 }, { immediate: true })
 
-watch(formatKey, async (selected, _, onCleanup) => {
+watch([formatKey, refresh], async ([selected], _, onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
   tutors.value = []
@@ -124,8 +198,35 @@ async function reviewTask(taskId: string): Promise<void> {
     <div class="format-filters">
       <UiField v-model="report" as="select" label="Informe" :options="reportOptions" />
       <UiField v-model="formatKey" as="select" label="Formato" :options="formatOptions" :disabled="isLoadingFormats" />
+      <UiField v-if="tabOptions.length" v-model="selectedTab" as="select" label="Hoja" :options="tabOptions" />
       <UiField v-model="status" as="select" label="Estado" :options="statusOptions" />
+      <UiField v-model="updates" as="select" label="Captura" :options="updateOptions" />
       <UiField v-model="search" label="Docente" placeholder="Clave o nombre" />
+    </div>
+
+    <div v-if="formats.length" class="format-overview-strip" role="list" aria-label="Resumen de formatos del informe">
+      <button
+        v-for="item in formats"
+        :key="item.formatKey"
+        type="button"
+        role="listitem"
+        class="format-overview-card"
+        :class="{ active: item.formatKey === formatKey }"
+        @click="formatKey = item.formatKey"
+      >
+        <div class="format-overview-head">
+          <strong>{{ item.title }}</strong>
+          <UiBadge v-if="item.optional" tone="warning">Opcional</UiBadge>
+        </div>
+        <div class="format-overview-stats">
+          <span>Actualizaciones: <strong>{{ item.updatedCount }}/{{ item.totalTutors }}</strong></span>
+          <span>Entregados: <strong>{{ item.onTime + item.late }}</strong></span>
+          <span>{{ item.optional ? 'Pend. opc.' : 'Pendientes' }}: <strong>{{ item.pending }}</strong></span>
+        </div>
+        <small class="format-overview-date">
+          {{ item.latestUpdateAt ? `Última act.: ${updateFormatter.format(new Date(item.latestUpdateAt))}` : 'Sin cambios guardados' }}
+        </small>
+      </button>
     </div>
 
     <UiAlert v-if="errorMessage" tone="danger" title="Cumplimiento por formato">
@@ -137,9 +238,35 @@ async function reviewTask(taskId: string): Promise<void> {
     <div v-if="selectedFormat" class="format-totals">
       <UiBadge tone="success">A tiempo: {{ selectedFormat.onTime }}</UiBadge>
       <UiBadge tone="danger">Con retraso: {{ selectedFormat.late }}</UiBadge>
-      <UiBadge tone="warning">Pendientes: {{ selectedFormat.pending }}</UiBadge>
+      <UiBadge tone="warning">
+        {{ selectedFormat.optional ? 'Pendientes opcionales' : 'Pendientes obligatorios' }}: {{ selectedFormat.pending }}
+      </UiBadge>
       <UiBadge tone="info">Sin asignar: {{ selectedFormat.unassigned }}</UiBadge>
-      <span>{{ selectedFormat.totalTutors }} docentes</span>
+      <UiBadge
+        tone="info"
+        class="filter-chip-btn"
+        role="button"
+        tabindex="0"
+        @click="updates = updates === 'updated' ? '' : 'updated'"
+        @keydown.enter.prevent="updates = updates === 'updated' ? '' : 'updated'"
+      >
+        Con actualizaciones: {{ activeUpdatedCount }} de {{ selectedFormat.totalTutors }}
+      </UiBadge>
+      <UiBadge
+        tone="purple"
+        class="filter-chip-btn"
+        role="button"
+        tabindex="0"
+        @click="updates = updates === 'unchanged' ? '' : 'unchanged'"
+        @keydown.enter.prevent="updates = updates === 'unchanged' ? '' : 'unchanged'"
+      >
+        Sin cambios: {{ activeUnchangedCount }}
+      </UiBadge>
+      <span class="latest-update-label">
+        {{ activeLatestUpdateAt
+          ? `Última actualización: ${updateFormatter.format(new Date(activeLatestUpdateAt))}`
+          : 'Última actualización: sin registros' }}
+      </span>
     </div>
     <UiAlert v-if="isLoadingFormats || isLoadingTutors" tone="info" title="Consultando entregas…" />
     <UiText v-else-if="selectedFormat && !rows.length && !errorMessage">No se encontraron docentes con estos filtros.</UiText>
@@ -147,6 +274,22 @@ async function reviewTask(taskId: string): Promise<void> {
       <template #cell-docenteName="{ row }">
         <strong>{{ row.docenteName }}</strong>
         <div>{{ row.docenteClave }}</div>
+      </template>
+      <template #cell-hasUpdates="{ row }">
+        <div v-if="row.task" class="format-capture">
+          <UiBadge :tone="row.effectiveHasUpdates ? 'info' : 'warning'">
+            {{ row.effectiveHasUpdates
+              ? row.workbookSummary ?? (row.status === 'Pending' ? 'Con actualizaciones' : 'Entregado')
+              : 'Sin cambios' }}
+          </UiBadge>
+          <span v-if="!row.effectiveHasUpdates && row.workbookSummary" class="workbook-summary">
+            {{ row.workbookSummary }}
+          </span>
+          <time v-if="row.effectiveHasUpdates && row.task.updatedAt" :datetime="row.task.updatedAt">
+            {{ updateFormatter.format(new Date(row.task.updatedAt)) }}
+          </time>
+        </div>
+        <span v-else class="unchanged-unassigned">Sin cambios (sin asignar)</span>
       </template>
       <template #cell-status="{ row }">
         <UiBadge v-if="row.status === 'Unassigned'" tone="info">Sin asignar</UiBadge>
@@ -156,9 +299,9 @@ async function reviewTask(taskId: string): Promise<void> {
       <template #cell-delayDays="{ row }">{{ row.task ? row.task.delayDays : '—' }}</template>
       <template #cell-actions="{ row }">
         <div v-if="row.task" class="format-actions">
-          <UiButton variant="secondary" :disabled="busy" @click="emit('taskAction', 'open', row.task.id)">Abrir formulario</UiButton>
-          <UiButton variant="secondary" :disabled="busy" @click="emit('taskAction', 'preview', row.task.id)">Vista previa</UiButton>
-          <UiButton variant="secondary" :disabled="busy" @click="emit('taskAction', 'export', row.task.id)">Exportar</UiButton>
+          <UiButton variant="secondary" :disabled="busy" @click="emit('taskAction', 'open', row.task.id, selectedTab || undefined)">Abrir formulario</UiButton>
+          <UiButton variant="secondary" :disabled="busy" @click="emit('taskAction', 'preview', row.task.id, selectedTab || undefined)">Vista previa</UiButton>
+          <UiButton variant="secondary" :disabled="busy" @click="emit('taskAction', 'export', row.task.id, selectedTab || undefined)">Exportar</UiButton>
           <UiButton
             v-if="row.task.status !== 'Pending' && !row.task.reviewedAt"
             variant="primary"
@@ -181,6 +324,56 @@ async function reviewTask(taskId: string): Promise<void> {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
 }
 
+.format-overview-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.65rem;
+  margin-top: 0.85rem;
+}
+
+.format-overview-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+  padding: 0.65rem 0.8rem;
+  text-align: left;
+  background: var(--color-surface-white, #ffffff);
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--color-text-primary);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.format-overview-card.active {
+  border-color: var(--color-primary, #1b396a);
+  box-shadow: 0 0 0 1px var(--color-primary, #1b396a);
+}
+
+.format-overview-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.4rem;
+  width: 100%;
+  font-size: 0.85rem;
+}
+
+.format-overview-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
+  font-size: 0.78rem;
+  color: var(--color-text-secondary);
+}
+
+.format-overview-date,
+.unchanged-unassigned {
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+}
+
 .format-totals,
 .format-actions {
   display: flex;
@@ -191,5 +384,26 @@ async function reviewTask(taskId: string): Promise<void> {
 
 .format-totals {
   margin-block: 0.75rem;
+}
+
+.filter-chip-btn {
+  cursor: pointer;
+}
+
+.latest-update-label {
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+}
+
+.format-capture {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+}
+
+.format-capture time,
+.workbook-summary {
+  color: var(--color-text-secondary);
+  font-size: 0.8rem;
 }
 </style>

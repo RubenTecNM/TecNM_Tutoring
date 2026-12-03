@@ -1,0 +1,8 @@
+# Matriz de Control de Coordinación
+
+- Solo Admin puede abrir la matriz o escribir sus hojas. `GET /api/metrics/workbooks/MatrizControlCoordinacion?periodoId=` valida el periodo en la base principal y devuelve el libro `matrix-{periodoId}` con cuatro pestañas.
+- `PUT /api/metrics/workbooks/matrix-{periodoId}/tabs` recibe `tabKey`, `rowVersion`, `tabPayload` (objeto JSON) y `markCompleted` opcional. Guarda únicamente la pestaña solicitada y devuelve el libro actualizado. Rechaza con 400 un periodo, pestaña o cuerpo inválido.
+- Una pestaña sin captura empieza en versión 1. Dos escrituras en pestañas distintas pueden completarse independientemente. Un reintento con los mismos datos devuelve el estado actual si el cambio ya está guardado. Una edición distinta con versión obsoleta devuelve 409 y la interfaz conserva los cambios sin guardar.
+- `tutoring_coordinator_matrix_tabs` guarda el borrador, la marca de completado y la auditoría por periodo y pestaña. Abrir el libro sin editarlo no crea filas. La matriz conserva su estado de borrador y la exportación tiene su propia integración.
+- Los rótulos de las pestañas de grupos se adaptan a la paridad del periodo escolar: `2º y 4º` y `6º y 8º` en semestres Ene–Jun (pares), y `1º y 3º` y `5º, 7º y 9º` en semestres Ago–Dic (impares), conservando `primero_y_tercero` y `quinto_y_septimo` como claves estables. La vista previa y exportación actualizan los encabezados mensuales del libro según los cinco meses del periodo.
+- Guardar `primero_y_tercero` o `quinto_y_septimo` sincroniza en `tutoring_group_assignments` las filas que identifiquen docente activo, carrera, semestre y grupo. Un tutor admite un solo grupo activo por periodo. Un conflicto de asignación devuelve `409` y revierte el guardado de la hoja.

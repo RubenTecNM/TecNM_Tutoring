@@ -2,6 +2,7 @@
 import { UiAlert, UiBadge, UiButton, UiCard, UiTable, UiText } from '../../../shared/components'
 import type { DeliverableTask, TutorDeliveryGroup } from '../types/compliance'
 import DeliverableStatusBadge from './DeliverableStatusBadge.vue'
+import ScheduledFormButton from './ScheduledFormButton.vue'
 
 defineProps<{
   groups: TutorDeliveryGroup[]
@@ -10,7 +11,7 @@ defineProps<{
   busyExport: boolean
 }>()
 const emit = defineEmits<{
-  open: [task: DeliverableTask]
+  open: [task: DeliverableTask, tabKey?: string]
   preview: [task: DeliverableTask]
   export: [task: DeliverableTask]
 }>()
@@ -78,9 +79,11 @@ function monthName(month: number): string {
           </template>
           <template #cell-actions="{ row }">
             <div class="task-actions">
-              <UiButton variant="primary" @click="emit('open', row)">
-                {{ row.status === 'Pending' && !group.progress?.blockingReport ? 'Capturar' : 'Consultar' }}
-              </UiButton>
+              <ScheduledFormButton
+                :tabs="row.scheduledTabs"
+                :label="row.status === 'Pending' && !group.progress?.blockingReport ? 'Capturar' : 'Consultar'"
+                @open="tabKey => emit('open', row, tabKey)"
+              />
               <UiButton variant="secondary" :disabled="busyPreview" @click="emit('preview', row)">Vista previa</UiButton>
               <UiButton variant="secondary" :disabled="busyExport" @click="emit('export', row)">Exportar</UiButton>
             </div>

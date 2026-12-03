@@ -37,6 +37,8 @@ public sealed class MainDbContext(DbContextOptions<MainDbContext> options) : DbC
         career.ToTable("carreras");
         career.Property(item => item.Id).HasColumnName("carrera_id");
         career.Property(item => item.Name).HasColumnName("carrera");
+        career.Property(item => item.ShortName).HasColumnName("nombre_corto");
+        career.Property(item => item.IsActive).HasColumnName("vigente");
 
         var department = modelBuilder.Entity<AcademicDepartment>();
         department.ToTable("departamentos");

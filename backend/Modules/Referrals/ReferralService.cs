@@ -250,6 +250,7 @@ public sealed class ReferralService(TecNMDbContext tutoring, MainDbContext main,
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static bool IsNew(string status) => status is "Sent" or "Unread";
     private static bool IsStatus(string? value) => value is "Sent" or "Received" or "Read" or "Unread" or "Attended" or "Unattended";
-    private static bool IsArea(string? value) => value is "Psychology" or "Nursing" or "Performance" or "Tutoring" or "SocialWork" or "Academic";
+    private static bool IsArea(string? value) => value is "Psychology" or "Nursing" or "Performance" or "Tutoring"
+        or "SocialWork" or "Academic" or "Sports" or "MaintenanceScholarship" or "TransportScholarship" or "FoodScholarship";
     private static bool IsReason(string? value) => value is "Academic" or "Emotional" or "Personal" or "Discipline" or "Health" or "Socioeconomic";
 }

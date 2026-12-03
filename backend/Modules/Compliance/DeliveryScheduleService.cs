@@ -1,17 +1,16 @@
-using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using TecNM.Api.Core.Entities;
 using TecNM.Api.Data;
+using TecNM.Api.Modules.AcademicPeriods;
 
 namespace TecNM.Api.Modules.Compliance;
 
 public sealed record DeliveryScheduleChange(int EntregaNumero, string? ItemKey, int? AssignedDueDay);
 public sealed record SaveDeliveryScheduleRequest(uint Version, IReadOnlyList<DeliveryScheduleChange?>? Items);
 public sealed record DeliveryScheduleDocument(int EntregaNumero, int OrderInDelivery, string ItemKey, string FormatKey, string Title,
-    bool Opcional, int FixedMonth, int DueYear, int MaxDay, int? AssignedDueDay, DateOnly? DueDate);
+    bool Opcional, int FixedMonth, int DueYear, int MaxDay, int? AssignedDueDay, DateOnly? DueDate, string? TabKey);
 public sealed record DeliveryScheduleResponse(string PeriodLabel, uint Version, IReadOnlyList<DeliveryScheduleDocument> Items);
 public enum DeliveryScheduleOutcome { Saved, Invalid, Conflict }
 public sealed record DeliveryScheduleResult(DeliveryScheduleOutcome Outcome, DeliveryScheduleResponse? Schedule = null);
@@ -25,9 +24,11 @@ public sealed record TutorDeliveryQuery(int? EntregaNumero, short? Month, string
 public sealed record TutorDeliveryGroup(int? Number, int? ReportingMonth, DeliveryReportProgress? Progress,
     IReadOnlyList<DeliverableListItem> Tasks);
 
+internal sealed record DeliveryCompletion(int TotalTutors, int Expected, int Completed);
+
 public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext tutoring)
 {
-    private sealed record Document(int Report, int Order, string Key, string FormatKey, string Title, bool Optional = false)
+    private sealed record Document(int Report, int Order, string Key, string FormatKey, string Title, bool Optional = false, string? TabKey = null)
     {
         public string StorageKey => $"{Report}:{Key}";
     }
@@ -39,23 +40,29 @@ public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext t
         new(1, 3, "Anexo14", "Anexo14", "Anexo 14 — Trayectoria Académica"),
         new(1, 4, "Anexo15", "Anexo15", "Anexo 15 — Desempeño Académico", true),
         new(1, 5, "Anexo19AMensual", "Anexo19AMensual", "Anexo 19-A — Reporte del Tutor"),
-        new(1, 6, "ListaAsistencia", "SeguimientoMensual", "Lista de asistencia"),
+        new(1, 6, "ListaAsistencia", "SeguimientoMensual", "Lista de asistencia", TabKey: "lista_asistencia"),
         new(2, 1, "Anexo14", "Anexo14", "Anexo 14 — Trayectoria Académica"),
         new(2, 2, "Anexo15", "Anexo15", "Anexo 15 — Desempeño Académico", true),
         new(2, 3, "Anexo19AMensual", "Anexo19AMensual", "Anexo 19-A — Reporte del Tutor"),
-        new(2, 4, "IndiceReprobacion", "SeguimientoMensual", "Índice de reprobación"),
-        new(2, 5, "ListaAsistencia", "SeguimientoMensual", "Lista de asistencia"),
+        new(2, 4, "IndiceReprobacion", "SeguimientoMensual", "Índice de reprobación", TabKey: "seguimiento_ind_reprob"),
+        new(2, 5, "ListaAsistencia", "SeguimientoMensual", "Lista de asistencia", TabKey: "lista_asistencia"),
         new(3, 1, "Anexo14", "Anexo14", "Anexo 14 — Trayectoria Académica"),
         new(3, 2, "Anexo15", "Anexo15", "Anexo 15 — Desempeño Académico", true),
         new(3, 3, "Anexo19AMensual", "Anexo19AMensual", "Anexo 19-A — Reporte del Tutor"),
-        new(3, 4, "IndiceReprobacion", "SeguimientoMensual", "Índice de reprobación"),
-        new(3, 5, "ListaAsistencia", "SeguimientoMensual", "Lista de asistencia"),
-        new(4, 1, "CaracteristicasGrupo", "SeguimientoFinal", "Características de grupo"),
-        new(4, 2, "IndiceReprobacionFinal", "SeguimientoFinal", "Índice de reprobación (Final)"),
-        new(4, 3, "Anexo19ReporteSemestral", "SeguimientoFinal", "Anexo 19 Reporte semestral"),
-        new(4, 4, "InformeFinalTutores", "SeguimientoFinal", "Informe final de tutores"),
+        new(3, 4, "IndiceReprobacion", "SeguimientoMensual", "Índice de reprobación", TabKey: "seguimiento_ind_reprob"),
+        new(3, 5, "ListaAsistencia", "SeguimientoMensual", "Lista de asistencia", TabKey: "lista_asistencia"),
+        new(4, 1, "CaracteristicasGrupo", "SeguimientoFinal", "Características de grupo", TabKey: "caracteristicas_gpo"),
+        new(4, 2, "IndiceReprobacionFinal", "SeguimientoFinal", "Índice de reprobación (Final)", TabKey: "resultados_indice_reprob"),
+        new(4, 3, "Anexo19ReporteSemestral", "SeguimientoFinal", "Anexo 19 Reporte semestral", TabKey: "anexo_19_reporte_semestral"),
+        new(4, 4, "InformeFinalTutores", "SeguimientoFinal", "Informe final de tutores", TabKey: PhotoEvidenceService.TabKey),
         new(5, 1, "InformeFinalCoordinacion", "SeguimientoFinal", "Informe final coordinación"),
     ];
+
+    internal static IReadOnlyList<string> AlwaysOptionalFormatKeys { get; } = Catalog
+        .GroupBy(doc => doc.FormatKey)
+        .Where(group => group.All(doc => doc.Optional))
+        .Select(group => group.Key)
+        .ToArray();
 
     public async Task<DeliveryScheduleResponse?> GetAsync(int periodId, bool isAdmin, CancellationToken cancellationToken)
     {
@@ -80,9 +87,41 @@ public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext t
         var month = period.Months[report - 1].Month;
         return Catalog.Where(doc => doc.Report == report).GroupBy(doc => doc.FormatKey)
             .Select(group => new ComplianceFormatOption(group.Key, FormatTitle(group.Key, group.First().Title),
-                month, group.All(doc => doc.Optional)))
+                month, group.All(doc => doc.Optional), WorkbookTabs(report, group.Key)))
             .ToArray();
     }
+
+    internal async Task<IReadOnlyList<DeliverableListItem>> AddDeliveryContextAsync(int periodId,
+        IReadOnlyList<DeliverableListItem> tasks, CancellationToken cancellationToken)
+    {
+        if (tasks.Count == 0)
+            return tasks;
+
+        var period = await FindPeriodAsync(periodId, cancellationToken);
+        if (period is null)
+            return tasks;
+
+        return tasks.Select(task =>
+        {
+            var report = FindReport(period, task.FormatKey, task.ReportingMonth);
+            if (report == 0)
+                return task;
+
+            var month = period.Months[report - 1];
+            var optional = Catalog.Where(doc => doc.Report == report && doc.FormatKey == task.FormatKey)
+                .All(doc => doc.Optional);
+            return task with
+            {
+                ScheduledTabs = WorkbookTabs(report, task.FormatKey),
+                DeliveryReport = new(report, month.Month, month.Year, optional)
+            };
+        }).ToArray();
+    }
+
+    private static ScheduledWorkbookTab[] WorkbookTabs(int report, string formatKey) => Catalog
+        .Where(document => document.Report == report && document.FormatKey == formatKey && document.TabKey is not null)
+        .OrderBy(document => document.Order)
+        .Select(document => new ScheduledWorkbookTab(document.TabKey!, document.Title)).ToArray();
 
     public async Task<DateOnly?> GetDeadlineAsync(TutoringDeliverable item, CancellationToken cancellationToken)
     {
@@ -149,7 +188,10 @@ public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext t
                 continue;
 
             result.Add(new(report.Number, period!.Months[report.Number - 1].Month, report,
-                FilterAssignments(grouped[report.Number], query)));
+                FilterAssignments(grouped[report.Number], query).Select(task => task with
+                {
+                    ScheduledTabs = WorkbookTabs(report.Number, task.FormatKey)
+                }).ToArray()));
         }
 
         if (query.EntregaNumero is null && FilterAssignments(grouped[0], query) is { Length: > 0 } unclassified)
@@ -164,12 +206,12 @@ public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext t
             && (query.Status is null || task.Status == query.Status)).ToArray();
 
     private async Task<DeliverableListItem[]> ReadAssignmentsAsync(
-        int periodId, string teacherKey, CancellationToken cancellationToken)
+        int periodId, string? teacherKey, CancellationToken cancellationToken)
     {
         var trackedTypes = Catalog.Where(item => item.Report < 5)
             .Select(item => ComplianceService.ToReportType(item.FormatKey)).Distinct().ToArray();
         var tasks = await tutoring.Deliverables.AsNoTracking()
-            .Where(task => task.PeriodId == periodId && task.TeacherKey == teacherKey && !task.IsDeleted
+            .Where(task => task.PeriodId == periodId && (teacherKey == null || task.TeacherKey == teacherKey) && !task.IsDeleted
                 && trackedTypes.Contains(task.ReportType))
             .OrderBy(task => task.ReportingMonth).ThenBy(task => task.ReportType).ThenBy(task => task.Id)
             .Select(task => new
@@ -180,6 +222,32 @@ public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext t
         return tasks.Select(task => new DeliverableListItem(task.Id, task.TeacherKey, task.PeriodId,
             FormatKey(task.ReportType), task.ReportingMonth, task.Status, task.DelayDays,
             task.UpdatedAt, task.ReviewedAt)).ToArray();
+    }
+
+    internal async Task<DeliveryCompletion?> GetCompletionAsync(int periodId, string? teacherKey,
+        CancellationToken cancellationToken)
+    {
+        var period = await FindPeriodAsync(periodId, cancellationToken);
+        if (period is null)
+            return null;
+
+        var tasks = await ReadAssignmentsAsync(periodId, teacherKey, cancellationToken);
+        var byTutor = tasks.Select(task => (Task: task, Report: FindReport(period, task.FormatKey, task.ReportingMonth)))
+            .Where(item => item.Report > 0).ToLookup(item => item.Task.DocenteClave);
+        var keys = byTutor.Select(tutor => tutor.Key).ToArray();
+        var activeTutors = await main.Teachers.Where(teacher => teacher.IsActive && keys.Contains(teacher.Key))
+            .Select(teacher => teacher.Key).ToListAsync(cancellationToken);
+
+        var expected = 0;
+        var completed = 0;
+        foreach (var tutor in activeTutors)
+        {
+            var progress = BuildProgress(byTutor[tutor].ToLookup(item => item.Report, item => item.Task));
+            expected += progress.Sum(report => report.RequiredCount);
+            completed += progress.Sum(report => report.RequiredCount - report.Pending.Count);
+        }
+
+        return new(activeTutors.Count, expected, completed);
     }
 
     private async Task<IReadOnlyList<DeliveryReportProgress>> ReadProgressAsync(
@@ -213,6 +281,26 @@ public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext t
         }
 
         return reports;
+    }
+
+    internal static DeliverableReportContext? ResolveReportContext(int periodId, string? periodLabel, string formatKey, short reportingMonth)
+    {
+        if (string.IsNullOrWhiteSpace(periodLabel))
+            return null;
+
+        var months = AcademicPeriodService.GetReportMonths(periodId, periodLabel);
+        if (months.Length < 5)
+            return null;
+
+        var period = new Period(periodLabel, months);
+        var report = FindReport(period, formatKey, reportingMonth);
+        if (report == 0)
+            return null;
+
+        var month = period.Months[report - 1];
+        var optional = Catalog.Where(doc => doc.Report == report && doc.FormatKey == formatKey)
+            .All(doc => doc.Optional);
+        return new DeliverableReportContext(report, month.Month, month.Year, optional);
     }
 
     private static int FindReport(Period period, string format, int month) => format switch
@@ -321,15 +409,8 @@ public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext t
         if (string.IsNullOrWhiteSpace(label))
             return null;
 
-        var text = label.Trim();
-        var start = Regex.Match(text, @"^(ene|feb|jul|ago)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        var year = Regex.Match(text, @"\b20\d{2}\b");
-        if (!start.Success || !int.TryParse(year.Value, CultureInfo.InvariantCulture, out var calendarYear))
-            return null;
-
-        var firstMonth = start.Value.ToLowerInvariant() is "ene" or "feb" ? 2 : 9;
-        var firstDate = new DateOnly(calendarYear, firstMonth, 1);
-        return new(label, Enumerable.Range(0, 5).Select(firstDate.AddMonths).ToArray());
+        var months = AcademicPeriodService.GetReportMonths(periodId, label);
+        return months.Length == 0 ? null : new(label, months);
     }
 
     private static Dictionary<string, int> ReadDays(TutoringDeliverySchedule? schedule) =>
@@ -348,7 +429,7 @@ public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext t
             var month = period.Months[doc.Report - 1];
             var due = ResolveDueDate(month, days, doc.StorageKey);
             return new DeliveryScheduleDocument(doc.Report, doc.Order, doc.Key, doc.FormatKey, doc.Title, doc.Optional,
-                month.Month, month.Year, DateTime.DaysInMonth(month.Year, month.Month), due?.Day, due);
+                month.Month, month.Year, DateTime.DaysInMonth(month.Year, month.Month), due?.Day, due, doc.TabKey);
         }).ToArray();
         return new(period.Label, version, items);
     }

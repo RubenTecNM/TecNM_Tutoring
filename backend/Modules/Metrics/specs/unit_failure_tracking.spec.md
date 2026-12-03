@@ -6,3 +6,5 @@
 - La captura contiene hasta 200 filas. No se aceptan materias y grupos repetidos. Los grupos ya guardados conservan su identidad y deben incluirse al guardar. Los comentarios admiten 4000 caracteres.
 - El guardado es atómico con auditoría y exclusión de borrados lógicos. Un reintento idéntico conserva versión y fecha. Si cambió la captura desde la versión consultada, devuelve 409.
 - El guardar valida periodo de BD Principal y docente activo. La identidad del grupo sigue siendo de captura manual hasta contar con el padrón docente–grupo por periodo.
+
+- Con padrón configurado, User consulta y guarda solo filas de sus grupos activos del periodo. Las filas históricas de otros grupos se conservan en PostgreSQL y siguen visibles para Admin.

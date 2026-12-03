@@ -6,7 +6,7 @@
 
 - Matrícula. Ocho dígitos o una letra y ocho dígitos, en mayúsculas.
 - Origen. `Tutor` o `Docente`. Para Docente se requiere nombre de quien detectó el caso, seleccionado del catálogo o capturado manualmente.
-- Áreas. Psychology, Nursing, Performance, Tutoring, SocialWork, Academic.
+- Áreas. Psychology, Nursing, Performance, Tutoring, SocialWork, Academic, Sports, MaintenanceScholarship, TransportScholarship, FoodScholarship.
 - Motivos. Academic, Emotional, Personal, Discipline, Health, Socioeconomic.
 - Estado. Sent, Received, Read, Unread, Attended, Unattended.
 - User lista sus propios casos. Puede crear y editar o cancelar sus casos Sent y Unread. Admin lista y da seguimiento a todos los casos activos.

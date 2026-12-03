@@ -2,6 +2,8 @@ import { isAxiosError } from 'axios'
 import { http } from '../../../shared/api/http'
 import type {
   ComplianceFilters,
+  ComplianceSummaryPage,
+  ComplianceSummaryTotals,
   DeliverableStatus,
   DeliverableTask,
   DeliveryReportProgress,
@@ -13,7 +15,6 @@ import type {
   FormatTutorEntry,
   FormatTabDefinition,
   PaginatedResponse,
-  TemplatePreviewResult,
   TutorDeliveryGroup,
   WorksheetPreviewSheet,
 } from '../types/compliance'
@@ -21,7 +22,8 @@ import type {
 export type AssignableFormatKey = FormatKey
 
 type DeliverableListItem = Pick<DeliverableTask,
-  'id' | 'docenteClave' | 'periodoId' | 'formatKey' | 'reportingMonth' | 'status' | 'delayDays' | 'reviewedAt'> & { updatedAt: string | null }
+  'id' | 'docenteClave' | 'periodoId' | 'formatKey' | 'reportingMonth' | 'status' | 'delayDays' | 'reviewedAt'
+  | 'scheduledTabs' | 'deliveryReport'> & { updatedAt: string | null }
 
 // Los ID generados por PostgreSQL se atienden exclusivamente en la API.
 export const isPersistedTask = (id: string): boolean =>
@@ -138,6 +140,10 @@ const FORMAT_CATALOG: {
     defaultDelay: 0,
   },
 ]
+
+export function getFormatTabs(formatKey: FormatKey): readonly FormatTabDefinition[] {
+  return FORMAT_CATALOG.find(format => format.formatKey === formatKey)?.tabs ?? []
+}
 
 export function resolveDocenteClave(username?: string): string {
   if (!username) return 'D0001'
@@ -335,9 +341,9 @@ export const complianceApi = {
     filters: ComplianceFilters,
     page = 1,
     limit = 20,
-  ): Promise<PaginatedResponse<DocenteComplianceSummary>> {
+  ): Promise<ComplianceSummaryPage> {
     try {
-      const { data } = await http.get<PaginatedResponse<DocenteComplianceSummary>>(
+      const { data } = await http.get<ComplianceSummaryPage>(
         '/compliance/summary',
         { params: { ...filters, page, limit } },
       )
@@ -354,15 +360,20 @@ export const complianceApi = {
         const onTime = docItems.filter((d) => d.status === 'OnTime').length
         const late = docItems.filter((d) => d.status === 'Late').length
         const pending = docItems.filter((d) => d.status === 'Pending').length
+        const pendingRequired = docItems.filter((d) => d.status === 'Pending' && d.formatKey !== 'Anexo15').length
+        const pendingOptional = pending - pendingRequired
         const totalDelayDays = docItems.reduce((acc, curr) => acc + curr.delayDays, 0)
 
         return {
           docenteClave: doc.clave,
           docenteName: doc.name,
           totalDeliverables: docItems.length,
+          requiredTotal: docItems.length - pendingOptional,
           onTime,
           late,
           pending,
+          pendingRequired,
+          pendingOptional,
           totalDelayDays,
         }
       })
@@ -376,11 +387,22 @@ export const complianceApi = {
 
       const total = summaries.length
       const start = (page - 1) * limit
+      const summary = summaries.reduce<ComplianceSummaryTotals>((totals, row) => ({
+        totalDeliverables: totals.totalDeliverables + row.totalDeliverables,
+        requiredTotal: (totals.requiredTotal ?? 0) + (row.requiredTotal ?? row.totalDeliverables),
+        pending: totals.pending + row.pending,
+        pendingRequired: totals.pendingRequired + row.pendingRequired,
+        pendingOptional: (totals.pendingOptional ?? 0) + (row.pendingOptional ?? 0),
+        onTime: totals.onTime + row.onTime,
+        late: totals.late + row.late,
+        totalDelayDays: totals.totalDelayDays + row.totalDelayDays,
+      }), { totalDeliverables: 0, requiredTotal: 0, pending: 0, pendingRequired: 0, pendingOptional: 0, onTime: 0, late: 0, totalDelayDays: 0 })
       return {
         data: summaries.slice(start, start + limit),
         page,
         limit,
         total,
+        summary,
       }
     }
   },
@@ -499,41 +521,82 @@ export const complianceApi = {
     return data
   },
 
-  async previewDeliverableTemplate(deliverableId: string, tabKey?: string, signal?: AbortSignal): Promise<TemplatePreviewResult> {
-    const preview = {
-      deliverableId,
-      tabKey,
-      previewFormat: 'pdf' as const,
-      fileName: `${deliverableId}.pdf`,
-      previewUrlOrContent: '',
-    }
-    if (!isPersistedTask(deliverableId)) return preview
-
-    try {
-      const { data } = await http.get<Blob>(`/compliance/tasks/${deliverableId}/preview`, {
-        params: { tabKey },
-        responseType: 'blob',
-        signal,
-      })
-      if (data.type !== 'application/pdf') throw new Error('La vista previa no es un PDF.')
-      return { ...preview, previewUrlOrContent: URL.createObjectURL(data) }
-    } catch (error) {
-      if (isAxiosError(error) && error.response?.data instanceof Blob) {
-        const response = error.response
-        const description = await response.data.text()
-        if (description && response.data.type.includes('json')) {
-          response.data = JSON.parse(description)
-        }
-      }
-      throw error
-    }
-  },
-
   async exportDeliverableTemplate(deliverableId: string, tabKey?: string): Promise<Blob> {
+    const normalizedTab = tabKey === 'informe_del_diagnostico' ? undefined : tabKey
     const { data } = await http.get<Blob>(`/compliance/tasks/${deliverableId}/export`, {
-      params: { tabKey },
+      params: { tabKey: normalizedTab },
       responseType: 'blob',
     })
     return data
   },
+
+  async downloadDeliverableTemplate(
+    task: Pick<DeliverableTask, 'id' | 'formatKey' | 'hasTabs' | 'docenteClave' | 'periodoId' | 'reportingMonth' | 'deliveryReport' | 'prefilledData'>,
+    tabKey?: string,
+    fallbackPeriodLabel?: string,
+  ): Promise<string> {
+    const normalizedTab = tabKey === 'informe_del_diagnostico' ? undefined : tabKey
+    const response = await http.get<Blob>(`/compliance/tasks/${task.id}/export`, {
+      params: { tabKey: normalizedTab },
+      responseType: 'blob',
+    })
+    const disposition = String(response.headers['content-disposition'] ?? '')
+    const utf8Match = /filename\*=UTF-8''([^;\s]+)/i.exec(disposition)
+    const plainMatch = /(?:^|;\s*)filename="?([^";]+)"?/i.exec(disposition)
+    const headerName = utf8Match?.[1]
+      ? decodeURIComponent(utf8Match[1])
+      : plainMatch?.[1]?.trim()
+    const fileName = headerName || buildDeliverableDownloadName(task, normalizedTab, fallbackPeriodLabel)
+
+    const url = URL.createObjectURL(response.data)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = fileName
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    return fileName
+  },
+}
+
+const FORMAT_DOWNLOAD_SLUGS: Record<FormatKey, string> = {
+  PlanTrabajo: 'Plan-de-Trabajo',
+  DiagnosticoInicial: 'Informe-Diagnostico',
+  Anexo14: 'Anexo-14',
+  Anexo15: 'Anexo-15',
+  Anexo19AMensual: 'Anexo-19A',
+  SeguimientoMensual: 'Seguimiento-Mensual',
+  SeguimientoFinal: 'Seguimiento-Final',
+}
+
+function sanitizeDownloadSegment(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9_]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+export function buildDeliverableDownloadName(
+  task: Pick<DeliverableTask, 'formatKey' | 'hasTabs' | 'docenteClave' | 'periodoId' | 'reportingMonth' | 'deliveryReport' | 'prefilledData'>,
+  tabKey?: string,
+  fallbackPeriodLabel?: string,
+): string {
+  const ext = task.hasTabs || task.formatKey === 'DiagnosticoInicial' ? 'xlsx' : 'docx'
+  const formatSlug = FORMAT_DOWNLOAD_SLUGS[task.formatKey] ?? sanitizeDownloadSegment(task.formatKey)
+  const rawPeriod = String(task.prefilledData?.periodo ?? fallbackPeriodLabel ?? `Periodo-${task.periodoId}`)
+  const periodSlug = sanitizeDownloadSegment(rawPeriod)
+  const teacherSlug = sanitizeDownloadSegment(task.docenteClave)
+  const deliveryNumber = task.deliveryReport?.number
+    ?? (task.formatKey === 'PlanTrabajo' || task.formatKey === 'DiagnosticoInicial' ? 1
+      : task.formatKey === 'SeguimientoFinal' ? 4 : undefined)
+  const deliverySlug = deliveryNumber
+    ? `Entrega${deliveryNumber}`
+    : task.reportingMonth
+      ? `Mes${String(task.reportingMonth).padStart(2, '0')}`
+      : ''
+  const sheetSlug = tabKey && tabKey !== 'informe_del_diagnostico' ? sanitizeDownloadSegment(tabKey) : ''
+  const parts = [formatSlug, periodSlug, teacherSlug, deliverySlug, sheetSlug].filter(Boolean)
+  return `${parts.join('_')}.${ext}`
 }

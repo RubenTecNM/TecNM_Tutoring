@@ -13,19 +13,20 @@ import {
   UiText,
 } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
+import { getAcademicPeriods, type AcademicPeriod } from '../../../shared/api/academicPeriods'
 import { useUnsavedChangesGuard } from '../../../shared/composables/useUnsavedChangesGuard'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi, isPersistedTask } from '../api/complianceApi'
 import { DeliverableStatusBadge } from '../components'
 import { readWordSignature } from '../wordSignature'
+import { buildDefaultSessions } from '../planWorkSchedule'
 import type {
   DeliverableTask,
   PlanTrabajoPayload,
-  PlanTrabajoSession,
   PlanTrabajoSignatureMode,
 } from '../types/compliance'
-import { useDeliverablePreview } from '../deliverablePreview'
+import DeliverablePreviewPane from '../components/DeliverablePreviewPane.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -35,7 +36,6 @@ const task = ref<DeliverableTask | null>(null)
 const isLoading = ref(true)
 const isSaving = ref(false)
 const isReviewing = ref(false)
-const isPreviewing = ref(false)
 const isExporting = ref(false)
 const isDirty = ref(false)
 const errorMessage = ref('')
@@ -43,7 +43,6 @@ const successMessage = ref('')
 
 // Vista previa
 const isPreviewOpen = ref(false)
-const { previewResult, setPreviewResult } = useDeliverablePreview(isPreviewOpen)
 const previewError = ref('')
 
 // Firma en canvas opcional
@@ -79,62 +78,13 @@ const SIGNATURE_MODE_OPTIONS: { value: PlanTrabajoSignatureMode; label: string }
   { value: 'image', label: 'Cargar imagen de firma (PNG/JPG)' },
 ]
 
-const DEFAULT_DATES_ENE_JUN_2026 = [
-  'Del 2-6 de febrero 2026',
-  'Del 9-13 de febrero 2026',
-  'Del 16-20 de febrero 2026',
-  'Del 23-27 de febrero 2026',
-  'Del 2-6 de marzo 2026',
-  'Del 9-13 de marzo 2026',
-  'Del 16-20 de marzo 2026',
-  'Del 23-27 de marzo 2026',
-  'Del 13-17 de abril 2026',
-  'Del 20-24 de abril 2026',
-  'Del 27 abril - 1 mayo 2026',
-  'Del 4-8 de mayo 2026',
-  'Del 11-15 de mayo 2026',
-  'Del 18-22 de mayo 2026',
-  'Del 25-29 de mayo 2026',
-  'Del 1-5 de junio 2026',
-]
-
-const DEFAULT_DATES_AGO_DIC_2026 = [
-  'Del 17-21 de agosto 2026',
-  'Del 24-28 de agosto 2026',
-  'Del 31 agosto - 4 septiembre 2026',
-  'Del 7-11 de septiembre 2026',
-  'Del 14-18 de septiembre 2026',
-  'Del 21-25 de septiembre 2026',
-  'Del 28 septiembre - 2 octubre 2026',
-  'Del 5-9 de octubre 2026',
-  'Del 12-16 de octubre 2026',
-  'Del 19-23 de octubre 2026',
-  'Del 26-30 de octubre 2026',
-  'Del 2-6 de noviembre 2026',
-  'Del 9-13 de noviembre 2026',
-  'Del 16-20 de noviembre 2026',
-  'Del 23-27 de noviembre 2026',
-  'Del 30 noviembre - 4 diciembre 2026',
-]
-
-function buildDefaultSessions(periodoId: number): PlanTrabajoSession[] {
-  const dates = periodoId === 2 ? DEFAULT_DATES_AGO_DIC_2026 : DEFAULT_DATES_ENE_JUN_2026
-  return Array.from({ length: 16 }, (_, idx) => ({
-    sessionNumber: idx + 1,
-    dateRange: dates[idx] ?? `Semana ${idx + 1}`,
-    title: '',
-    objective: '',
-    strategicActivities: '',
-  }))
-}
-
 const form = ref<PlanTrabajoPayload>({
-  semesterLabel: 'Enero - Junio 2026',
+  semesterLabel: '',
   groupSemester: '1°A (1er Semestre)',
   career: 'Ingeniería en Sistemas Computacionales',
   shift: 'Matutino',
   generalObjective: '',
-  sessions: buildDefaultSessions(1),
+  sessions: buildDefaultSessions(),
   monthlyActivitiesConfirmed: true,
   monthlyActivitiesNotes: '',
   tutorName: '',
@@ -162,15 +112,14 @@ function markDirty(): void {
   isDirty.value = true
 }
 
-function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): void {
+function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null, period?: AcademicPeriod): void {
   const pre = loadedTask.prefilledData ?? {}
   const saved = (loadedTask.formPayload ?? {}) as Partial<PlanTrabajoPayload>
-  const defaultPeriodLabel =
-    loadedTask.periodoId === 2 ? 'Agosto - Diciembre 2026' : 'Enero - Junio 2026'
+  const defaultPeriodLabel = String(period?.label ?? pre.periodo ?? `Periodo ${loadedTask.periodoId}`)
 
   const savedSessions = Array.isArray(saved.sessions) && saved.sessions.length === 16
     ? saved.sessions
-    : buildDefaultSessions(loadedTask.periodoId)
+    : buildDefaultSessions(loadedTask.periodoId, defaultPeriodLabel, period)
 
   form.value = {
     semesterLabel: saved.semesterLabel || defaultPeriodLabel,
@@ -208,7 +157,8 @@ async function loadPlanTrabajo(): Promise<void> {
     const deliverableId = String(route.params.deliverableId ?? '')
     const loaded = await complianceApi.getDeliverableForm(deliverableId)
     task.value = loaded
-    hydrateForm(loaded, currentUser.value)
+    const periods = await getAcademicPeriods().catch(() => [])
+    hydrateForm(loaded, currentUser.value, periods.find(period => period.id === loaded.periodoId))
   } catch (error) {
     errorMessage.value = normalizeApiError(error).message
   } finally {
@@ -346,19 +296,10 @@ async function onSignatureModeChange(mode: string): Promise<void> {
 }
 
 // Vista previa y exportación
-async function openPreview(): Promise<void> {
-  if (!task.value || isPreviewing.value) return
-  isPreviewOpen.value = true
-  isPreviewing.value = true
+function openPreview(): void {
+  if (!task.value) return
   previewError.value = ''
-
-  try {
-    setPreviewResult(await complianceApi.previewDeliverableTemplate(task.value.id))
-  } catch (error) {
-    previewError.value = normalizeApiError(error).message
-  } finally {
-    isPreviewing.value = false
-  }
+  isPreviewOpen.value = true
 }
 
 async function handleExport(): Promise<void> {
@@ -373,15 +314,7 @@ async function handleExport(): Promise<void> {
   previewError.value = ''
 
   try {
-    const blob = await complianceApi.exportDeliverableTemplate(task.value.id)
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `Plan-de-Trabajo-${task.value.docenteClave}-${task.value.periodoId}.docx`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
+    await complianceApi.downloadDeliverableTemplate(task.value)
     successMessage.value = 'Plan de Trabajo exportado desde la plantilla oficial.'
   } catch (error) {
     const normalized = normalizeApiError(error)
@@ -423,7 +356,7 @@ onMounted(() => {
         <UiButton variant="secondary" @click="goBack">
           ← Volver a Cumplimiento
         </UiButton>
-        <UiButton variant="secondary" :disabled="isLoading || isPreviewing" @click="openPreview">
+        <UiButton variant="secondary" :disabled="isLoading" @click="openPreview">
           Vista previa
         </UiButton>
         <UiButton variant="secondary" :loading="isExporting" :disabled="isLoading" @click="handleExport">
@@ -712,71 +645,63 @@ onMounted(() => {
     </template>
 
     <!-- Diálogo de Vista Previa del Documento Oficial -->
-    <UiDialog v-model="isPreviewOpen" title="Vista previa: Plan de Trabajo de Tutorías" class="preview-dialog">
+    <UiDialog v-model="isPreviewOpen" title="Vista previa: Plan de Trabajo de Tutorías" class="compliance-preview-dialog">
       <div class="dialog-body">
-        <UiAlert v-if="previewError" tone="danger" title="Aviso">
+        <UiAlert v-if="previewError" tone="danger" title="No se pudo descargar">
           <UiText>{{ previewError }}</UiText>
         </UiAlert>
-        <UiAlert v-if="isPreviewing" tone="info" title="Generando vista previa..." />
+        <UiAlert v-if="isDirty" tone="warning" title="Cambios sin guardar">
+          <UiText>La vista previa muestra la captura actual. La exportación usa la última versión guardada.</UiText>
+        </UiAlert>
+        <DeliverablePreviewPane v-if="task" :task="task">
+          <div class="docx-preview" tabindex="0" role="region" aria-label="Contenido del documento">
+            <div class="docx-header">
+              <h3>Instituto Tecnológico Superior de Monclova</h3>
+              <p>Programa Institucional de Tutorías · Plan de Trabajo</p>
+            </div>
+            <div class="docx-meta">
+              <div><strong>Periodo:</strong> {{ form.semesterLabel }}</div>
+              <div><strong>Grupo:</strong> {{ form.groupSemester }}</div>
+              <div><strong>Carrera:</strong> {{ form.career }}</div>
+              <div><strong>Turno:</strong> {{ form.shift }}</div>
+            </div>
+            <p class="docx-obj"><strong>Objetivo General del Curso:</strong> {{ form.generalObjective || '—' }}</p>
 
-        <iframe
-          v-else-if="previewResult?.previewUrlOrContent"
-          :src="previewResult.previewUrlOrContent"
-          class="preview-frame"
-          title="Vista previa PDF Plan de Trabajo"
-        />
+            <table class="docx-table">
+              <thead>
+                <tr>
+                  <th>Sesión y Fecha</th>
+                  <th>Título</th>
+                  <th>Objetivo</th>
+                  <th>Actividades estratégicas</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="s in form.sessions" :key="s.sessionNumber">
+                  <td><strong>{{ s.sessionNumber }}</strong> · {{ s.dateRange }}</td>
+                  <td>{{ s.title || '—' }}</td>
+                  <td>{{ s.objective || '—' }}</td>
+                  <td>{{ s.strategicActivities || '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
 
-        <!-- Vista previa estructurada fiel al formato DOCX oficial -->
-        <div v-else-if="!previewError" class="docx-preview">
-          <div class="docx-header">
-            <h3>Instituto Tecnológico Superior de Monclova</h3>
-            <p>Programa Institucional de Tutorías · Plan de Trabajo</p>
+            <div class="docx-monthly">
+              <strong>Actividades mensuales:</strong>
+              <ul>
+                <li v-for="item in NORMATIVE_MONTHLY_ACTIVITIES" :key="item">{{ item }}</li>
+              </ul>
+            </div>
+
+            <div class="docx-sign">
+              <img v-if="form.signatureDataUrl" :src="form.signatureDataUrl" alt="Firma" class="signature-img" />
+              <div class="sign-line">TUTOR: {{ form.tutorName }}</div>
+            </div>
           </div>
-          <div class="docx-meta">
-            <div><strong>Periodo:</strong> {{ form.semesterLabel }}</div>
-            <div><strong>Grupo:</strong> {{ form.groupSemester }}</div>
-            <div><strong>Carrera:</strong> {{ form.career }}</div>
-            <div><strong>Turno:</strong> {{ form.shift }}</div>
-          </div>
-          <p class="docx-obj"><strong>Objetivo General del Curso:</strong> {{ form.generalObjective || '—' }}</p>
-
-          <table class="docx-table">
-            <thead>
-              <tr>
-                <th>Sesión y Fecha</th>
-                <th>Título</th>
-                <th>Objetivo</th>
-                <th>Actividades estratégicas</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="s in form.sessions" :key="s.sessionNumber">
-                <td><strong>{{ s.sessionNumber }}</strong> · {{ s.dateRange }}</td>
-                <td>{{ s.title || '—' }}</td>
-                <td>{{ s.objective || '—' }}</td>
-                <td>{{ s.strategicActivities || '—' }}</td>
-              </tr>
-            </tbody>
-          </table>
-
-          <div class="docx-monthly">
-            <strong>Actividades mensuales:</strong>
-            <ul>
-              <li v-for="item in NORMATIVE_MONTHLY_ACTIVITIES" :key="item">{{ item }}</li>
-            </ul>
-          </div>
-
-          <div class="docx-sign">
-            <img v-if="form.signatureDataUrl" :src="form.signatureDataUrl" alt="Firma" class="signature-img" />
-            <div class="sign-line">TUTOR: {{ form.tutorName }}</div>
-          </div>
-        </div>
-
+        </DeliverablePreviewPane>
         <div class="dialog-actions">
           <UiButton variant="secondary" @click="isPreviewOpen = false">Cerrar</UiButton>
-          <UiButton variant="primary" :loading="isExporting" @click="handleExport">
-            Exportar .docx
-          </UiButton>
+          <UiButton variant="primary" :loading="isExporting" @click="handleExport">Exportar .docx</UiButton>
         </div>
       </div>
     </UiDialog>
@@ -961,9 +886,6 @@ onMounted(() => {
   color: var(--color-text-secondary, #64748b);
 }
 
-.preview-dialog {
-  max-width: 860px;
-}
 
 .dialog-body {
   display: flex;
@@ -971,12 +893,6 @@ onMounted(() => {
   gap: 1rem;
 }
 
-.preview-frame {
-  width: 100%;
-  height: 500px;
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 6px;
-}
 
 .docx-preview {
   padding: 1.25rem;
@@ -984,7 +900,7 @@ onMounted(() => {
   color: #0f172a;
   border: 1px solid var(--color-border, #e2e8f0);
   border-radius: 8px;
-  max-height: 520px;
+  max-height: min(30rem, 62dvh);
   overflow-y: auto;
   font-size: 0.8125rem;
 }

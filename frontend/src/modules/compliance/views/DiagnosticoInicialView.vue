@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import DeliveryContextBanner from '../components/DeliveryContextBanner.vue'
-import WorkbookPreviewPane from '../components/WorkbookPreviewPane.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -23,7 +22,7 @@ import type {
   DeliverableTask,
   DiagnosticoInicialPayload,
 } from '../types/compliance'
-import { useDeliverablePreview } from '../deliverablePreview'
+import DeliverablePreviewPane from '../components/DeliverablePreviewPane.vue'
 
 const SHEET_KEY = 'informe_del_diagnostico' as const
 const EXCEL_SHEET_NAME = 'Informe del Diagnóstico '
@@ -36,7 +35,6 @@ const task = ref<DeliverableTask | null>(null)
 const isLoading = ref(true)
 const isSaving = ref(false)
 const isReviewing = ref(false)
-const isPreviewing = ref(false)
 const isExporting = ref(false)
 const isDirty = ref(false)
 const errorMessage = ref('')
@@ -44,7 +42,6 @@ const successMessage = ref('')
 
 // Vista previa
 const isPreviewOpen = ref(false)
-const { previewResult, setPreviewResult } = useDeliverablePreview(isPreviewOpen)
 const previewError = ref('')
 
 const SHIFT_OPTIONS = [
@@ -96,8 +93,7 @@ function markDirty(): void {
 function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): void {
   const pre = loadedTask.prefilledData ?? {}
   const saved = (loadedTask.formPayload ?? {}) as Partial<DiagnosticoInicialPayload>
-  const defaultPeriod =
-    loadedTask.periodoId === 2 ? 'Agosto - Diciembre 2026' : 'Enero - Junio 2026'
+  const defaultPeriod = String(pre.periodo ?? `Periodo ${loadedTask.periodoId}`)
 
   tutorName.value =
     saved.tutorName || String(pre.docente_nombre ?? '') || user?.name || 'Docente Tutor'
@@ -106,7 +102,9 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
   shift.value = saved.shift === 'Vespertino' || pre.turno === 'Vespertino' ? 'Vespertino' : 'Matutino'
   periodLabel.value = saved.periodLabel || defaultPeriod
 
-  const prefilledTotal = typeof pre.total_alumnos === 'number' ? pre.total_alumnos : 0
+  const rawPrefilledTotal = Number(pre.total_alumnos)
+  const prefilledTotal = loadedTask.groupStudents?.length
+    || (Number.isFinite(rawPrefilledTotal) && rawPrefilledTotal > 0 ? rawPrefilledTotal : 0)
   totalReceivedInput.value = String(saved.totalReceivedStudents ?? prefilledTotal)
   droppedOutInput.value = String(saved.droppedOutCount ?? 0)
   dropoutReasons.value = saved.dropoutReasons ?? ''
@@ -236,25 +234,10 @@ async function handleReview(): Promise<void> {
   }
 }
 
-async function openPreview(): Promise<void> {
-  if (!task.value || isPreviewing.value) return
+function openPreview(): void {
+  if (!task.value) return
+  previewError.value = ''
   isPreviewOpen.value = true
-  previewError.value = ''
-  if (!isPersistedTask(task.value.id)) await fetchPreview()
-}
-
-async function fetchPreview(): Promise<void> {
-  if (!task.value || isPreviewing.value) return
-  isPreviewing.value = true
-  previewError.value = ''
-
-  try {
-    setPreviewResult(await complianceApi.previewDeliverableTemplate(task.value.id))
-  } catch (error) {
-    previewError.value = normalizeApiError(error).message
-  } finally {
-    isPreviewing.value = false
-  }
 }
 
 async function handleExport(): Promise<void> {
@@ -270,15 +253,7 @@ async function handleExport(): Promise<void> {
   previewError.value = ''
 
   try {
-    const blob = await complianceApi.exportDeliverableTemplate(task.value.id, SHEET_KEY)
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `DIAGNOSTICO-INICIAL_${task.value.docenteClave}.xlsx`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
+    await complianceApi.downloadDeliverableTemplate(task.value)
     successMessage.value = 'Diagnóstico Inicial exportado desde la plantilla oficial (.xlsx).'
   } catch (error) {
     const normalized = normalizeApiError(error)
@@ -318,7 +293,7 @@ onMounted(() => {
         <UiButton variant="secondary" @click="goBack">
           ← Volver a Cumplimiento
         </UiButton>
-        <UiButton variant="secondary" :disabled="isLoading || isPreviewing" @click="openPreview">
+        <UiButton variant="secondary" :disabled="isLoading" @click="openPreview">
           Vista previa
         </UiButton>
         <UiButton variant="secondary" :loading="isExporting" :disabled="isLoading" @click="handleExport">
@@ -540,70 +515,55 @@ onMounted(() => {
     </template>
 
     <!-- Diálogo de Vista Previa PDF -->
-    <UiDialog v-model="isPreviewOpen" title="Vista previa: Diagnóstico Inicial del Grupo Tutorado" class="preview-dialog">
+    <UiDialog v-model="isPreviewOpen" title="Vista previa: Diagnóstico Inicial del Grupo Tutorado" class="compliance-preview-dialog">
       <div class="dialog-body">
-        <div class="preview-toolbar">
-          <UiButton variant="primary" class="btn-sm" :loading="isExporting" @click="handleExport">
-            Exportar .xlsx
-          </UiButton>
-        </div>
-
-        <UiAlert v-if="previewError" tone="danger" title="Aviso">
+        <UiAlert v-if="previewError" tone="danger" title="No se pudo descargar">
           <UiText>{{ previewError }}</UiText>
         </UiAlert>
-        <WorkbookPreviewPane
-          v-if="isPreviewOpen && task && isPersistedTask(task.id)"
-          :task-id="task.id"
-        />
-        <UiAlert v-else-if="isPreviewing" tone="info" title="Generando vista previa..." />
-
-        <iframe
-          v-else-if="previewResult?.previewUrlOrContent"
-          :src="previewResult.previewUrlOrContent"
-          class="preview-frame"
-          title="Vista previa Diagnóstico Inicial"
-        />
-
-        <!-- Vista previa estructurada fiel a la hoja Informe del Diagnóstico -->
-        <div v-else-if="!previewError" class="sheet-preview">
-          <div class="sheet-header">
-            <h3>INSTITUTO TECNOLÓGICO SUPERIOR DE MONCLOVA</h3>
-            <p>ANÁLISIS DEL DIAGNÓSTICO INICIAL DEL GRUPO TUTORADO</p>
+        <UiAlert v-if="isDirty" tone="warning" title="Cambios sin guardar">
+          <UiText>Vista PDF muestra la captura actual. Vista XLSX y la exportación usan la última versión guardada.</UiText>
+        </UiAlert>
+        <DeliverablePreviewPane v-if="task" :task="task">
+          <div class="sheet-preview" tabindex="0" role="region" aria-label="Contenido del documento">
+            <div class="sheet-header">
+              <h3>INSTITUTO TECNOLÓGICO SUPERIOR DE MONCLOVA</h3>
+              <p>ANÁLISIS DEL DIAGNÓSTICO INICIAL DEL GRUPO TUTORADO</p>
+            </div>
+            <div class="sheet-meta">
+              <div><strong>Tutor:</strong> {{ tutorName }}</div>
+              <div><strong>Fecha:</strong> {{ reportDate }}</div>
+              <div><strong>Grupo:</strong> {{ groupName }}</div>
+              <div><strong>Turno:</strong> {{ shift }}</div>
+              <div><strong>Período:</strong> {{ periodLabel }}</div>
+            </div>
+            <table class="sheet-table">
+              <tbody>
+                <tr>
+                  <th>1. Total de alumnos recibidos</th>
+                  <td>{{ totalReceivedInput }}</td>
+                </tr>
+                <tr>
+                  <th>2. Alumnos que desertaron y motivos</th>
+                  <td>
+                    <strong>{{ droppedOutInput }} desertores</strong>
+                    <div v-if="dropoutReasons">{{ dropoutReasons }}</div>
+                  </td>
+                </tr>
+                <tr>
+                  <th>3. Aprobados y reprobados</th>
+                  <td>Aprobados: <strong>{{ approvedInput }}</strong> · Reprobados: <strong>{{ failedInput }}</strong></td>
+                </tr>
+                <tr>
+                  <th>4. Características generales del grupo</th>
+                  <td>{{ groupCharacteristics || '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-          <div class="sheet-meta">
-            <div><strong>Tutor:</strong> {{ tutorName }}</div>
-            <div><strong>Fecha:</strong> {{ reportDate }}</div>
-            <div><strong>Grupo:</strong> {{ groupName }}</div>
-            <div><strong>Turno:</strong> {{ shift }}</div>
-            <div><strong>Período:</strong> {{ periodLabel }}</div>
-          </div>
-          <table class="sheet-table">
-            <tbody>
-              <tr>
-                <th>1. Total de alumnos recibidos</th>
-                <td>{{ totalReceivedInput }}</td>
-              </tr>
-              <tr>
-                <th>2. Alumnos que desertaron y motivos</th>
-                <td>
-                  <strong>{{ droppedOutInput }} desertores</strong>
-                  <div v-if="dropoutReasons">{{ dropoutReasons }}</div>
-                </td>
-              </tr>
-              <tr>
-                <th>3. Aprobados y reprobados</th>
-                <td>Aprobados: <strong>{{ approvedInput }}</strong> · Reprobados: <strong>{{ failedInput }}</strong></td>
-              </tr>
-              <tr>
-                <th>4. Características generales del grupo</th>
-                <td>{{ groupCharacteristics || '—' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
+        </DeliverablePreviewPane>
         <div class="dialog-actions">
           <UiButton variant="secondary" @click="isPreviewOpen = false">Cerrar</UiButton>
+          <UiButton variant="primary" :loading="isExporting" @click="handleExport">Exportar .xlsx</UiButton>
         </div>
       </div>
     </UiDialog>
@@ -745,22 +705,11 @@ onMounted(() => {
   resize: vertical;
 }
 
-.preview-dialog {
-  max-width: 820px;
-}
 
 .dialog-body {
   display: flex;
   flex-direction: column;
   gap: 1rem;
-}
-
-.preview-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
 }
 
 .dialog-actions {
@@ -769,14 +718,10 @@ onMounted(() => {
   gap: 0.5rem;
 }
 
-.preview-frame {
-  width: 100%;
-  height: 460px;
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 6px;
-}
 
 .sheet-preview {
+  max-height: min(30rem, 62dvh);
+  overflow: auto;
   padding: 1.25rem;
   background-color: #ffffff;
   color: #0f172a;

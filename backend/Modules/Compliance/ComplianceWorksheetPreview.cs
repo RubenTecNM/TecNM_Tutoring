@@ -6,8 +6,9 @@ using static TecNM.Api.Modules.Compliance.OfficeTemplatePackage;
 namespace TecNM.Api.Modules.Compliance;
 
 public sealed record WorksheetPreviewCell(int Row, int Column, string Text);
+public sealed record WorksheetPreviewMerge(int Row, int Column, int RowSpan, int ColumnSpan);
 public sealed record WorksheetPreviewSheet(string Name, int RowCount, int ColumnCount, bool Truncated,
-    IReadOnlyList<WorksheetPreviewCell> Cells);
+    IReadOnlyList<WorksheetPreviewCell> Cells, IReadOnlyList<WorksheetPreviewMerge> Merges);
 
 internal static class ComplianceWorksheetPreview
 {
@@ -58,8 +59,28 @@ internal static class ComplianceWorksheetPreview
             cells.Add(new(row, column, value));
         }
 
-        return new(name, cells.Count == 0 ? 0 : cells.Max(cell => cell.Row),
-            cells.Count == 0 ? 0 : cells.Max(cell => cell.Column), truncated, cells);
+        var rowCount = cells.Count == 0 ? 0 : cells.Max(cell => cell.Row);
+        var columnCount = cells.Count == 0 ? 0 : cells.Max(cell => cell.Column);
+        var anchors = cells.Select(cell => (cell.Row, cell.Column)).ToHashSet();
+        var merges = new List<WorksheetPreviewMerge>();
+        foreach (var range in sheet.Descendants(Spreadsheet + "mergeCell"))
+        {
+            var reference = ((string?)range.Attribute("ref"))?.Split(':', 2);
+            if (reference is not { Length: 2 }
+                || !TryCellPosition(reference[0], out var row, out var column)
+                || !anchors.Contains((row, column))
+                || !TryCellPosition(reference[1], out var lastRow, out var lastColumn)
+                || lastRow < row || lastColumn < column)
+                continue;
+
+            lastRow = Math.Min(lastRow, MaxRows);
+            lastColumn = Math.Min(lastColumn, MaxColumns);
+            rowCount = Math.Max(rowCount, lastRow);
+            columnCount = Math.Max(columnCount, lastColumn);
+            merges.Add(new(row, column, lastRow - row + 1, lastColumn - column + 1));
+        }
+
+        return new(name, rowCount, columnCount, truncated, cells, merges);
     }
 
     private static string CellText(XElement cell, string[] sharedStrings)

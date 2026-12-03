@@ -1,20 +1,25 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using TecNM.Api.Data;
 
 namespace TecNM.Api.Modules.Compliance;
 
-internal sealed record ComplianceFormatOption(string FormatKey, string Title, int ReportingMonth, bool Optional);
+internal sealed record ComplianceFormatOption(string FormatKey, string Title, int ReportingMonth, bool Optional,
+    IReadOnlyList<ScheduledWorkbookTab> ScheduledTabs);
 
 public sealed record FormatComplianceOverview(string FormatKey, string Title, int ReportingMonth, bool Optional,
-    int TotalTutors, int OnTime, int Late, int Pending, int Unassigned);
+    int TotalTutors, int OnTime, int Late, int Pending, int Unassigned, IReadOnlyList<ScheduledWorkbookTab> ScheduledTabs,
+    int UpdatedCount, DateTimeOffset? LatestUpdateAt);
 
-public sealed record FormatTutorEntry(string DocenteClave, string DocenteName, DeliverableListItem? Task);
+public sealed record FormatTutorEntry(string DocenteClave, string DocenteName, DeliverableListItem? Task,
+    bool HasUpdates, IReadOnlyList<string> UpdatedTabKeys);
 
 public sealed class FormatComplianceService(MainDbContext main, TecNMDbContext tutoring, DeliveryScheduleService schedule)
 {
     private sealed record TeacherRow(string Key, string Name);
+    private sealed record FormatAssignment(DeliverableListItem Task, bool HasUpdates, IReadOnlyList<string> UpdatedTabKeys);
     private sealed record FormatSnapshot(IReadOnlyList<ComplianceFormatOption> Formats, IReadOnlyList<TeacherRow> Teachers,
-        ILookup<string, DeliverableListItem> Assignments);
+        ILookup<string, FormatAssignment> Assignments);
 
     public async Task<IReadOnlyList<FormatComplianceOverview>?> GetOverviewAsync(
         int periodId, int report, CancellationToken cancellationToken)
@@ -26,10 +31,12 @@ public sealed class FormatComplianceService(MainDbContext main, TecNMDbContext t
         var total = snapshot.Teachers.Count;
         return snapshot.Formats.Select(format =>
         {
-            var assigned = snapshot.Assignments[format.FormatKey].DistinctBy(task => task.DocenteClave).ToArray();
+            var assigned = snapshot.Assignments[format.FormatKey].DistinctBy(item => item.Task.DocenteClave).ToArray();
+            var updated = assigned.Where(item => item.HasUpdates).Select(item => item.Task.UpdatedAt).ToArray();
             return new FormatComplianceOverview(format.FormatKey, format.Title, format.ReportingMonth, format.Optional,
-                total, assigned.Count(task => task.Status == "OnTime"), assigned.Count(task => task.Status == "Late"),
-                assigned.Count(task => task.Status == "Pending"), total - assigned.Length);
+                total, assigned.Count(item => item.Task.Status == "OnTime"), assigned.Count(item => item.Task.Status == "Late"),
+                assigned.Count(item => item.Task.Status == "Pending"), total - assigned.Length, format.ScheduledTabs,
+                updated.Length, updated.Max());
         }).ToArray();
     }
 
@@ -40,10 +47,14 @@ public sealed class FormatComplianceService(MainDbContext main, TecNMDbContext t
         if (snapshot is null)
             return null;
 
-        var assignments = snapshot.Assignments[formatKey].DistinctBy(task => task.DocenteClave)
-            .ToDictionary(task => task.DocenteClave);
+        var assignments = snapshot.Assignments[formatKey].DistinctBy(item => item.Task.DocenteClave)
+            .ToDictionary(item => item.Task.DocenteClave);
         return snapshot.Teachers.Select(teacher =>
-            new FormatTutorEntry(teacher.Key, teacher.Name, assignments.GetValueOrDefault(teacher.Key))).ToArray();
+        {
+            var assigned = assignments.GetValueOrDefault(teacher.Key);
+            return new FormatTutorEntry(teacher.Key, teacher.Name, assigned?.Task, assigned?.HasUpdates ?? false,
+                assigned?.UpdatedTabKeys ?? []);
+        }).ToArray();
     }
 
     private async Task<FormatSnapshot?> ReadSnapshotAsync(int periodId, int report, string? formatKey,
@@ -62,7 +73,7 @@ public sealed class FormatComplianceService(MainDbContext main, TecNMDbContext t
             .Select(teacher => new TeacherRow(teacher.Key, teacher.FirstName + " " + teacher.LastNames))
             .ToListAsync(cancellationToken);
         if (teachers.Count == 0)
-            return new(formats, teachers, Array.Empty<DeliverableListItem>().ToLookup(task => task.FormatKey));
+            return new(formats, teachers, Array.Empty<FormatAssignment>().ToLookup(item => item.Task.FormatKey));
 
         var teachersInScope = teachers.Select(teacher => teacher.Key).ToArray();
         var types = formats.Select(format => ComplianceService.ToReportType(format.FormatKey)!).ToArray();
@@ -76,13 +87,44 @@ public sealed class FormatComplianceService(MainDbContext main, TecNMDbContext t
             .Select(task => new
             {
                 task.Id, task.TeacherKey, task.PeriodId, task.ReportType, task.ReportingMonth,
-                task.Status, task.DelayDays, task.UpdatedAt, task.ReviewedAt
+                task.Status, task.DelayDays, task.UpdatedAt, task.ReviewedAt, task.FormPayload
             })
             .ToListAsync(cancellationToken);
 
-        return new(formats, teachers, assignments.Select(task =>
-            new DeliverableListItem(task.Id, task.TeacherKey, task.PeriodId,
-                DeliveryScheduleService.FormatKey(task.ReportType), task.ReportingMonth, task.Status,
-                task.DelayDays, task.UpdatedAt, task.ReviewedAt)).ToLookup(task => task.FormatKey));
+        var captured = assignments.Select(task =>
+        {
+            var tabKeys = ReadUpdatedTabs(task.FormPayload);
+            return new FormatAssignment(
+                new DeliverableListItem(task.Id, task.TeacherKey, task.PeriodId,
+                    DeliveryScheduleService.FormatKey(task.ReportType), task.ReportingMonth, task.Status,
+                    task.DelayDays, task.UpdatedAt, task.ReviewedAt),
+                task.Status is "OnTime" or "Late" || HasCapture(task.FormPayload),
+                tabKeys);
+        });
+        return new(formats, teachers, captured.ToLookup(item => item.Task.FormatKey));
+    }
+
+    private static IReadOnlyList<string> ReadUpdatedTabs(JsonElement payload)
+    {
+        if (payload.ValueKind != JsonValueKind.Object
+            || !payload.TryGetProperty("tabs", out var tabs)
+            || tabs.ValueKind != JsonValueKind.Object)
+            return [];
+
+        return tabs.EnumerateObject()
+            .Where(sheet => sheet.Value.ValueKind == JsonValueKind.Object && sheet.Value.EnumerateObject().Any())
+            .Select(sheet => sheet.Name)
+            .ToArray();
+    }
+
+    private static bool HasCapture(JsonElement payload)
+    {
+        if (payload.ValueKind != JsonValueKind.Object)
+            return false;
+
+        return payload.TryGetProperty("tabs", out var tabs)
+            ? tabs.ValueKind == JsonValueKind.Object && tabs.EnumerateObject().Any(sheet =>
+                sheet.Value.ValueKind == JsonValueKind.Object && sheet.Value.EnumerateObject().Any())
+            : payload.EnumerateObject().Any();
     }
 }

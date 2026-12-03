@@ -15,7 +15,7 @@ Migra el flujo del tutor de subida de archivos arbitrarios a **tareas/formulario
 - **Sin subida de archivos como flujo principal:** El tutor no sube archivos arbitrarios. El sistema pre-rellena datos existentes en BD (alumnos, matrículas, números de lista, carrera, semestre, grupo, turno, tutor) y el docente completa únicamente campos faltantes (checklists, calificaciones/incidencias, observaciones y datos requeridos).
 - **Evidencias fotográficas condicionales:** Solo se habilitan/solicitan evidencias fotográficas en los formatos o actividades que lo requieran; no se exigen cuando no aplican.
 - **Tiempos de entrega parametrizables:** Las fechas o ventanas de entrega quedan configurables para agregarse después sin bloquear la captura, guardado, vista previa ni exportación.
-- **Vista previa y exportación desde plantilla:** Al exportar un anexo/formato, los datos persistidos en BD se inyectan en la plantilla oficial correspondiente (respetando hojas y celdas en `.xlsx`) y se ofrece vista previa en el navegador (PDF o visor `.xlsx`) antes o al descargar.
+- **Vista previa y exportación desde plantilla:** La Vista PDF se presenta dentro del diálogo de la aplicación. Al exportar, los datos guardados se inyectan en la plantilla oficial. Los libros también ofrecen Vista XLSX.
 - **Cierre / Reporte Semestral Final:** Se consolida dentro del módulo `metrics` al alcanzar el umbral del 90% (9 de 10 entregas) para elaborar el reporte semestral final.
 
 **Roles y alcance:**
@@ -74,8 +74,6 @@ export type FormatKey =
 
 export type DeliverableStatus = 'Pending' | 'OnTime' | 'Late';
 
-export type PreviewFormat = 'pdf' | 'xlsx';
-
 export interface FormatTabDefinition {
   tabKey: string;
   label: string;
@@ -112,6 +110,7 @@ export interface DocenteComplianceSummary {
   docenteName: string;
   totalDeliverables: number;
   pending: number;
+  pendingRequired: number;
   onTime: number;
   late: number;
   totalDelayDays: number;
@@ -123,14 +122,6 @@ export interface ComplianceFilters {
   formatKey?: FormatKey;
   status?: DeliverableStatus;
   search?: string;
-}
-
-export interface TemplatePreviewResult {
-  deliverableId: string;
-  tabKey?: string;
-  previewFormat: PreviewFormat;
-  previewUrlOrContent: string;
-  fileName: string;
 }
 
 export interface PaginatedResponse<T> {
@@ -185,13 +176,13 @@ Anexos 14, 15 y 19A descargan la última captura guardada en su plantilla oficia
 
 ## Vista previa de los siete formatos
 
-La vista previa abre el PDF de la captura guardada. En los libros mensual y final muestra la hoja seleccionada. La descarga del archivo editable sigue disponible. Los errores de registros reales se muestran en el diálogo.
+La Vista PDF de los anexos Word, el Plan de Trabajo y el Diagnóstico Inicial muestra el diseño integrado con encabezados y tablas. En el tablero muestra los datos guardados y de referencia, con el periodo y la fecha límite cuando existe. En un formulario muestra la captura en pantalla e identifica los cambios sin guardar. La descarga editable usa la versión guardada.
 
 ### Vista previa desde el detalle del docente
 
-Admin abre Vista previa desde la fila de un entregable en Ver detalle. La vista previa ocupa el diálogo y al cerrarla se recupera el mismo detalle. En un libro se puede consultar el PDF completo o seleccionar una hoja. La ruta permanece en Cumplimiento.
+Admin abre Vista previa desde la fila de un entregable en Ver detalle o en Cumplimiento por formato. Al cerrar la vista desde Ver detalle se recupera el mismo detalle. En un libro se puede consultar el documento completo o seleccionar una hoja. La ruta permanece en Cumplimiento.
 
-El tablero muestra un aviso si el registro es de demostración y carece de un PDF guardado. El HTML de la aplicación se revalida al recargar para tomar la versión desplegada.
+Ver detalle muestra el periodo, la entrega y el mes del calendario institucional. Distingue los formatos opcionales y las tareas fuera del calendario. Coordinación puede filtrar por informe, consultar las modificaciones guardadas y descargar. La selección de una hoja programada se comparte entre la consulta, la vista previa y la descarga. Volver de la vista previa conserva el filtro y la posición. La asignación está disponible en una sección desplegable.
 
 ## Calendario de cinco informes
 
@@ -214,14 +205,44 @@ La hoja permite guardar hasta 10 fotografías JPG, PNG o WEBP de máximo 5 MiB c
 
 Coordinación selecciona uno de los cuatro informes de tutor y un formato para consultar el padrón activo y sus estados, incluido «Sin asignar». Puede buscar por clave o nombre, filtrar por estado y usar las acciones de formulario, vista previa, exportación y revisión de una tarea asignada.
 
+El panel muestra cuántos docentes tienen actualizaciones, la fecha más reciente registrada y el estado de captura de cada tarea. En los libros mensual y final, cada fila asignada muestra las hojas guardadas sobre el total del libro, por ejemplo «Borrador (2/6 hojas)». El conteo general del libro se conserva al seleccionar una hoja. El filtro «Con actualizaciones» o «Sin cambios» se aplica junto con el estado y la búsqueda. «Sin cambios» muestra solo tareas asignadas y aún sin captura. Formulario, vista previa y exportación usan la misma hoja seleccionada.
+
+El indicador y la columna «Pendientes obligatorios» de Coordinación muestran el conteo de tareas asignadas obligatorias pendientes. Las tarjetas usan el resumen de todo el conjunto filtrado. El Anexo 15 sigue visible como opcional y su estado se consulta en el detalle.
+
 ## Tareas agrupadas por informe
 
 El docente ve sus tareas dentro de cada uno de los cuatro informes y puede filtrar por informe, por mes, por formato y por estado. Los contadores muestran el avance real de la secuencia aunque se filtren las filas. Las tareas anteriores que quedan fuera del calendario se muestran aparte. Las opciones de consulta y exportación siguen disponibles en informes bloqueados.
 
 ## Vista previa de hojas
 
-Diagnóstico Inicial, Seguimiento Mensual y Seguimiento Final pueden alternar entre PDF oficial y vista de hojas. La tabla se genera a partir del archivo del backend para mostrar la captura guardada y permite elegir una hoja de la plantilla. La descarga oficial permanece disponible con ambas vistas.
+Diagnóstico Inicial, Seguimiento Mensual y Seguimiento Final abren en Vista PDF y permiten alternar a Vista XLSX. En los libros de seguimiento, ambas vistas usan las celdas guardadas de la hoja seleccionada. Vista XLSX agrega letras y números de coordenadas. Los registros de demostración sin archivo muestran un aviso. La descarga editable permanece disponible.
 
 ## Protección de cambios sin guardar
 
 Los siete formularios de Cumplimiento y el formulario de captura del tablero avisan antes de salir con cambios sin guardar. En la navegación interna se muestra la confirmación de la aplicación. Al recargar o cerrar la pestaña, se solicita el aviso nativo del navegador. Un guardado exitoso o descartar los cambios desactiva el aviso. Un error al guardar mantiene la protección.
+
+La vista previa comparte un diálogo amplio y adaptable en los siete formatos.
+
+## Catálogo de periodos escolares
+
+El selector usa el catálogo de la base principal. Consulta el [contrato de periodos](../../../../../backend/Modules/AcademicPeriods/specs/academic_periods.spec.md).
+
+## Apertura de formularios después de un despliegue
+
+Abrir formulario, Capturar y Consultar abren la ruta del formato con la tarea seleccionada. Si Vite detecta que falta un recurso de la aplicación anterior, se abre esa misma ruta con una carga completa. Si hay cambios sin guardar se conserva el formulario y se muestra un aviso. Otros errores de navegación aparecen en el tablero o en el detalle del docente.
+
+## Abrir la hoja del documento programado
+
+En las tareas del tutor y en Ver detalle o Cumplimiento por formato de Coordinación, las acciones de apertura seleccionan la hoja programada. Si el libro tiene varios documentos para el informe, se elige cuál abrir. Los formularios aceptan `?tabKey=` con una clave de su propio libro y la conservan al recargar. Una URL antigua o con clave inválida abre la hoja inicial habitual. Cambiar de hoja mantiene el aviso de cambios sin guardar.
+
+## Calendario en interfaz, Plan de Trabajo multianual y padrón de grupos
+
+- `PlanTrabajo` conserva las fechas oficiales de 2026 y calcula 16 rangos editables de lunes a viernes para otros años. Parte del primer lunes de febrero o del primer lunes a partir del 15 de agosto, según el calendario del periodo. Las fechas ya guardadas se conservan. Sin un calendario reconocible muestra «Semana N».
+- `DeliveryContextBanner` resuelve el documento del calendario según formato e informe aplicable, mostrando número de informe, mes fijo y fecha límite configurada.
+- `CoordinatorDeliverySchedulePanel` previsualiza en vivo la fecha límite al editar días y valida el rango del mes antes de guardar.
+- `SeguimientoMensual` y `SeguimientoFinal` muestran indicador de pestaña con cambios sin guardar (`●`) y permiten eliminar filas agregadas dinámicamente cuando hay más de una fila. `Anexo14` acota los meses disponibles al calendario del periodo.
+- Coordinación administra asignaciones de grupos tutorados por periodo (`tutoring_group_assignments`) y el tutor visualiza su alcance de grupo, carrera, semestre y turno, prellenando sus formatos.
+- Cuando la captura está vacía y el grupo tiene estudiantes inscritos en BD Principal, los anexos cargan la lista real de alumnos (`groupStudents`: número de lista, matrícula y nombre) en lugar de datos de demostración.
+- En Cumplimiento por formato se muestra el resumen de tutores con actualizaciones, fecha de última actualización y filtros «Con actualizaciones» / «Sin cambios» (evaluados por hoja cuando se selecciona una pestaña de libro), y la exportación respeta la hoja elegida.
+- Los contadores generales y tablas de Coordinación distinguen pendientes obligatorios de pendientes opcionales y excluyen el `Anexo15` pendiente del total general requerido.
+- Las descargas unifican el nombre de archivo con formato, periodo, clave docente, número de entrega y hoja cuando aplica.

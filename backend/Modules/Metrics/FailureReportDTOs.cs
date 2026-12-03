@@ -2,7 +2,7 @@ namespace TecNM.Api.Modules.Metrics;
 
 public sealed record FailureReportQuery(
     int PeriodoId, int Page = 1, int Limit = 10, short? Month = null,
-    string? RiskLevel = null, string? Search = null);
+    string? RiskLevel = null, string? Search = null, short? EntregaNumero = null);
 
 public sealed record CreateFailureReportRequest(
     int PeriodoId, string? ClaveMateria, string? Grupo, short ReportingMonth,
@@ -20,3 +20,14 @@ public sealed record FailureReportPage(IReadOnlyList<FailureReportResponse> Data
 
 public enum FailureReportOutcome { Created, Existing, Invalid, Conflict }
 public sealed record FailureReportResult(FailureReportOutcome Outcome, FailureReportResponse? Report = null, string? Message = null);
+
+public sealed record MonthlyFailureMetric(short Month, long TotalStudents, long FailedStudents, decimal FailurePercentage,
+    IReadOnlyList<string> Sources);
+
+public sealed record ReferralAreaMetric(string AreaCode, string AreaLabel, long Count, decimal Percentage);
+
+public sealed record MonthlyReferralMetric(int Month, long Count, long? TotalStudents, decimal? Percentage);
+
+public sealed record ReportsAnalytics(IReadOnlyList<MonthlyFailureMetric> MonthlySeries,
+    IReadOnlyList<ReferralAreaMetric> ReferralAreas, long TotalReferrals,
+    IReadOnlyList<MonthlyReferralMetric> MonthlyReferrals);

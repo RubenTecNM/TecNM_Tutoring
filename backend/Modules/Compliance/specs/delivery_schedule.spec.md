@@ -25,3 +25,7 @@
 - `GET /api/compliance/deliveries/{periodoId}` para User. Solo consulta tareas del docente de la sesión. Devuelve los informes 1 a 4 con sus tareas y avance de secuencia. Agrupa formatos con la misma regla de la secuencia y conserva tareas antiguas sin informe en un bloque separado.
 - Filtros opcionales `entregaNumero` (1 a 4), `month`, `formatKey` y `status`. Se filtran las tareas visibles sin alterar los requisitos de avance. Un periodo sin calendario puede mostrar sus tareas sin informe cuando no se pide un informe específico.
 - Las vistas previas, exportaciones y formularios mantienen sus rutas. Los endpoints de listado y resúmenes existentes conservan su contrato.
+
+## Hojas programadas de un libro
+- El catálogo guarda la clave de hoja de cada documento mensual o final. El calendario devuelve `tabKey` para esos documentos.
+- Los listados de tareas y el resumen por formato incluyen `scheduledTabs` con título y clave, en orden del informe. Cada libro conserva una sola tarea y estado de entrega. Un libro fuera del calendario no recibe una hoja programada.

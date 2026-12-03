@@ -7,15 +7,27 @@ public sealed record ComplianceSummaryQuery(
     string? FormatKey = null, string? Status = null, string? Search = null);
 
 public sealed record TeacherComplianceSummary(
-    string DocenteClave, string DocenteName, int TotalDeliverables,
-    int Pending, int OnTime, int Late, int TotalDelayDays);
+    string DocenteClave, string DocenteName, int TotalDeliverables, int RequiredTotal,
+    int Pending, int PendingRequired, int PendingOptional, int OnTime, int Late, int TotalDelayDays);
+
+public sealed record ComplianceSummaryTotals(
+    int TotalDeliverables, int RequiredTotal, int Pending, int PendingRequired, int PendingOptional,
+    int OnTime, int Late, int TotalDelayDays);
 
 public sealed record ComplianceSummaryPage(
-    IReadOnlyList<TeacherComplianceSummary> Data, int Page, int Limit, int Total);
+    IReadOnlyList<TeacherComplianceSummary> Data, int Page, int Limit, int Total, ComplianceSummaryTotals Summary);
+
+public sealed record ScheduledWorkbookTab(string TabKey, string Label);
+public sealed record DeliverableReportContext(int Number, int Month, int Year, bool Optional);
+public sealed record GroupStudentItem(int ListNumber, string ControlNumber, string FullName);
 
 public sealed record DeliverableListItem(
     Guid Id, string DocenteClave, int PeriodoId, string FormatKey, short ReportingMonth,
-    string Status, int DelayDays, DateTimeOffset? UpdatedAt, DateTimeOffset? ReviewedAt);
+    string Status, int DelayDays, DateTimeOffset? UpdatedAt, DateTimeOffset? ReviewedAt)
+{
+    public IReadOnlyList<ScheduledWorkbookTab> ScheduledTabs { get; init; } = [];
+    public DeliverableReportContext? DeliveryReport { get; init; }
+}
 
 public sealed record DeliverableListPage(
     IReadOnlyList<DeliverableListItem> Data, int Page, int Limit, int Total);
@@ -30,6 +42,8 @@ public sealed record DeliverableFormTask(
     JsonElement FormPayload, DateTimeOffset? ReviewedAt, string FormatKey)
 {
     public DeliveryBlockingReport? BlockingReport { get; init; }
+    public DeliverableReportContext? DeliveryReport { get; init; }
+    public IReadOnlyList<GroupStudentItem> GroupStudents { get; init; } = [];
 
     public string Title => FormatKey switch
     {

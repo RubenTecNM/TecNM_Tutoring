@@ -1,4 +1,4 @@
-import type { PaginatedResponse, PreviewFormat } from '../../compliance/types/compliance'
+import type { PaginatedResponse } from '../../compliance/types/compliance'
 
 export type CoordinatorFormatKey =
   | 'ReporteSemestralCoordinador'
@@ -89,6 +89,7 @@ export interface CreateFailureReportRequest {
 
 export interface MetricsFilters {
   periodoId: number
+  entregaNumero?: number
   month?: number
   riskLevel?: RiskLevel
   search?: string
@@ -101,14 +102,6 @@ export interface UnitResultsImportResponse {
   importedRows: number
   highRiskSubjects: number
   importedAt: string
-}
-
-export interface WorkbookPreviewResult {
-  workbookId: string
-  tabKey?: CoordinatorSheetKey
-  previewFormat: PreviewFormat
-  previewUrlOrContent: string
-  fileName: string
 }
 
 export interface UnitFailureCapture {
@@ -151,4 +144,44 @@ export interface FailureReportSummary {
 
 export type PaginatedFailureReports = PaginatedResponse<FailureReportItem> & {
   summary: FailureReportSummary
+}
+
+export type FailureChartSource = 'Metrics' | 'MonthlyFollowUp' | 'FinalFollowUp'
+
+export interface MonthlyFailureMetric {
+  month: number
+  totalStudents: number
+  failedStudents: number
+  failurePercentage: number
+  sources: FailureChartSource[]
+}
+
+export type ReferralAreaCode = 'SP' | 'SS' | 'AA' | 'APAA' | 'AS' | 'AD' | 'BM' | 'BT' | 'BA'
+
+export interface ReferralAreaMetric {
+  areaCode: ReferralAreaCode | string
+  areaLabel: string
+  count: number
+  percentage: number
+}
+
+export interface MonthlyReferralMetric {
+  month: number
+  count: number
+  totalStudents: number | null
+  percentage: number | null
+}
+
+export interface MonthlyAnalyticsPoint {
+  month: number
+  reportNumber?: number
+  failure?: MonthlyFailureMetric
+  referral?: MonthlyReferralMetric
+}
+
+export interface ReportsAnalytics {
+  monthlySeries: MonthlyFailureMetric[]
+  referralAreas: ReferralAreaMetric[]
+  totalReferrals: number
+  monthlyReferrals: MonthlyReferralMetric[]
 }

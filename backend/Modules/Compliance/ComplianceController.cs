@@ -53,14 +53,20 @@ public sealed class ComplianceController(ComplianceService service, PhotoEvidenc
     }
 
     [HttpGet("tasks/{id:guid}/export")]
-    public async Task<IActionResult> ExportTask(Guid id, [FromServices] ComplianceDocumentExport exporter,
-        CancellationToken cancellationToken)
+    public async Task<IActionResult> ExportTask(Guid id, [FromQuery] string? tabKey,
+        [FromServices] ComplianceDocumentExport exporter, CancellationToken cancellationToken)
     {
         var result = await GetTask(id, cancellationToken);
         if (result.Result is not OkObjectResult { Value: DeliverableFormTask task })
             return result.Result!;
 
-        var document = await exporter.ExportAsync(task, cancellationToken);
+        if (task.FormatKey == "DiagnosticoInicial" && tabKey == "informe_del_diagnostico")
+            tabKey = null;
+
+        if (tabKey is not null && task.Tabs?.Any(tab => tab.TabKey == tabKey) != true)
+            return BadRequest(new { message = "La hoja seleccionada no pertenece a este formato." });
+
+        var document = await exporter.ExportAsync(task, cancellationToken, preview: false, tabKey: tabKey);
         return document is null
             ? StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "La plantilla no está disponible." })
             : File(document.Content, document.ContentType, document.FileName);

@@ -62,12 +62,78 @@ public sealed class ComplianceWorkbookExport(IWebHostEnvironment environment, IC
                 }
 
                 if (!preview)
-                    AddCaptureSheet(archive, task, saved, tabs);
+                {
+                    if (tabKey is not null)
+                        RetainSingleSheet(archive, tabs, tabKey);
+                    else
+                        AddCaptureSheet(archive, task, saved, tabs);
+                }
                 else if (tabKey is not null)
                     SelectSheet(archive, tabs, tabKey);
             }
         }
         return output.ToArray();
+    }
+
+    private static void RetainSingleSheet(ZipArchive archive, IReadOnlyList<DeliverableTab> tabs, string tabKey)
+    {
+        const string workbookPath = "xl/workbook.xml";
+        const string relsPath = "xl/_rels/workbook.xml.rels";
+        const string contentTypesPath = "[Content_Types].xml";
+        const string stringsPath = "xl/sharedStrings.xml";
+
+        var workbook = ReadXml(archive, workbookPath);
+        var relationships = ReadXml(archive, relsPath);
+        var contentTypes = ReadXml(archive, contentTypesPath);
+        var sheets = workbook.Root!.Element(Spreadsheet + "sheets")!.Elements().ToArray();
+        XDocument? retained = null;
+
+        for (var index = 0; index < sheets.Length; index++)
+        {
+            var sheet = sheets[index];
+            var relId = (string)sheet.Attribute(OfficeRelationships + "id")!;
+            var relationship = relationships.Root!.Elements().Single(item => (string?)item.Attribute("Id") == relId);
+            var target = (string)relationship.Attribute("Target")!;
+            var path = target.StartsWith('/') ? target[1..] : $"xl/{target}";
+
+            if (index < tabs.Count && tabs[index].TabKey == tabKey)
+            {
+                sheet.SetAttributeValue("state", null);
+                var ws = ReadXml(archive, path);
+                var sheetView = ws.Root!.Element(Spreadsheet + "sheetViews")?.Element(Spreadsheet + "sheetView");
+                sheetView?.SetAttributeValue("tabSelected", "1");
+                retained = ws;
+                WriteXml(archive, path, ws);
+                continue;
+            }
+
+            sheet.Remove();
+            relationship.Remove();
+            archive.GetEntry(path)?.Delete();
+            archive.GetEntry($"xl/worksheets/_rels/{Path.GetFileName(path)}.rels")?.Delete();
+            contentTypes.Root!.Elements()
+                .FirstOrDefault(item => (string?)item.Attribute("PartName") == $"/{path}")?.Remove();
+        }
+
+        var wbView = workbook.Root.Element(Spreadsheet + "bookViews")?.Element(Spreadsheet + "workbookView");
+        wbView?.SetAttributeValue("activeTab", 0);
+        wbView?.SetAttributeValue("firstSheet", 0);
+
+        if (retained is not null && archive.GetEntry(stringsPath) is not null)
+        {
+            var strings = ReadXml(archive, stringsPath);
+            var used = retained.Descendants(Spreadsheet + "c")
+                .Where(cell => (string?)cell.Attribute("t") == "s")
+                .Select(cell => (int?)cell.Element(Spreadsheet + "v")).OfType<int>().ToHashSet();
+            foreach (var (element, idx) in strings.Root!.Elements(Spreadsheet + "si").Select((item, idx) => (item, idx)))
+                if (!used.Contains(idx))
+                    element.ReplaceNodes(new XElement(Spreadsheet + "t", ""));
+            WriteXml(archive, stringsPath, strings);
+        }
+
+        WriteXml(archive, workbookPath, workbook);
+        WriteXml(archive, relsPath, relationships);
+        WriteXml(archive, contentTypesPath, contentTypes);
     }
 
     private static void SelectSheet(ZipArchive archive, IReadOnlyList<DeliverableTab> tabs, string tabKey)
@@ -420,10 +486,13 @@ public sealed class ComplianceWorkbookExport(IWebHostEnvironment environment, IC
                 new XAttribute(XNamespace.Xml + "space", "preserve"),
                 ToCellText(value))));
 
-    private static string ToCellText(string value)
+    internal static string ToCellText(string value)
     {
         const int maxLength = 32767;
-        var text = new StringBuilder(Math.Min(value.Length, maxLength));
+        var text = new StringBuilder(Math.Min(value.Length + 1, maxLength));
+        if (StartsWithFormulaTrigger(value))
+            text.Append('\'');
+
         foreach (var rune in value.EnumerateRunes())
         {
             if (text.Length + rune.Utf16SequenceLength > maxLength)
@@ -432,6 +501,17 @@ public sealed class ComplianceWorkbookExport(IWebHostEnvironment environment, IC
                 text.Append(rune.ToString());
         }
         return text.ToString();
+    }
+
+    private static bool StartsWithFormulaTrigger(string value)
+    {
+        foreach (var ch in value)
+        {
+            if (char.IsWhiteSpace(ch) || char.IsControl(ch) && ch is not ('\t' or '\r'))
+                continue;
+            return ch is '=' or '+' or '-' or '@' or '\t' or '\r';
+        }
+        return false;
     }
 
     private static JsonElement ReadObject(JsonElement item, string key) =>

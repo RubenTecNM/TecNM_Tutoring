@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import DeliveryContextBanner from '../components/DeliveryContextBanner.vue'
-import WorkbookPreviewPane from '../components/WorkbookPreviewPane.vue'
 import FinalReportPhotoEvidence from '../components/FinalReportPhotoEvidence.vue'
-import { computed, onMounted, ref, toRaw } from 'vue'
+import { computed, ref, toRaw, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   UiAlert,
@@ -25,7 +24,8 @@ import type {
   PlanTrabajoSignatureMode,
   SeguimientoFinalTabKey,
 } from '../types/compliance'
-import { useDeliverablePreview } from '../deliverablePreview'
+import DeliverablePreviewPane from '../components/DeliverablePreviewPane.vue'
+import { useWorkbookTabRoute } from '../composables/useWorkbookTabRoute'
 
 interface TabMeta {
   tabKey: SeguimientoFinalTabKey
@@ -66,6 +66,10 @@ const REFERRED_AREAS = [
   'Tutorías',
   'Académico',
   'Desempeño',
+  'Actividades Deportivas',
+  'Beca Manutención',
+  'Beca Transporte',
+  'Beca Alimenticia',
 ]
 
 const SIGNATURE_MODE_OPTIONS: { value: PlanTrabajoSignatureMode; label: string }[] = [
@@ -87,22 +91,20 @@ const router = useRouter()
 
 const currentUser = ref<UserResponse | null>(null)
 const task = ref<DeliverableTask | null>(null)
-const activeTabKey = ref<SeguimientoFinalTabKey>('anexo_19_reporte_semestral')
 const pendingPhotos = ref<File[]>([])
 const completedTabs = ref<Set<SeguimientoFinalTabKey>>(new Set())
 
 const isLoading = ref(true)
 const isSaving = ref(false)
 const isReviewing = ref(false)
-const isPreviewing = ref(false)
 const isExporting = ref(false)
 const isTabDirty = ref(false)
+const { activeTabKey, selectTab } = useWorkbookTabRoute(TABS, 'anexo_19_reporte_semestral', isTabDirty, isSaving)
 const errorMessage = ref('')
 const successMessage = ref('')
 
 // Vista previa
 const isPreviewOpen = ref(false)
-const { previewResult, setPreviewResult } = useDeliverablePreview(isPreviewOpen)
 const previewError = ref('')
 
 // Encabezado compartido
@@ -406,8 +408,18 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoFina
     ? structuredClone(toRaw(value)) as T[]
     : structuredClone(fallback)
 
+  const groupRoster = loadedTask.groupStudents ?? []
+
   if (tabKey === 'anexo_19_reporte_semestral') {
-    tab19Rows.value = readRows(saved.rows, isRealWorkbook.value ? [] : demoRows.anexo)
+    const realTab19 = groupRoster.map((s, idx) => ({
+      listNumber: idx + 1,
+      studentName: s.fullName,
+      groupCount: '',
+      individualCount: '',
+      referredCount: '',
+      referredArea: '',
+    }))
+    tab19Rows.value = readRows(saved.rows, isRealWorkbook.value ? realTab19 : demoRows.anexo)
       .map((row, idx) => ({
         listNumber: idx + 1,
         studentName: toText(row.studentName),
@@ -418,8 +430,9 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoFina
       }))
     tab19Observations.value = toText(saved.observations as string | undefined)
   } else if (tabKey === 'informe_final_tutores') {
+    const rosterCount = groupRoster.length > 0 ? String(groupRoster.length) : ''
     const defaults = isRealWorkbook.value
-      ? { ...defaultInforme, totalStudents: '', approvedCount: '', failedCount: '', droppedOutCount: '' }
+      ? { ...defaultInforme, totalStudents: rosterCount, approvedCount: '', failedCount: '', droppedOutCount: '' }
       : defaultInforme
     tabInforme.value = { ...defaults }
     for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {
@@ -456,21 +469,30 @@ function hydrateCompletedTabs(loadedTask: DeliverableTask): void {
   completedTabs.value = done
 }
 
-async function loadWorkbook(): Promise<void> {
+let loadSequence = 0
+
+async function loadWorkbook(deliverableId: string): Promise<void> {
+  const sequence = ++loadSequence
   isLoading.value = true
+  task.value = null
+  isTabDirty.value = false
+  pendingPhotos.value = []
   errorMessage.value = ''
+  successMessage.value = ''
 
   try {
-    currentUser.value = await me()
-    const deliverableId = String(route.params.deliverableId ?? '')
+    const user = await me()
+    if (sequence !== loadSequence) return
     const loaded = await complianceApi.getDeliverableForm(deliverableId, activeTabKey.value)
+    if (sequence !== loadSequence) return
+    currentUser.value = user
     task.value = loaded
 
     const pre = loaded.prefilledData ?? {}
     defaultHeader = {
       instituteName: String(pre.plantel ?? 'Instituto Tecnológico Superior de Monclova'),
       tutorName: String(pre.docente_nombre ?? currentUser.value?.name ?? 'Docente Tutor'),
-      periodLabel: String(pre.periodo ?? (loaded.periodoId === 2 ? 'Agosto - Diciembre 2026' : 'Enero - Junio 2026')),
+      periodLabel: String(pre.periodo ?? `Periodo ${loaded.periodoId}`),
       reportDate: new Date().toISOString().slice(0, 10),
       educationalProgram: String(pre.carrera ?? (isRealWorkbook.value ? '' : 'Ingeniería en Sistemas Computacionales')),
       semester: String(pre.semestre ?? (isRealWorkbook.value ? '' : '1°')),
@@ -482,26 +504,23 @@ async function loadWorkbook(): Promise<void> {
     hydrateCompletedTabs(loaded)
     hydrateTabFromTask(loaded, activeTabKey.value)
   } catch (error) {
-    errorMessage.value = normalizeApiError(error).message
+    if (sequence === loadSequence) errorMessage.value = normalizeApiError(error).message
   } finally {
-    isLoading.value = false
+    if (sequence === loadSequence) isLoading.value = false
   }
 }
 
-function switchTab(nextKey: SeguimientoFinalTabKey): void {
-  if (nextKey === activeTabKey.value || isSaving.value || !task.value) return
-  if (isTabDirty.value) {
-    const proceed = window.confirm(
-      'Hay cambios sin guardar en la pestaña actual. ¿Deseas descartarlos y cambiar de pestaña?',
-    )
-    if (!proceed) return
-  }
+watch(() => String(route.params.deliverableId ?? ''), deliverableId => {
+  void loadWorkbook(deliverableId)
+}, { immediate: true })
+
+watch(activeTabKey, tabKey => {
+  if (!task.value) return
   pendingPhotos.value = []
-  activeTabKey.value = nextKey
   errorMessage.value = ''
   successMessage.value = ''
-  hydrateTabFromTask(task.value, nextKey)
-}
+  hydrateTabFromTask(task.value, tabKey)
+})
 
 function validateNonNegCountField(raw: string, label: string): string | null {
   const clean = toText(raw)
@@ -690,24 +709,10 @@ function handleSignatureImageUpload(event: Event): void {
   input.value = ''
 }
 
-async function openPreview(): Promise<void> {
-  if (!task.value || isPreviewing.value) return
+function openPreview(): void {
+  if (!task.value) return
+  previewError.value = ''
   isPreviewOpen.value = true
-  previewError.value = ''
-  if (!isPersistedTask(task.value.id)) await fetchPreview()
-}
-
-async function fetchPreview(): Promise<void> {
-  if (!task.value || isPreviewing.value) return
-  isPreviewing.value = true
-  previewError.value = ''
-  try {
-    setPreviewResult(await complianceApi.previewDeliverableTemplate(task.value.id, activeTabKey.value))
-  } catch (error) {
-    previewError.value = normalizeApiError(error).message
-  } finally {
-    isPreviewing.value = false
-  }
 }
 
 async function handleExport(): Promise<void> {
@@ -717,16 +722,8 @@ async function handleExport(): Promise<void> {
   previewError.value = ''
 
   try {
-    const blob = await complianceApi.exportDeliverableTemplate(task.value.id, activeTabKey.value)
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `Seguimiento_Final_${task.value.docenteClave}.xlsx`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
-    successMessage.value = 'Libro final exportado desde plantilla oficial (.xlsx).'
+    await complianceApi.downloadDeliverableTemplate(task.value, activeTabKey.value)
+    successMessage.value = 'Hoja del libro final exportada desde plantilla oficial (.xlsx).'
   } catch (error) {
     const normalized = normalizeApiError(error)
     const msg =
@@ -746,9 +743,6 @@ function goBack(): void {
 
 useUnsavedChangesGuard(isTabDirty)
 
-onMounted(() => {
-  void loadWorkbook()
-})
 </script>
 
 <template>
@@ -760,7 +754,7 @@ onMounted(() => {
     <template #actions>
       <div class="top-actions">
         <UiButton variant="secondary" @click="goBack">← Volver a Cumplimiento</UiButton>
-        <UiButton variant="secondary" :disabled="isLoading || isPreviewing" @click="openPreview">
+        <UiButton variant="secondary" :disabled="isLoading" @click="openPreview">
           Vista previa
         </UiButton>
         <UiButton variant="secondary" :loading="isExporting" :disabled="isLoading" @click="handleExport">
@@ -827,7 +821,7 @@ onMounted(() => {
               class="sheet-tab-btn"
               :class="{ active: tab.tabKey === activeTabKey }"
               :aria-selected="tab.tabKey === activeTabKey"
-              @click="switchTab(tab.tabKey)"
+              @click="selectTab(tab.tabKey)"
             >
               <span>{{ tab.label }}</span>
               <span v-if="completedTabs.has(tab.tabKey)" aria-label="Guardada">✓</span>
@@ -1278,23 +1272,17 @@ onMounted(() => {
       </div>
     </template>
 
-    <!-- Diálogo de Vista Previa PDF -->
-    <UiDialog v-model="isPreviewOpen" :title="`Vista previa: ${activeTabMeta.label}`" class="preview-dialog">
+    <!-- Diálogo de vista previa -->
+    <UiDialog v-model="isPreviewOpen" :title="`Vista previa: ${activeTabMeta.label}`" class="compliance-preview-dialog">
       <div class="dialog-body">
-        <div class="preview-toolbar">
-          <UiButton variant="primary" class="btn-sm" :loading="isExporting" @click="handleExport">Exportar .xlsx</UiButton>
-        </div>
-        <UiAlert v-if="previewError" tone="danger" title="Aviso"><UiText>{{ previewError }}</UiText></UiAlert>
-        <WorkbookPreviewPane
-          v-if="isPreviewOpen && task && isPersistedTask(task.id)"
-          :task-id="task.id"
-          :tab-key="activeTabKey"
-        />
-        <UiAlert v-else-if="isPreviewing" tone="info" title="Generando vista previa..." />
-        <iframe v-else-if="previewResult?.previewUrlOrContent" :src="previewResult.previewUrlOrContent" class="preview-frame" title="Vista previa final" />
-        <pre v-else-if="!previewError" class="payload-preview">{{ JSON.stringify(getTabPayload(activeTabKey), null, 2) }}</pre>
+        <UiAlert v-if="isTabDirty" tone="warning" title="Cambios sin guardar">
+          <UiText>La vista previa y la exportación muestran la última versión guardada.</UiText>
+        </UiAlert>
+        <UiAlert v-if="previewError" tone="danger" title="No se pudo descargar"><UiText>{{ previewError }}</UiText></UiAlert>
+        <DeliverablePreviewPane v-if="task" :task="task" :tab-key="activeTabKey" />
         <div class="dialog-actions">
           <UiButton variant="secondary" @click="isPreviewOpen = false">Cerrar</UiButton>
+          <UiButton variant="primary" :loading="isExporting" @click="handleExport">Exportar .xlsx</UiButton>
         </div>
       </div>
     </UiDialog>
@@ -1339,11 +1327,8 @@ onMounted(() => {
 .signature-canvas { border: 1px dashed var(--color-border-medium, #94a3b8); border-radius: 6px; background: #ffffff; touch-action: none; max-width: 100%; }
 .signature-img { max-height: 70px; max-width: 220px; border: 1px solid var(--color-border, #e2e8f0); border-radius: 4px; background: #ffffff; padding: 0.25rem; margin-bottom: 0.5rem; display: block; }
 .confirm-checkbox { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; cursor: pointer; }
-.preview-dialog { max-width: 860px; }
 .dialog-body { display: flex; flex-direction: column; gap: 1rem; }
-.preview-toolbar, .dialog-actions { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.dialog-actions { display: flex; justify-content: flex-end; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .dialog-actions { justify-content: flex-end; }
-.preview-frame { width: 100%; height: 460px; border: 1px solid var(--color-border, #e2e8f0); border-radius: 6px; }
-.payload-preview { margin: 0; padding: 0.75rem; max-height: 360px; overflow: auto; font-size: 0.76rem; background: var(--color-bg-light, #f8fafc); border: 1px solid var(--color-border, #e2e8f0); border-radius: 6px; }
 .btn-sm { padding: 0.3rem 0.7rem; font-size: 0.8125rem; width: fit-content; }
 </style>

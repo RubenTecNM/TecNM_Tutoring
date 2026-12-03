@@ -17,12 +17,19 @@ export type ReportType =
 
 export type DeliverableStatus = 'Pending' | 'OnTime' | 'Late'
 
-export type PreviewFormat = 'pdf' | 'xlsx'
-
 export interface FormatTabDefinition {
   tabKey: string
   label: string
   requiresPhotoEvidence?: boolean
+}
+
+export type ScheduledWorkbookTab = Pick<FormatTabDefinition, 'tabKey' | 'label'>
+
+export interface DeliverableReportContext {
+  number: number
+  month: number
+  year: number
+  optional: boolean
 }
 
 export interface PrefilledFieldValue {
@@ -36,6 +43,12 @@ export interface DeliverablePhoto {
   fileName: string
 }
 
+export interface GroupStudentItem {
+  listNumber: number
+  controlNumber: string
+  fullName: string
+}
+
 export interface DeliverableTask {
   id: string
   docenteClave: string
@@ -45,6 +58,9 @@ export interface DeliverableTask {
   title: string
   hasTabs: boolean
   tabs?: FormatTabDefinition[]
+  scheduledTabs?: ScheduledWorkbookTab[]
+  deliveryReport?: DeliverableReportContext | null
+  groupStudents?: GroupStudentItem[]
   activeTabKey?: string
   reportingMonth?: number
   status: DeliverableStatus
@@ -70,7 +86,10 @@ export interface DocenteComplianceSummary {
   docenteClave: string
   docenteName: string
   totalDeliverables: number
+  requiredTotal?: number
   pending: number
+  pendingRequired: number
+  pendingOptional?: number
   onTime: number
   late: number
   totalDelayDays: number
@@ -87,19 +106,18 @@ export interface ComplianceFilters {
   search?: string
 }
 
-export interface TemplatePreviewResult {
-  deliverableId: string
-  tabKey?: string
-  previewFormat: PreviewFormat
-  previewUrlOrContent: string
-  fileName: string
-}
-
 export interface PaginatedResponse<T> {
   data: T[]
   page: number
   limit: number
   total: number
+}
+
+export type ComplianceSummaryTotals = Pick<DocenteComplianceSummary,
+  'totalDeliverables' | 'requiredTotal' | 'pending' | 'pendingRequired' | 'pendingOptional' | 'onTime' | 'late' | 'totalDelayDays'>
+
+export type ComplianceSummaryPage = PaginatedResponse<DocenteComplianceSummary> & {
+  summary: ComplianceSummaryTotals
 }
 
 export type PlanTrabajoSignatureMode = 'name_confirmation' | 'canvas' | 'image'
@@ -237,6 +255,7 @@ export interface DeliveryScheduleChange {
 }
 
 export interface DeliveryScheduleDocument extends DeliveryScheduleChange {
+  tabKey: string | null
   formatKey: FormatKey
   orderInDelivery: number
   title: string
@@ -271,6 +290,7 @@ export interface DeliveryReportProgress {
 }
 
 export interface FormatComplianceOverview {
+  scheduledTabs: ScheduledWorkbookTab[]
   formatKey: FormatKey
   title: string
   reportingMonth: number
@@ -280,12 +300,16 @@ export interface FormatComplianceOverview {
   late: number
   pending: number
   unassigned: number
+  updatedCount: number
+  latestUpdateAt: string | null
 }
 
 export interface FormatTutorEntry {
   docenteClave: string
   docenteName: string
-  task: Pick<DeliverableTask, 'id' | 'status' | 'delayDays' | 'reviewedAt'> | null
+  task: Pick<DeliverableTask, 'id' | 'status' | 'delayDays' | 'reviewedAt' | 'updatedAt'> | null
+  hasUpdates: boolean
+  updatedTabKeys?: string[]
 }
 
 export type FormatTaskAction = 'open' | 'preview' | 'export'
@@ -297,10 +321,4 @@ export interface TutorDeliveryGroup {
   tasks: DeliverableTask[]
 }
 
-export interface WorksheetPreviewSheet {
-  name: string
-  rowCount: number
-  columnCount: number
-  truncated: boolean
-  cells: { row: number; column: number; text: string }[]
-}
+export type { WorksheetPreviewSheet } from '../../../shared/types/worksheetPreview'
