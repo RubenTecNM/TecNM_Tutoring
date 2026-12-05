@@ -1,5 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import {
+  academicMonthLabel,
+  academicPeriodErrorMessage,
+  getAcademicPeriods,
+  reportMonthOptions,
+  selectAcademicPeriod,
+  type AcademicPeriod,
+} from '../../../shared/api/academicPeriods'
 import { useRouter } from 'vue-router'
 import {
   UiAlert,
@@ -13,24 +21,29 @@ import {
   UiText,
 } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
+import { useUnsavedChangesGuard } from '../../../shared/composables/useUnsavedChangesGuard'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
-import { complianceApi, isPersistedTask, resolveDocenteClave, type AssignableFormatKey } from '../api/complianceApi'
+import { complianceApi, isPersistedTask, type AssignableFormatKey } from '../api/complianceApi'
 import {
   ComplianceFiltersBar,
   ComplianceKpiCards,
+  CoordinatorDeliverySchedulePanel,
   DeliverableStatusBadge,
 } from '../components'
 import type {
   ComplianceFilters,
+  ComplianceSummaryTotals,
   DeliverableTask,
   DocenteComplianceSummary,
+  FormatTaskAction,
+  TutorDeliveryGroup,
 } from '../types/compliance'
-import { useDeliverablePreview } from '../deliverablePreview'
-
-interface DeliverableRow extends DeliverableTask {
-  actions?: string
-}
+import DeliveryProgressPanel from '../components/DeliveryProgressPanel.vue'
+import FormatCompliancePanel from '../components/FormatCompliancePanel.vue'
+import ScheduledFormButton from '../components/ScheduledFormButton.vue'
+import DeliverablePreviewPane from '../components/DeliverablePreviewPane.vue'
+import FormatDocumentPreview from '../components/FormatDocumentPreview.vue'
 
 interface SummaryRow extends DocenteComplianceSummary {
   id: string
@@ -58,8 +71,9 @@ const errorMessage = ref('')
 const successMessage = ref('')
 
 // Filtros y paginación
+const academicPeriods = ref<AcademicPeriod[]>([])
 const filters = ref<ComplianceFilters>({
-  periodoId: 1,
+  periodoId: 0,
   month: undefined,
   formatKey: undefined,
   status: undefined,
@@ -72,8 +86,19 @@ const totalItems = ref(0)
 const totalPages = computed(() => Math.max(1, Math.ceil(totalItems.value / limit.value)))
 
 // Datos paginados
-const tasks = ref<DeliverableTask[]>([])
+const deliveryGroups = ref<TutorDeliveryGroup[]>([])
+const tasks = computed(() => deliveryGroups.value.flatMap(group => group.tasks))
 const docenteSummaries = ref<DocenteComplianceSummary[]>([])
+const adminKpis = ref<ComplianceSummaryTotals>({
+  totalDeliverables: 0,
+  requiredTotal: 0,
+  pending: 0,
+  pendingRequired: 0,
+  pendingOptional: 0,
+  onTime: 0,
+  late: 0,
+  totalDelayDays: 0,
+})
 
 // Modal de formulario estructurado (Tutor)
 const isFormModalOpen = ref(false)
@@ -82,6 +107,7 @@ const activeTabKey = ref<string | undefined>(undefined)
 const isLoadingForm = ref(false)
 const isSavingForm = ref(false)
 const isTabDirty = ref(false)
+useUnsavedChangesGuard(computed(() => isFormModalOpen.value && isTabDirty.value))
 const formError = ref('')
 const pendingPhotos = ref<File[]>([])
 const photoError = ref('')
@@ -104,6 +130,32 @@ const isAssigningDeliverable = ref(false)
 const assignmentMonth = ref('')
 const docenteDetailError = ref('')
 const docenteDetailPeriod = ref(0)
+const docenteDetailReport = ref('')
+let docenteDetailVersion = 0
+const docenteDetailPeriodLabel = computed(() =>
+  academicPeriods.value.find(period => period.id === docenteDetailPeriod.value)?.label,
+)
+const docenteDetailOptions = computed(() => {
+  const reports = new Map(docenteModalTasks.value.flatMap(task =>
+    task.deliveryReport ? [[task.deliveryReport.number, task.deliveryReport] as const] : [],
+  ))
+  const options = [
+    { value: '', label: 'Todos los informes' },
+    ...[...reports.values()].sort((a, b) => a.number - b.number).map(report => ({
+      value: String(report.number),
+      label: `Informe ${report.number} · ${academicMonthLabel(report.month)}`,
+    })),
+  ]
+  if (docenteModalTasks.value.some(task => !task.deliveryReport))
+    options.push({ value: 'unscheduled', label: 'Fuera del calendario' })
+  return options
+})
+const docenteDetailRows = computed(() => docenteModalTasks.value
+  .filter(task => !docenteDetailReport.value
+    || docenteDetailReport.value === String(task.deliveryReport?.number ?? 'unscheduled'))
+  .map(task => ({ ...task, actions: '' }))
+  .sort((a, b) => (a.deliveryReport?.number ?? 5) - (b.deliveryReport?.number ?? 5)),
+)
 const assignableFormats: { key: AssignableFormatKey; label: string }[] = [
   { key: 'PlanTrabajo', label: 'Plan de Trabajo' },
   { key: 'DiagnosticoInicial', label: 'Diagnóstico Inicial' },
@@ -125,10 +177,14 @@ function canOpenPersistedForm(task: DeliverableTask): boolean {
 
 // Modal de vista previa y exportación desde plantilla
 const isPreviewModalOpen = ref(false)
+const isLoadingFormatAction = ref(false)
+const formatRefreshVersion = ref(0)
 const returnToDocenteDetail = ref(false)
 const previewTask = ref<DeliverableTask | null>(null)
 const previewTabKey = ref<string | undefined>(undefined)
-const { previewResult, setPreviewResult } = useDeliverablePreview(isPreviewModalOpen)
+const previewPeriodLabel = computed(() =>
+  academicPeriods.value.find(period => period.id === previewTask.value?.periodoId)?.label,
+)
 const previewTabOptions = computed(() => [
   { value: '', label: 'Libro completo' },
   ...(previewTask.value?.tabs ?? []).map((tab) => ({ value: tab.tabKey, label: tab.label })),
@@ -138,43 +194,24 @@ const isExporting = ref(false)
 const previewError = ref('')
 const exportWarning = ref('')
 
-const docenteColumns: { key: keyof DeliverableRow & string; label: string }[] = [
-  { key: 'title', label: 'Formato / Tarea' },
-  { key: 'reportingMonth', label: 'Mes' },
-  { key: 'status', label: 'Estado' },
-  { key: 'delayDays', label: 'Días de retraso' },
-  { key: 'actions', label: 'Acciones' },
-]
-
 const adminColumns: { key: keyof SummaryRow & string; label: string }[] = [
   { key: 'docenteClave', label: 'Clave' },
   { key: 'docenteName', label: 'Docente Tutor' },
-  { key: 'totalDeliverables', label: 'Total' },
+  { key: 'requiredTotal', label: 'Total req.' },
   { key: 'onTime', label: 'En Tiempo' },
   { key: 'late', label: 'Con Retraso' },
-  { key: 'pending', label: 'Pendientes' },
+  { key: 'pendingRequired', label: 'Pendientes obligatorios' },
   { key: 'totalDelayDays', label: 'Días de retraso' },
   { key: 'actions', label: 'Acciones' },
 ]
 
-const monthNames: Record<number, string> = {
-  2: 'Febrero',
-  3: 'Marzo',
-  4: 'Abril',
-  5: 'Mayo',
-  6: 'Junio',
-  9: 'Septiembre',
-  10: 'Octubre',
-  11: 'Noviembre',
-  12: 'Diciembre',
-}
-
-const assignmentMonthOptions = [
+const assignmentMonthOptions = computed(() => [
   { value: '', label: 'Selecciona un mes' },
-  ...Object.entries(monthNames).map(([value, label]) => ({ value, label })),
-]
+  ...reportMonthOptions(academicPeriods.value.find(period => period.id === docenteDetailPeriod.value)),
+])
 
 const prefilledLabels: Record<string, string> = {
+  periodo: 'Periodo escolar',
   docente_clave: 'Clave docente',
   docente_nombre: 'Docente tutor',
   periodo_id: 'Periodo',
@@ -185,33 +222,37 @@ const prefilledLabels: Record<string, string> = {
   turno: 'Turno',
 }
 
-const tableTaskRows = computed<DeliverableRow[]>(() =>
-  tasks.value.map((t) => ({ ...t, actions: '' })),
+const tableSummaryRows = computed<SummaryRow[]>(() =>
+  docenteSummaries.value.map((s) => {
+    const pendingOpt = s.pendingOptional ?? Math.max(0, s.pending - s.pendingRequired)
+    return {
+      ...s,
+      pendingOptional: pendingOpt,
+      requiredTotal: s.requiredTotal ?? Math.max(0, s.totalDeliverables - pendingOpt),
+      id: s.docenteClave,
+      actions: '',
+    }
+  }),
 )
 
-const tableSummaryRows = computed<SummaryRow[]>(() =>
-  docenteSummaries.value.map((s) => ({
-    ...s,
-    id: s.docenteClave,
-    actions: '',
-  })),
+const adminOptionalPending = computed(
+  () => adminKpis.value.pendingOptional ?? Math.max(0, adminKpis.value.pending - adminKpis.value.pendingRequired),
+)
+const adminRequiredTotal = computed(
+  () => adminKpis.value.requiredTotal ?? Math.max(0, adminKpis.value.totalDeliverables - adminOptionalPending.value),
 )
 
 const docenteKpis = computed(() => {
   const onTime = tasks.value.filter((d) => d.status === 'OnTime').length
   const late = tasks.value.filter((d) => d.status === 'Late').length
-  const pending = tasks.value.filter((d) => d.status === 'Pending').length
+  const pendingAll = tasks.value.filter((d) => d.status === 'Pending')
+  const pendingRequired = pendingAll.filter(
+    (d) => d.formatKey !== 'Anexo15' && !d.deliveryReport?.optional,
+  ).length
+  const pendingOptional = pendingAll.length - pendingRequired
+  const requiredTotal = onTime + late + pendingRequired
   const delayDays = tasks.value.reduce((acc, curr) => acc + (curr.delayDays || 0), 0)
-  return { onTime, late, pending, delayDays }
-})
-
-const adminKpis = computed(() => {
-  const onTime = docenteSummaries.value.reduce((acc, s) => acc + s.onTime, 0)
-  const late = docenteSummaries.value.reduce((acc, s) => acc + s.late, 0)
-  const pending = docenteSummaries.value.reduce((acc, s) => acc + s.pending, 0)
-  const delayDays = docenteSummaries.value.reduce((acc, s) => acc + s.totalDelayDays, 0)
-  const total = docenteSummaries.value.reduce((acc, s) => acc + s.totalDeliverables, 0)
-  return { onTime, late, pending, delayDays, total }
+  return { onTime, late, pendingRequired, pendingOptional, requiredTotal, delayDays }
 })
 
 const activeTabMeta = computed(() => {
@@ -294,39 +335,39 @@ function getMissingFieldsWarning(task: DeliverableTask, tabKey?: string): string
   return ''
 }
 
+let loadVersion = 0
+
 async function loadData(): Promise<void> {
+  if (!filters.value.periodoId) return
+
+  const version = ++loadVersion
   isLoading.value = true
   errorMessage.value = ''
 
   try {
     if (!currentUser.value) {
-      currentUser.value = await me()
+      const user = await me()
+      if (version !== loadVersion) return
+      currentUser.value = user
     }
 
     if (isAdmin.value) {
       const res = await complianceApi.getDocenteSummaries(filters.value, page.value, limit.value)
+      if (version !== loadVersion) return
       docenteSummaries.value = res.data
+      adminKpis.value = res.summary
       totalItems.value = res.total
     } else {
-      const res = await complianceApi.getDeliverables(
-        'me',
-        filters.value.periodoId,
-        page.value,
-        limit.value,
-        {
-          month: filters.value.month,
-          formatKey: filters.value.formatKey,
-          status: filters.value.status,
-        },
-        resolveDocenteClave(currentUser.value?.username),
-      )
-      tasks.value = res.data
-      totalItems.value = res.total
+      const groups = await complianceApi.getTutorDeliveryGroups(filters.value)
+      if (version !== loadVersion) return
+      deliveryGroups.value = groups
     }
   } catch (error) {
+    if (version !== loadVersion) return
+    deliveryGroups.value = []
     errorMessage.value = normalizeApiError(error).message
   } finally {
-    isLoading.value = false
+    if (version === loadVersion) isLoading.value = false
   }
 }
 
@@ -346,61 +387,61 @@ function goToPage(nextPage: number): void {
 }
 
 watch(isPreviewModalOpen, (open) => {
-  if (open || !returnToDocenteDetail.value) return
+  if (!open) returnToDocenteDetail.value = false
+})
 
-  returnToDocenteDetail.value = false
-  isDocenteDetailModalOpen.value = true
+watch(isDocenteDetailModalOpen, (open) => {
+  if (open) return
+  docenteDetailVersion++
+  selectedDocenteSummary.value = null
+  docenteModalTasks.value = []
 })
 
 // Apertura y guardado de formulario estructurado (Tutor)
-async function openTaskForm(task: DeliverableTask): Promise<void> {
-  if (task.formatKey === 'PlanTrabajo') {
-    await router.push({
-      name: 'compliance-plan-trabajo',
+const taskFormRoutes: Record<AssignableFormatKey, string> = {
+  PlanTrabajo: 'compliance-plan-trabajo',
+  DiagnosticoInicial: 'compliance-diagnostico-inicial',
+  Anexo14: 'compliance-anexo-14',
+  Anexo15: 'compliance-anexo-15',
+  Anexo19AMensual: 'compliance-anexo-19a',
+  SeguimientoMensual: 'compliance-seguimiento-mensual',
+  SeguimientoFinal: 'compliance-seguimiento-final',
+}
+
+let isOpeningForm = false
+
+async function openTaskForm(task: DeliverableTask, tabKey?: string): Promise<void> {
+  const name = taskFormRoutes[task.formatKey as AssignableFormatKey]
+  if (name) {
+    if (isOpeningForm) return
+    const target = {
+      name,
       params: { deliverableId: task.id },
-    })
-    return
-  }
-  if (task.formatKey === 'DiagnosticoInicial') {
-    await router.push({
-      name: 'compliance-diagnostico-inicial',
-      params: { deliverableId: task.id },
-    })
-    return
-  }
-  if (task.formatKey === 'Anexo14') {
-    await router.push({
-      name: 'compliance-anexo-14',
-      params: { deliverableId: task.id },
-    })
-    return
-  }
-  if (task.formatKey === 'Anexo15') {
-    await router.push({
-      name: 'compliance-anexo-15',
-      params: { deliverableId: task.id },
-    })
-    return
-  }
-  if (task.formatKey === 'Anexo19AMensual') {
-    await router.push({
-      name: 'compliance-anexo-19a',
-      params: { deliverableId: task.id },
-    })
-    return
-  }
-  if (task.formatKey === 'SeguimientoMensual') {
-    await router.push({
-      name: 'compliance-seguimiento-mensual',
-      params: { deliverableId: task.id },
-    })
-    return
-  }
-  if (task.formatKey === 'SeguimientoFinal') {
-    await router.push({
-      name: 'compliance-seguimiento-final',
-      params: { deliverableId: task.id },
-    })
+      query: tabKey ? { tabKey } : undefined,
+    }
+    let assetLoadFailed = false
+    const onPreloadError = () => { assetLoadFailed = true }
+    isOpeningForm = true
+    errorMessage.value = ''
+    docenteDetailError.value = ''
+    window.addEventListener('vite:preloadError', onPreloadError)
+    try {
+      await router.push(target)
+    } catch {
+      if (assetLoadFailed && !(isFormModalOpen.value && isTabDirty.value)) {
+        window.location.assign(router.resolve(target).href)
+        return
+      }
+
+      const message = assetLoadFailed
+        ? 'Guarda los cambios antes de recargar la página y volver a abrir el formulario.'
+        : 'No se pudo abrir el formulario. Intenta nuevamente.'
+      if (isDocenteDetailModalOpen.value) docenteDetailError.value = message
+      else errorMessage.value = message
+    } finally {
+      window.removeEventListener('vite:preloadError', onPreloadError)
+      isOpeningForm = false
+    }
     return
   }
 
@@ -480,7 +521,7 @@ function removePendingPhoto(index: number): void {
 }
 
 async function handleSaveForm(submit: boolean): Promise<void> {
-  if (!activeTask.value || isSavingForm.value) return
+  if (!activeTask.value || isSavingForm.value || activeTask.value.blockingReport) return
 
   const validationError = validateDraft()
   if (validationError) {
@@ -533,69 +574,54 @@ async function handleSaveForm(submit: boolean): Promise<void> {
 
 // Vista previa en navegador y exportación desde plantilla
 async function openPreviewModal(
-  task: DeliverableTask, tabKey?: string, fromDocenteDetail = false,
+  task: DeliverableTask, tabKey?: string, source?: 'teacher' | 'format',
 ): Promise<void> {
   if (isPreviewing.value) return
 
   previewTask.value = task
-  previewTabKey.value = tabKey ?? (fromDocenteDetail ? undefined : task.activeTabKey ?? task.tabs?.[0]?.tabKey)
-  returnToDocenteDetail.value = fromDocenteDetail
-  if (fromDocenteDetail) isDocenteDetailModalOpen.value = false
-  setPreviewResult(null)
+  previewTabKey.value = tabKey
+  returnToDocenteDetail.value = source === 'teacher'
   previewError.value = ''
-  exportWarning.value = getMissingFieldsWarning(task, previewTabKey.value)
+  exportWarning.value = ''
   isPreviewModalOpen.value = true
 
-  await fetchPreview()
-}
-
-async function fetchPreview(): Promise<void> {
-  if (!previewTask.value || isPreviewing.value) return
-
   isPreviewing.value = true
-  previewError.value = ''
   try {
-    setPreviewResult(await complianceApi.previewDeliverableTemplate(previewTask.value.id, previewTabKey.value))
+    const loaded = source === 'format' || !isPersistedTask(task.id)
+      ? task
+      : await complianceApi.getDeliverableForm(task.id)
+    previewTask.value = loaded
+    exportWarning.value = getMissingFieldsWarning(loaded, previewTabKey.value)
   } catch (error) {
+    previewTask.value = null
     previewError.value = normalizeApiError(error).message
   } finally {
     isPreviewing.value = false
   }
 }
 
-async function changePreviewTab(value: string): Promise<void> {
-  const tabKey = value || undefined
-  if (!previewTask.value || isPreviewing.value || tabKey === previewTabKey.value) return
+function changePreviewTab(value: string): void {
+  if (!previewTask.value || isPreviewing.value) return
 
-  previewTabKey.value = tabKey
-  setPreviewResult(null)
-  exportWarning.value = getMissingFieldsWarning(previewTask.value, tabKey)
-  await fetchPreview()
+  previewTabKey.value = value || undefined
+  exportWarning.value = getMissingFieldsWarning(previewTask.value, previewTabKey.value)
 }
 
-async function handleExportTemplate(task: DeliverableTask, tabKey?: string): Promise<void> {
+async function handleExportTemplate(task: DeliverableTask, tabKey?: string, source?: 'teacher'): Promise<void> {
   if (isExporting.value) return
-
-  const warning = getMissingFieldsWarning(task, tabKey)
-  if (warning && !window.confirm(`${warning}\n\n¿Deseas continuar con la exportación desde plantilla?`)) {
-    return
-  }
 
   isExporting.value = true
   errorMessage.value = ''
   previewError.value = ''
+  if (source === 'teacher') docenteDetailError.value = ''
 
   try {
-    const blob = await complianceApi.exportDeliverableTemplate(task.id, tabKey)
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    const ext = task.hasTabs || task.formatKey === 'DiagnosticoInicial' ? 'xlsx' : 'docx'
-    link.href = url
-    link.download = `${task.docenteClave}_${task.formatKey}${tabKey ? `_${tabKey}` : ''}.${ext}`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
+    const capture = source === 'teacher' ? await complianceApi.getDeliverableForm(task.id) : task
+    const warning = getMissingFieldsWarning(capture, tabKey)
+    if (warning && !window.confirm(`${warning}\n\n¿Deseas continuar con la exportación desde plantilla?`)) return
+
+    const periodLabel = academicPeriods.value.find((period) => period.id === capture.periodoId)?.label
+    await complianceApi.downloadDeliverableTemplate(capture, tabKey, periodLabel)
     successMessage.value = `Plantilla exportada correctamente (${task.title}).`
   } catch (error) {
     const normalized = normalizeApiError(error)
@@ -605,6 +631,8 @@ async function handleExportTemplate(task: DeliverableTask, tabKey?: string): Pro
         : normalized.message
     if (isPreviewModalOpen.value) {
       previewError.value = msg
+    } else if (source === 'teacher' && selectedDocenteSummary.value?.docenteClave === task.docenteClave) {
+      docenteDetailError.value = msg
     } else {
       errorMessage.value = msg
     }
@@ -614,27 +642,52 @@ async function handleExportTemplate(task: DeliverableTask, tabKey?: string): Pro
 }
 
 // Modal de detalle por docente (Admin)
+async function handleFormatTaskAction(action: FormatTaskAction, taskId: string, tabKey?: string): Promise<void> {
+  if (isLoadingFormatAction.value) return
+  isLoadingFormatAction.value = true
+  errorMessage.value = ''
+  try {
+    const task = await complianceApi.getDeliverableForm(taskId)
+    if (action === 'open') await openTaskForm(task, tabKey)
+    if (action === 'preview') await openPreviewModal(task, tabKey, 'format')
+    if (action === 'export') await handleExportTemplate(task, tabKey)
+  } catch (error) {
+    errorMessage.value = normalizeApiError(error).message
+  } finally {
+    isLoadingFormatAction.value = false
+  }
+}
+
 async function openDocenteDetail(summary: DocenteComplianceSummary): Promise<void> {
   selectedDocenteSummary.value = summary
   docenteDetailPeriod.value = filters.value.periodoId
+  docenteDetailReport.value = filters.value.entregaNumero?.toString() ?? ''
   assignmentMonth.value = filters.value.month ? String(filters.value.month) : ''
   docenteDetailError.value = ''
   docenteModalTasks.value = []
   isDocenteDetailModalOpen.value = true
+  await loadDocenteDetail(summary.docenteClave)
+}
+
+async function loadDocenteDetail(teacherKey: string): Promise<void> {
+  const version = ++docenteDetailVersion
   isLoadingDocenteModal.value = true
 
   try {
     const res = await complianceApi.getDeliverables(
-      summary.docenteClave,
+      teacherKey,
       docenteDetailPeriod.value,
       1,
       100,
     )
+    if (version !== docenteDetailVersion) return
     docenteModalTasks.value = res.data
+    if (!docenteDetailOptions.value.some(option => option.value === docenteDetailReport.value))
+      docenteDetailReport.value = ''
   } catch (error) {
-    docenteDetailError.value = normalizeApiError(error).message
+    if (version === docenteDetailVersion) docenteDetailError.value = normalizeApiError(error).message
   } finally {
-    isLoadingDocenteModal.value = false
+    if (version === docenteDetailVersion) isLoadingDocenteModal.value = false
   }
 }
 
@@ -645,16 +698,14 @@ async function handleAssignDeliverable(formatKey: AssignableFormatKey): Promise<
   isAssigningDeliverable.value = true
   docenteDetailError.value = ''
   try {
-    const assigned = await complianceApi.assignDeliverable(
+    await complianceApi.assignDeliverable(
       formatKey, teacher.docenteClave, docenteDetailPeriod.value, Number(assignmentMonth.value),
     )
-    if (isDocenteDetailModalOpen.value && selectedDocenteSummary.value === teacher) {
-      docenteModalTasks.value = [
-        assigned,
-        ...docenteModalTasks.value.filter((task) => task.id !== assigned.id),
-      ]
-    }
-    await loadData()
+    formatRefreshVersion.value++
+    const reloadDetail = isDocenteDetailModalOpen.value && selectedDocenteSummary.value === teacher
+      ? loadDocenteDetail(teacher.docenteClave)
+      : undefined
+    await Promise.all([reloadDetail, loadData()])
   } catch (error) {
     docenteDetailError.value = normalizeApiError(error).message
   } finally {
@@ -662,14 +713,14 @@ async function handleAssignDeliverable(formatKey: AssignableFormatKey): Promise<
   }
 }
 
-function closeDocenteDetail(): void {
-  isDocenteDetailModalOpen.value = false
-  selectedDocenteSummary.value = null
-  docenteModalTasks.value = []
-}
-
-onMounted(() => {
-  void loadData()
+onMounted(async () => {
+  try {
+    academicPeriods.value = await getAcademicPeriods()
+    filters.value.periodoId = selectAcademicPeriod(academicPeriods.value).id
+  } catch (error) {
+    errorMessage.value = academicPeriodErrorMessage(error)
+    isLoading.value = false
+  }
 })
 </script>
 
@@ -699,8 +750,16 @@ onMounted(() => {
 
     <!-- Bloque 1: Filtros -->
     <div class="compliance-block">
-      <ComplianceFiltersBar v-model="filters" :show-teacher-search="isAdmin" />
+      <ComplianceFiltersBar v-model="filters" :available-periodos="academicPeriods" :show-teacher-search="isAdmin" :show-report-filter="currentUser?.role === 'User'" />
     </div>
+
+    <CoordinatorDeliverySchedulePanel
+      v-if="currentUser"
+      :key="filters.periodoId"
+      class="compliance-block"
+      :periodo-id="filters.periodoId"
+      :can-edit="isAdmin"
+    />
 
     <!-- Bloque 2: Tarjetas KPI -->
     <div class="compliance-block">
@@ -708,106 +767,48 @@ onMounted(() => {
         v-if="isAdmin"
         :on-time-count="adminKpis.onTime"
         :late-count="adminKpis.late"
-        :pending-count="adminKpis.pending"
-        :total-count="adminKpis.total"
-        :total-delay-days="adminKpis.delayDays"
+        :pending-count="adminKpis.pendingRequired"
+        :optional-pending-count="adminOptionalPending"
+        :total-count="adminRequiredTotal"
+        :total-delay-days="adminKpis.totalDelayDays"
+        required-only
       />
       <ComplianceKpiCards
         v-else
         :on-time-count="docenteKpis.onTime"
         :late-count="docenteKpis.late"
-        :pending-count="docenteKpis.pending"
+        :pending-count="docenteKpis.pendingRequired"
+        :optional-pending-count="docenteKpis.pendingOptional"
+        :total-count="docenteKpis.requiredTotal"
         :total-delay-days="docenteKpis.delayDays"
+        required-only
       />
     </div>
 
-    <!-- Bloque 3A: Vista Tutor -->
-    <div v-if="!isAdmin" class="compliance-block">
-      <UiCard
-        title="Formatos y Anexos del Periodo"
-        description="Completa los campos requeridos por formato o pestaña. Los datos maestros del sistema vienen pre-rellenados."
-        :aria-busy="isLoading"
-      >
-        <UiAlert v-if="isLoading" tone="info" title="Sincronizando tareas..." />
-        <UiTable
-          v-else
-          label="Tabla de tareas de cumplimiento del docente"
-          :columns="docenteColumns"
-          :rows="tableTaskRows"
-        >
-          <template #cell-title="{ row }">
-            <div class="format-cell">
-              <div class="format-title-row">
-                <span class="format-title">{{ row.title }}</span>
-                <UiBadge v-if="row.hasTabs && row.tabs" tone="info">
-                  {{ row.tabs.length }} pestañas
-                </UiBadge>
-                <UiBadge v-if="row.requiresPhotoEvidence" tone="purple">
-                  Con evidencia fotográfica
-                </UiBadge>
-              </div>
-              <span class="format-code">{{ row.formatKey }}</span>
-            </div>
-          </template>
+    <FormatCompliancePanel
+      v-if="isAdmin"
+      :key="filters.periodoId"
+      :periodo-id="filters.periodoId"
+      :busy="isLoadingFormatAction"
+      :refresh-version="formatRefreshVersion"
+      class="compliance-block"
+      @task-action="handleFormatTaskAction"
+    />
 
-          <template #cell-reportingMonth="{ row }">
-            <span>{{ row.reportingMonth ? (monthNames[row.reportingMonth] || `Mes ${row.reportingMonth}`) : 'Semestral' }}</span>
-          </template>
-
-          <template #cell-status="{ row }">
-            <DeliverableStatusBadge :status="row.status" />
-            <UiBadge v-if="row.reviewedAt" tone="success">Revisado</UiBadge>
-          </template>
-
-          <template #cell-delayDays="{ row }">
-            <span :class="{ 'retraso-badge': row.delayDays > 0 }">
-              {{ row.delayDays > 0 ? `${row.delayDays} días` : '0 días' }}
-            </span>
-          </template>
-
-          <template #cell-actions="{ row }">
-            <div class="row-actions">
-              <UiButton variant="primary" class="btn-sm" @click="openTaskForm(row)">
-                {{ row.status === 'Pending' ? 'Capturar' : canOpenPersistedForm(row) ? 'Consultar' : 'Editar' }}
-              </UiButton>
-              <UiButton
-                variant="secondary"
-                class="btn-sm"
-                :disabled="isPreviewing"
-                @click="openPreviewModal(row)"
-              >
-                Vista previa
-              </UiButton>
-              <UiButton
-                variant="secondary"
-                class="btn-sm"
-                :disabled="isExporting"
-                @click="handleExportTemplate(row)"
-              >
-                Exportar
-              </UiButton>
-            </div>
-          </template>
-        </UiTable>
-
-        <div v-if="!isLoading && totalItems > 0" class="pagination-bar">
-          <span class="pagination-info">
-            Página {{ page }} de {{ totalPages }} ({{ totalItems }} registros)
-          </span>
-          <div class="pagination-actions">
-            <UiButton variant="secondary" class="btn-sm" :disabled="page <= 1" @click="goToPage(page - 1)">
-              Anterior
-            </UiButton>
-            <UiButton variant="secondary" class="btn-sm" :disabled="page >= totalPages" @click="goToPage(page + 1)">
-              Siguiente
-            </UiButton>
-          </div>
-        </div>
-      </UiCard>
-    </div>
+    <DeliveryProgressPanel
+      v-if="currentUser && !isAdmin"
+      class="compliance-block"
+      :groups="deliveryGroups"
+      :loading="isLoading"
+      :busy-preview="isPreviewing"
+      :busy-export="isExporting"
+      @open="openTaskForm"
+      @preview="openPreviewModal"
+      @export="handleExportTemplate"
+    />
 
     <!-- Bloque 3B: Vista Coordinador / Admin -->
-    <div v-else class="compliance-block">
+    <div v-if="isAdmin" class="compliance-block">
       <UiCard
         title="Lista de Docentes Tutores"
         description="Seguimiento consolidado de entregas estructuradas y días de retraso"
@@ -836,8 +837,11 @@ onMounted(() => {
             <span :class="{ 'text-late': row.late > 0 }">{{ row.late }}</span>
           </template>
 
-          <template #cell-pending="{ row }">
-            <span :class="{ 'text-pending': row.pending > 0 }">{{ row.pending }}</span>
+          <template #cell-pendingRequired="{ row }">
+            <span :class="{ 'text-pending': row.pendingRequired > 0 }">{{ row.pendingRequired }}</span>
+            <small v-if="(row.pendingOptional ?? 0) > 0" class="optional-pending-inline">
+              (+{{ row.pendingOptional }} opc.)
+            </small>
           </template>
 
           <template #cell-totalDelayDays="{ row }">
@@ -879,6 +883,9 @@ onMounted(() => {
         <UiAlert v-if="isLoadingForm" tone="info" title="Cargando datos pre-rellenados..." />
 
         <template v-else-if="activeTask">
+          <UiAlert v-if="activeTask.blockingReport" tone="warning" title="Informe bloqueado">
+            <UiText>Completa el informe {{ activeTask.blockingReport.number }} antes de continuar.</UiText>
+          </UiAlert>
           <UiAlert v-if="formError" tone="danger" title="Error de validación">
             <UiText>{{ formError }}</UiText>
           </UiAlert>
@@ -1019,6 +1026,7 @@ onMounted(() => {
             <UiButton
               variant="secondary"
               :loading="isSavingForm"
+              :disabled="Boolean(activeTask.blockingReport)"
               @click="handleSaveForm(false)"
             >
               Guardar borrador
@@ -1026,6 +1034,7 @@ onMounted(() => {
             <UiButton
               variant="primary"
               :loading="isSavingForm"
+              :disabled="Boolean(activeTask.blockingReport)"
               @click="handleSaveForm(true)"
             >
               Guardar y entregar
@@ -1035,53 +1044,42 @@ onMounted(() => {
       </div>
     </UiDialog>
 
-    <!-- DIÁLOGO: VISTA PREVIA PDF -->
     <UiDialog
       v-model="isPreviewModalOpen"
       :title="previewTask ? `Vista previa: ${previewTask.title}` : 'Vista previa de plantilla'"
-      class="preview-dialog"
+      class="compliance-preview-dialog"
     >
-      <div v-if="previewTask" class="dialog-body">
-        <div class="preview-toolbar">
+      <div class="dialog-body">
+        <UiAlert v-if="previewError" tone="danger" title="Aviso de vista previa">
+          <UiText>{{ previewError }}</UiText>
+        </UiAlert>
+        <UiAlert v-if="isPreviewing" tone="info" title="Cargando captura guardada…" />
+        <template v-else-if="previewTask">
           <UiField
             v-if="previewTask.hasTabs && previewTask.tabs?.length"
             :model-value="previewTabKey ?? ''"
             label="Hoja para vista previa"
             as="select"
             :options="previewTabOptions"
-            :disabled="isPreviewing"
             @update:model-value="changePreviewTab"
           />
-          <UiButton
-            variant="primary"
-            class="btn-sm"
-            :loading="isExporting"
-            @click="handleExportTemplate(previewTask, previewTabKey)"
-          >
-            Exportar archivo
-          </UiButton>
-        </div>
-
-        <UiAlert v-if="exportWarning" tone="warning" title="Campos pendientes">
-          <UiText>{{ exportWarning }}</UiText>
-        </UiAlert>
-
-        <UiAlert v-if="previewError" tone="danger" title="Aviso de vista previa">
-          <UiText>{{ previewError }}</UiText>
-        </UiAlert>
-
-        <UiAlert v-if="isPreviewing" tone="info" title="Generando vista previa..." />
-
-        <iframe
-          v-else-if="previewResult?.previewUrlOrContent"
-          :src="previewResult.previewUrlOrContent"
-          class="preview-frame"
-          title="Vista previa oficial del formato"
-        />
-
-        <UiAlert v-else-if="!previewError" tone="warning" title="Vista previa no disponible">
-          <UiText>El registro de demostración no tiene un PDF para mostrar.</UiText>
-        </UiAlert>
+          <DeliverablePreviewPane :task="previewTask" :tab-key="previewTabKey">
+            <template v-if="!previewTask.hasTabs" #default>
+              <FormatDocumentPreview :task="previewTask" :period-label="previewPeriodLabel" />
+            </template>
+            <template #actions>
+              <UiButton
+                variant="primary"
+                :loading="isExporting"
+                :disabled="!isPersistedTask(previewTask.id)"
+                @click="handleExportTemplate(previewTask, previewTabKey)"
+              >
+                Exportar archivo
+              </UiButton>
+            </template>
+          </DeliverablePreviewPane>
+          <p v-if="exportWarning" class="preview-note">{{ exportWarning }}</p>
+        </template>
 
         <div class="dialog-actions">
           <UiButton variant="secondary" @click="isPreviewModalOpen = false">
@@ -1100,6 +1098,12 @@ onMounted(() => {
       <div v-if="selectedDocenteSummary" class="dialog-body">
         <div class="dialog-summary-bar">
           <div><strong>Clave:</strong> {{ selectedDocenteSummary.docenteClave }}</div>
+          <div v-if="docenteDetailPeriodLabel"><strong>Periodo:</strong> {{ docenteDetailPeriodLabel }}</div>
+          <div><strong>Pendientes obligatorios:</strong> {{ selectedDocenteSummary.pendingRequired }}</div>
+          <div v-if="(selectedDocenteSummary.pendingOptional ?? (selectedDocenteSummary.pending - selectedDocenteSummary.pendingRequired)) > 0">
+            <strong>Pendientes opcionales:</strong>
+            {{ selectedDocenteSummary.pendingOptional ?? (selectedDocenteSummary.pending - selectedDocenteSummary.pendingRequired) }}
+          </div>
           <div><strong>Días de retraso acumulados:</strong> {{ selectedDocenteSummary.totalDelayDays }} días</div>
         </div>
 
@@ -1107,40 +1111,68 @@ onMounted(() => {
           <UiText>{{ docenteDetailError }}</UiText>
         </UiAlert>
 
-        <div v-if="!isLoadingDocenteModal && availableAssignments.length" class="dialog-summary-bar">
+        <div class="docente-detail-controls">
           <UiField
-            v-model="assignmentMonth"
-            label="Mes de entrega"
+            v-if="docenteDetailOptions.length > 1"
+            v-model="docenteDetailReport"
+            label="Informe"
             as="select"
-            :options="assignmentMonthOptions"
-            :disabled="isAssigningDeliverable"
+            :options="docenteDetailOptions"
           />
-          <UiButton
-            v-for="format in availableAssignments"
-            :key="format.key"
-            variant="primary"
-            :disabled="!assignmentMonth || isAssigningDeliverable"
-            @click="handleAssignDeliverable(format.key)"
-          >
-            Asignar {{ format.label }}
-          </UiButton>
+          <details v-if="availableAssignments.length" class="docente-assignment">
+            <summary>Asignar formatos</summary>
+            <UiField
+              v-model="assignmentMonth"
+              label="Mes de entrega"
+              as="select"
+              :options="assignmentMonthOptions"
+              :disabled="isLoadingDocenteModal || isAssigningDeliverable"
+            />
+            <div class="assignment-actions">
+              <UiButton
+                v-for="format in availableAssignments"
+                :key="format.key"
+                variant="primary"
+                :disabled="!assignmentMonth || isLoadingDocenteModal || isAssigningDeliverable"
+                @click="handleAssignDeliverable(format.key)"
+              >
+                Asignar {{ format.label }}
+              </UiButton>
+            </div>
+          </details>
         </div>
 
         <UiAlert v-if="isLoadingDocenteModal" tone="info" title="Consultando tareas del docente..." />
+        <UiAlert v-else-if="!docenteDetailRows.length && !docenteDetailError" tone="info"
+          title="Sin entregas asignadas" />
         <UiTable
-          v-else
+          v-else-if="docenteDetailRows.length"
+          class="docente-detail-table"
           label="Detalle de tareas de cumplimiento del docente"
           :columns="[
+            { key: 'deliveryReport', label: 'Entrega / mes' },
             { key: 'title', label: 'Formato' },
-            { key: 'reportingMonth', label: 'Mes' },
             { key: 'status', label: 'Estado' },
-            { key: 'delayDays', label: 'Días de retraso' },
-            { key: 'actions', label: 'Plantilla' },
+            { key: 'delayDays', label: 'Retraso' },
+            { key: 'actions', label: 'Acciones' },
           ]"
-          :rows="docenteModalTasks.map((t) => ({ ...t, actions: '' }))"
+          :rows="docenteDetailRows"
         >
-          <template #cell-reportingMonth="{ row }">
-            <span>{{ row.reportingMonth ? (monthNames[row.reportingMonth] || `Mes ${row.reportingMonth}`) : 'Semestral' }}</span>
+          <template #cell-deliveryReport="{ row }">
+            <div v-if="row.deliveryReport" class="docente-detail-cell">
+              <strong>Informe {{ row.deliveryReport.number }}</strong>
+              <small>{{ academicMonthLabel(row.deliveryReport.month) }} {{ row.deliveryReport.year }}</small>
+            </div>
+            <div v-else class="docente-detail-cell">
+              <strong>Fuera del calendario</strong>
+              <small v-if="row.reportingMonth">{{ academicMonthLabel(row.reportingMonth) }}</small>
+            </div>
+          </template>
+          <template #cell-title="{ row }">
+            <div class="docente-detail-cell">
+              <span>{{ row.title }}</span>
+              <UiBadge v-if="row.deliveryReport?.optional" tone="warning">Opcional</UiBadge>
+            </div>
           </template>
           <template #cell-status="{ row }">
             <DeliverableStatusBadge :status="row.status" />
@@ -1152,37 +1184,40 @@ onMounted(() => {
             </span>
           </template>
           <template #cell-actions="{ row }">
-            <div class="row-actions">
-              <UiButton
-                v-if="canOpenPersistedForm(row)"
-                variant="primary"
-                class="btn-sm"
-                @click="openTaskForm(row)"
-              >
-                Abrir formulario
-              </UiButton>
-              <UiButton
-                variant="secondary"
-                class="btn-sm"
-                :disabled="isPreviewing || isAssigningDeliverable"
-                @click="openPreviewModal(row, undefined, true)"
-              >
-                Vista previa
-              </UiButton>
-              <UiButton
-                variant="secondary"
-                class="btn-sm"
-                :disabled="isExporting"
-                @click="handleExportTemplate(row)"
-              >
-                Exportar
-              </UiButton>
-            </div>
+            <ScheduledFormButton
+              v-if="canOpenPersistedForm(row)"
+              :tabs="row.scheduledTabs"
+              label="Ver modificaciones"
+              @open="tabKey => openTaskForm(row, tabKey)"
+            >
+              <template #actions="{ tabKey }">
+                <UiButton
+                  variant="secondary"
+                  class="btn-sm"
+                  :disabled="isPreviewing || isAssigningDeliverable"
+                  @click="openPreviewModal(row, tabKey, 'teacher')"
+                >
+                  Vista previa
+                </UiButton>
+                <UiButton
+                  variant="secondary"
+                  class="btn-sm"
+                  :disabled="isExporting"
+                  @click="handleExportTemplate(row, tabKey, 'teacher')"
+                >
+                  Descargar
+                </UiButton>
+              </template>
+            </ScheduledFormButton>
+            <UiButton v-else variant="secondary" class="btn-sm" :disabled="isPreviewing"
+              @click="openPreviewModal(row, undefined, 'teacher')">
+              Vista previa
+            </UiButton>
           </template>
         </UiTable>
 
         <div class="dialog-actions">
-          <UiButton variant="primary" @click="closeDocenteDetail">
+          <UiButton variant="primary" @click="isDocenteDetailModalOpen = false">
             Cerrar
           </UiButton>
         </div>
@@ -1198,29 +1233,6 @@ onMounted(() => {
 
 .compliance-block:last-child {
   margin-bottom: 0;
-}
-
-.format-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.format-title-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-}
-
-.format-title {
-  font-weight: 500;
-  color: var(--color-text-primary, #0f172a);
-}
-
-.format-code {
-  font-size: 0.75rem;
-  color: var(--color-text-secondary, #64748b);
 }
 
 .docente-clave {
@@ -1251,6 +1263,12 @@ onMounted(() => {
 .text-pending {
   color: var(--color-warning-strong, #d97706);
   font-weight: 600;
+}
+
+.optional-pending-inline {
+  margin-left: 0.35rem;
+  color: var(--color-text-secondary, #64748b);
+  font-size: 0.75rem;
 }
 
 .retraso-counter {
@@ -1291,10 +1309,82 @@ onMounted(() => {
   gap: 0.5rem;
 }
 
-.task-form-dialog,
-.preview-dialog,
-.detail-dialog {
+.task-form-dialog {
   max-width: 760px;
+}
+
+:global(dialog.detail-dialog) {
+  box-sizing: border-box;
+  width: min(57.5rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  padding: clamp(0.75rem, 2vw, 1.5rem);
+  overscroll-behavior: contain;
+}
+
+.docente-detail-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.docente-detail-controls > .field {
+  max-width: 20rem;
+}
+
+.docente-assignment {
+  padding: 0.65rem 1rem;
+  border: 1px solid var(--color-border-medium);
+  border-radius: 8px;
+}
+
+.docente-assignment summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.docente-assignment .field {
+  max-width: 14rem;
+  margin-block: 0.65rem;
+}
+
+.assignment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.docente-detail-table {
+  max-height: min(28rem, 48dvh);
+  margin: 0;
+  border: 1px solid var(--color-border-medium);
+  border-radius: 8px;
+}
+
+.docente-detail-table :deep(th) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.docente-detail-table :deep(td),
+.docente-detail-table :deep(th) {
+  padding: 0.65rem 0.75rem;
+}
+
+.docente-detail-table :deep(td:nth-child(2)) {
+  min-width: 9rem;
+  white-space: normal;
+}
+
+.docente-detail-cell {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+}
+
+.docente-detail-cell small {
+  color: var(--color-text-secondary);
 }
 
 .dialog-body {
@@ -1461,19 +1551,10 @@ onMounted(() => {
   border: 1px solid var(--color-border, #e2e8f0);
 }
 
-.preview-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
-.preview-frame {
-  width: 100%;
-  height: 440px;
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 6px;
+.preview-note {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.875rem;
 }
 
 .dialog-summary-bar {

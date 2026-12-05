@@ -11,12 +11,25 @@ public sealed class MetricsController(FailureReportService service) : Controller
     [HttpGet]
     public async Task<IActionResult> List([FromQuery] FailureReportQuery query, CancellationToken cancellationToken)
     {
-        var teacherKey = User.IsInRole("Admin") ? null : TeacherKey;
-        if (!User.IsInRole("Admin") && string.IsNullOrWhiteSpace(teacherKey))
+        var isAdmin = User.IsInRole("Admin");
+        var teacherKey = isAdmin ? null : TeacherKey;
+        if (!isAdmin && (string.IsNullOrWhiteSpace(teacherKey) || query.EntregaNumero == 5))
             return Forbid();
 
         var reports = await service.ListAsync(query, teacherKey, cancellationToken);
         return reports is null ? BadRequest(new { message = "Los filtros de reprobación no son válidos." }) : Ok(reports);
+    }
+
+    [HttpGet("/api/metrics/analytics/reports")]
+    public async Task<IActionResult> GetAnalytics([FromQuery] FailureReportQuery query, CancellationToken cancellationToken)
+    {
+        var isAdmin = User.IsInRole("Admin");
+        var teacherKey = isAdmin ? null : TeacherKey;
+        if (!isAdmin && (string.IsNullOrWhiteSpace(teacherKey) || query.EntregaNumero == 5))
+            return Forbid();
+
+        var analytics = await service.GetAnalyticsAsync(query, teacherKey, cancellationToken);
+        return analytics is null ? BadRequest(new { message = "Los filtros de las gráficas no son válidos." }) : Ok(analytics);
     }
 
     [Authorize(Roles = "User")]

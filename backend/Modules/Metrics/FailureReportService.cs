@@ -4,10 +4,11 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using TecNM.Api.Core.Entities;
 using TecNM.Api.Data;
+using TecNM.Api.Modules.AcademicPeriods;
 
 namespace TecNM.Api.Modules.Metrics;
 
-public sealed class FailureReportService(TecNMDbContext tutoring, MainDbContext main)
+public sealed class FailureReportService(TecNMDbContext tutoring, MainDbContext main, FailureAnalyticsSource failureAnalytics, MetricsGroupScope groupScope)
 {
     private const decimal InterventionThreshold = 30;
 
@@ -15,22 +16,14 @@ public sealed class FailureReportService(TecNMDbContext tutoring, MainDbContext 
         CancellationToken cancellationToken)
     {
         var offset = (query.Page - 1L) * query.Limit;
-        if (query.PeriodoId < 1 || query.Page < 1 || query.Limit is < 1 or > 100 || offset > int.MaxValue
-            || query.Month is < 1 or > 12 || query.Search?.Length > 160
-            || query.RiskLevel is not (null or "Low" or "Medium" or "High" or "Critical"))
+        if (!IsValidFilter(query) || query.Page < 1 || query.Limit is < 1 or > 100 || offset > int.MaxValue)
             return null;
 
-        var filtered = tutoring.FailureReports.AsNoTracking()
-            .Where(report => !report.IsDeleted && report.PeriodId == query.PeriodoId);
-        if (teacherKey is not null)
-            filtered = filtered.Where(report => report.TeacherKey == teacherKey);
-        if (query.Month is { } month)
-            filtered = filtered.Where(report => report.ReportingMonth == month);
-        if (query.RiskLevel is { } risk)
-            filtered = filtered.Where(report => report.RiskLevel == risk);
-        if (!string.IsNullOrWhiteSpace(query.Search))
-            filtered = await FilterSearchAsync(filtered, query.Search, cancellationToken);
+        var reportMonths = query.EntregaNumero is null ? [] : await ReadReportMonthsAsync(query.PeriodoId, cancellationToken);
+        if (!TryResolveMonth(query, reportMonths, out var month))
+            return null;
 
+        var filtered = await FilterAsync(query, month, teacherKey, cancellationToken);
         var counters = await filtered.GroupBy(_ => 1).Select(group => new
         {
             Total = group.Count(),
@@ -46,6 +39,98 @@ public sealed class FailureReportService(TecNMDbContext tutoring, MainDbContext 
                 Math.Round(counters?.Average ?? 0, 1, MidpointRounding.AwayFromZero)));
     }
 
+    public async Task<ReportsAnalytics?> GetAnalyticsAsync(FailureReportQuery query, string? teacherKey,
+        CancellationToken cancellationToken)
+    {
+        if (!IsValidFilter(query))
+            return null;
+
+        var reportMonths = await ReadReportMonthsAsync(query.PeriodoId, cancellationToken);
+        if (!TryResolveMonth(query, reportMonths, out var month))
+            return null;
+
+        var monthly = await failureAnalytics.GetMonthlyAsync(query, month, teacherKey, cancellationToken);
+        var referralCounts = await failureAnalytics.GetReferralsAsync(
+            query.PeriodoId, month, reportMonths, teacherKey, cancellationToken);
+        var referralBase = query.RiskLevel is null && string.IsNullOrWhiteSpace(query.Search)
+            ? monthly
+            : await failureAnalytics.GetMonthlyAsync(query with { RiskLevel = null, Search = null },
+                month, teacherKey, cancellationToken);
+        var totalReferrals = referralCounts.Sum(item => item.Count);
+        var countsByArea = referralCounts.GroupBy(item => item.Area)
+            .ToDictionary(group => group.Key, group => group.Sum(item => item.Count));
+        var byArea = totalReferrals == 0
+            ? []
+            : FailureAnalyticsSource.InstitutionalReferralAreas
+                .Select((entry, order) =>
+                {
+                    var count = countsByArea.GetValueOrDefault(entry.Code);
+                    return (Metric: new ReferralAreaMetric(entry.Code, entry.Label, count, Percentage(count, totalReferrals)), Order: order);
+                })
+                .OrderByDescending(item => item.Metric.Percentage)
+                .ThenByDescending(item => item.Metric.Count)
+                .ThenBy(item => item.Order)
+                .Select(item => item.Metric)
+                .ToArray();
+        var countsByMonth = referralCounts.GroupBy(item => item.Month)
+            .ToDictionary(group => group.Key, group => group.Sum(item => item.Count));
+        var enrolledByMonth = referralBase.ToDictionary(item => item.Month, item => item.TotalStudents);
+        var byMonth = countsByMonth.Keys.Union(enrolledByMonth.Keys).Order().Select(reportingMonth =>
+        {
+            var count = countsByMonth.GetValueOrDefault(reportingMonth);
+            var enrolled = enrolledByMonth.GetValueOrDefault(reportingMonth);
+            return new MonthlyReferralMetric(reportingMonth, count, enrolled > 0 ? enrolled : null,
+                enrolled > 0 ? Percentage(count, enrolled) : null);
+        }).ToArray();
+
+        return new ReportsAnalytics(monthly, byArea, totalReferrals, byMonth);
+    }
+
+    private async Task<DateOnly[]> ReadReportMonthsAsync(int periodId, CancellationToken cancellationToken)
+    {
+        var label = await main.AcademicPeriods.Where(period => period.Id == periodId)
+            .Select(period => period.Label).SingleOrDefaultAsync(cancellationToken);
+        return label is null ? [] : AcademicPeriodService.GetReportMonths(periodId, label);
+    }
+
+    private static bool TryResolveMonth(FailureReportQuery query, DateOnly[] reportMonths, out short? month)
+    {
+        month = query.Month;
+        if (query.EntregaNumero is not { } number)
+            return true;
+        if (number > reportMonths.Length)
+            return false;
+
+        month = (short)reportMonths[number - 1].Month;
+        return query.Month is null || query.Month == month;
+    }
+
+    private async Task<IQueryable<TutoringFailureReport>> FilterAsync(FailureReportQuery query, short? month, string? teacherKey,
+        CancellationToken cancellationToken)
+    {
+        var filtered = tutoring.FailureReports.AsNoTracking()
+            .Where(report => !report.IsDeleted && report.PeriodId == query.PeriodoId);
+        if (teacherKey is not null)
+            filtered = filtered.Where(report => report.TeacherKey == teacherKey);
+        if (month is { } reportingMonth)
+            filtered = filtered.Where(report => report.ReportingMonth == reportingMonth);
+        filtered = MetricsGroupScope.Restrict(filtered, await groupScope.ReadAsync(query.PeriodoId, teacherKey, cancellationToken));
+        if (query.RiskLevel is { } risk)
+            filtered = filtered.Where(report => report.RiskLevel == risk);
+        if (!string.IsNullOrWhiteSpace(query.Search))
+            filtered = await FilterSearchAsync(filtered, query.Search, cancellationToken);
+
+        return filtered;
+    }
+
+    private static bool IsValidFilter(FailureReportQuery query) =>
+        query.PeriodoId >= 1 && query.Month is not (< 1 or > 12) && query.EntregaNumero is not (< 1 or > 5)
+        && query.Search?.Length is not > 160
+        && query.RiskLevel is null or "Low" or "Medium" or "High" or "Critical";
+
+    private static decimal Percentage(long count, long total) =>
+        Math.Round(100m * count / total, 1, MidpointRounding.AwayFromZero);
+
     public async Task<FailureReportResult> CreateAsync(CreateFailureReportRequest request, string teacherKey,
         string email, string ip, CancellationToken cancellationToken)
     {
@@ -58,6 +143,10 @@ public sealed class FailureReportService(TecNMDbContext tutoring, MainDbContext 
             || request.TotalStudents < 1 || request.FailedStudents < 0 || request.FailedStudents > request.TotalStudents
             || units?.Length > 64 || actions?.Length > 4000)
             return Invalid("Revisa la materia, el grupo, el mes, los conteos y la extensión de los comentarios.");
+
+        var groups = await groupScope.ReadAsync(request.PeriodoId, teacherKey, cancellationToken);
+        if (!MetricsGroupScope.Allows(groups, group))
+            return Invalid("Selecciona un grupo asignado a tu tutoría en este periodo.");
 
         var subject = await main.Subjects.SingleOrDefaultAsync(item => item.Key == subjectKey, cancellationToken);
         if (subject is null)
@@ -88,7 +177,7 @@ public sealed class FailureReportService(TecNMDbContext tutoring, MainDbContext 
             Id = Guid.NewGuid(), PeriodId = request.PeriodoId, TeacherKey = teacherKey, SubjectKey = canonicalKey,
             Group = group, ReportingMonth = request.ReportingMonth, TotalStudents = request.TotalStudents,
             FailedStudents = request.FailedStudents, FailurePercentage = percentage, FailedUnits = units,
-            RiskLevel = percentage switch { >= 45 => "Critical", >= 30 => "High", >= 15 => "Medium", _ => "Low" },
+            RiskLevel = ClassifyRisk(percentage),
             PreventiveActions = actions, CreatedBy = email, CreatedIp = ip
         };
         tutoring.FailureReports.Add(item);
@@ -160,7 +249,12 @@ public sealed class FailureReportService(TecNMDbContext tutoring, MainDbContext 
             ? new(FailureReportOutcome.Existing, (await ToResponsesAsync([item], cancellationToken))[0])
             : Duplicate();
 
-    private static string Normalize(string value) => string.Concat(value.Trim().Normalize(NormalizationForm.FormD)
+    internal static string ClassifyRisk(decimal percentage) => percentage switch
+    {
+        >= 45 => "Critical", >= 30 => "High", >= 15 => "Medium", _ => "Low"
+    };
+
+    internal static string Normalize(string value) => string.Concat(value.Trim().Normalize(NormalizationForm.FormD)
         .Where(character => CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark)).ToLowerInvariant();
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

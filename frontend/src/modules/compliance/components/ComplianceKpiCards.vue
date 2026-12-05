@@ -7,10 +7,13 @@ const props = withDefaults(
     onTimeCount: number
     lateCount: number
     pendingCount: number
+    optionalPendingCount?: number
     totalCount?: number
     totalDelayDays?: number
+    requiredOnly?: boolean
   }>(),
   {
+    optionalPendingCount: 0,
     totalCount: undefined,
     totalDelayDays: undefined,
   },
@@ -21,6 +24,23 @@ const computedTotal = computed(() =>
     ? props.totalCount
     : props.onTimeCount + props.lateCount + props.pendingCount,
 )
+
+const pendingDescription = computed(() => {
+  if (!props.requiredOnly) return 'Formatos asignados en espera de entrega'
+  if (props.optionalPendingCount > 0) {
+    return `Obligatorios en espera · +${props.optionalPendingCount} opcional${props.optionalPendingCount === 1 ? '' : 'es'} (Anexo 15)`
+  }
+  return 'Formatos obligatorios en espera (excluye Anexo 15)'
+})
+
+const totalDescription = computed(() => {
+  if (props.requiredOnly && props.optionalPendingCount > 0) {
+    return `Entregables requeridos · excluye ${props.optionalPendingCount} Anexo 15 pendiente${props.optionalPendingCount === 1 ? '' : 's'}`
+  }
+  return props.requiredOnly
+    ? 'Entregables obligatorios y enviados del periodo'
+    : 'Lista de formatos del periodo lectivo'
+})
 </script>
 
 <template>
@@ -29,7 +49,7 @@ const computedTotal = computed(() =>
       <UiMetric
         label="En tiempo"
         :value="onTimeCount"
-        description="Formatos entregados en ventana oficial (días 5 al 10)"
+        description="Formatos enviados sin retraso registrado"
       />
     </UiCard>
 
@@ -40,24 +60,24 @@ const computedTotal = computed(() =>
         :description="
           totalDelayDays !== undefined
             ? `${totalDelayDays} días de retraso acumulados`
-            : 'Entregados fuera de plazo normativo'
+            : 'Formatos enviados después de la fecha límite'
         "
       />
     </UiCard>
 
     <UiCard metric class="kpi-card pending">
       <UiMetric
-        label="Pendientes"
+        :label="requiredOnly ? 'Pendientes obligatorios' : 'Pendientes'"
         :value="pendingCount"
-        description="Entregables en espera de subida por el docente"
+        :description="pendingDescription"
       />
     </UiCard>
 
-    <UiCard v-if="computedTotal > 0" metric class="kpi-card total">
+    <UiCard v-if="computedTotal > 0 || optionalPendingCount > 0" metric class="kpi-card total">
       <UiMetric
-        label="Total entregables"
+        :label="requiredOnly ? 'Total requeridos' : 'Total entregables'"
         :value="computedTotal"
-        description="Lista de formatos del periodo lectivo"
+        :description="totalDescription"
       />
     </UiCard>
   </div>

@@ -7,6 +7,10 @@ export type SupportArea =
   | 'Tutoring'
   | 'SocialWork'
   | 'Academic'
+  | 'Sports'
+  | 'MaintenanceScholarship'
+  | 'TransportScholarship'
+  | 'FoodScholarship'
 
 export type ReferralReason =
   | 'Academic'

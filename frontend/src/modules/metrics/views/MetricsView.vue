@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import {
+  academicMonthLabel,
+  academicPeriodErrorMessage,
+  getAcademicPeriods,
+  selectAcademicPeriod,
+  type AcademicPeriod,
+} from '../../../shared/api/academicPeriods'
+import { useRoute, useRouter } from 'vue-router'
 import {
   UiAlert,
   UiBadge,
@@ -16,8 +23,10 @@ import {
 import { normalizeApiError } from '../../../shared/api/apiErrors'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
-import type { PreviewFormat } from '../../compliance/types/compliance'
 import { metricsApi } from '../api/metricsApi'
+import CoordinatorWorkbookPreview from '../components/CoordinatorWorkbookPreview.vue'
+import MetricsReportsCharts from '../components/MetricsReportsCharts.vue'
+import SemesterSummaryCharts from '../components/SemesterSummaryCharts.vue'
 import {
   FailureRiskBadge,
   MetricsFiltersBar,
@@ -25,7 +34,6 @@ import {
   UnitFailureTrackingPanel,
 } from '../components'
 import type {
-  CoordinatorFormatKey,
   CoordinatorSheetKey,
   CoordinatorWorkbook,
   FailureReportItem,
@@ -33,7 +41,6 @@ import type {
   FinalReportReadiness,
   MetricsFilters,
   UnitResultsImportResponse,
-  WorkbookPreviewResult,
 } from '../types/metrics'
 
 const currentUser = ref<UserResponse | null>(null)
@@ -44,8 +51,9 @@ const errorMessage = ref('')
 const successMessage = ref('')
 
 // Filtros y paginación de reportes de reprobación
+const academicPeriods = ref<AcademicPeriod[]>([])
 const filters = ref<MetricsFilters>({
-  periodoId: 1,
+  periodoId: 0,
   month: undefined,
   riskLevel: undefined,
   search: undefined,
@@ -59,18 +67,12 @@ const totalPages = computed(() => Math.max(1, Math.ceil(totalItems.value / limit
 const failureReports = ref<FailureReportItem[]>([])
 const failureSummary = ref<FailureReportSummary>({ interventionCount: 0, criticalCount: 0, avgFailure: 0 })
 let loadSequence = 0
-const readiness = ref<FinalReportReadiness>({
-  periodoId: 1,
-  totalTutors: 0,
-  completedDeliveries: 0,
-  totalExpectedDeliveries: 0,
-  compliancePercentage: 0,
-  requiredThresholdPercentage: 90,
-  canGenerateFinalReport: false,
-})
+let workbookSequence = 0
+const analyticsRefresh = ref(0)
+const readiness = ref<FinalReportReadiness | null>(null)
+const readinessError = ref('')
 
 // Libros de coordinación (Admin)
-const activeWorkbookKey = ref<CoordinatorFormatKey>('ReporteSemestralCoordinador')
 const activeWorkbook = ref<CoordinatorWorkbook | null>(null)
 const isLoadingWorkbook = ref(false)
 const isFinalizing = ref(false)
@@ -85,7 +87,7 @@ const failureFormError = ref('')
 const newFailure = ref({
   claveMateria: '',
   grupo: '',
-  reportingMonth: '3',
+  reportingMonth: '',
   totalStudents: '',
   failedStudents: '0',
   failedUnits: '',
@@ -96,23 +98,6 @@ const newFailure = ref({
 const isPreviewOpen = ref(false)
 const previewWorkbookTarget = ref<CoordinatorWorkbook | null>(null)
 const previewTabKey = ref<CoordinatorSheetKey | undefined>(undefined)
-const previewFormat = ref<PreviewFormat>('pdf')
-const previewResult = ref<WorkbookPreviewResult | null>(null)
-const isPreviewing = ref(false)
-const isExporting = ref(false)
-const previewError = ref('')
-
-const monthNames: Record<number, string> = {
-  2: 'Febrero',
-  3: 'Marzo',
-  4: 'Abril',
-  5: 'Mayo',
-  6: 'Junio',
-  9: 'Septiembre',
-  10: 'Octubre',
-  11: 'Noviembre',
-  12: 'Diciembre',
-}
 
 const failureColumns: { key: keyof FailureReportItem & string; label: string }[] = [
   { key: 'claveMateria', label: 'Materia / Grupo' },
@@ -131,22 +116,34 @@ const isFinalReportFinalized = computed(
     activeWorkbook.value.status === 'Finalized',
 )
 
+function defaultReportingMonth(): string {
+  const dates = academicPeriods.value.find(period => period.id === filters.value.periodoId)?.reportMonths
+  const date = dates?.[0]
+  return date ? String(Number(date.slice(5, 7))) : ''
+}
+
 async function loadWorkbook(): Promise<void> {
-  if (!isAdmin.value) return
+  const { periodoId } = filters.value
+  if (!isAdmin.value || !periodoId) return
+  const sequence = ++workbookSequence
   isLoadingWorkbook.value = true
   try {
-    activeWorkbook.value = await metricsApi.getCoordinatorWorkbook(
-      activeWorkbookKey.value,
-      filters.value.periodoId,
-    )
+    const workbook = await metricsApi.getCoordinatorWorkbook('ReporteSemestralCoordinador', periodoId)
+    if (sequence === workbookSequence && periodoId === filters.value.periodoId) {
+      activeWorkbook.value = workbook
+    }
   } catch (error) {
-    errorMessage.value = normalizeApiError(error).message
+    if (sequence === workbookSequence && periodoId === filters.value.periodoId) {
+      errorMessage.value = normalizeApiError(error).message
+    }
   } finally {
-    isLoadingWorkbook.value = false
+    if (sequence === workbookSequence) isLoadingWorkbook.value = false
   }
 }
 
 async function loadData(): Promise<void> {
+  if (!filters.value.periodoId) return
+
   const sequence = ++loadSequence
   const query = { ...filters.value }
   const currentPage = page.value
@@ -154,9 +151,13 @@ async function loadData(): Promise<void> {
   errorMessage.value = ''
   try {
     if (!currentUser.value) currentUser.value = await me()
+    readinessError.value = ''
     const [failures, nextReadiness] = await Promise.all([
       metricsApi.getFailureReports(query, currentPage, limit.value),
-      metricsApi.getReadiness(query.periodoId),
+      metricsApi.getReadiness(query.periodoId).catch((error) => {
+        if (sequence === loadSequence) readinessError.value = normalizeApiError(error).message
+        return null
+      }),
     ])
     if (sequence !== loadSequence) return
 
@@ -180,15 +181,14 @@ async function loadData(): Promise<void> {
 watch(
   filters,
   () => {
+    if (readiness.value?.periodoId !== filters.value.periodoId) readiness.value = null
+    if (activeWorkbook.value?.periodoId !== filters.value.periodoId) activeWorkbook.value = null
     page.value = 1
+    if (!isCreateFailureOpen.value) newFailure.value.reportingMonth = defaultReportingMonth()
     void loadData()
   },
   { deep: true },
 )
-
-watch(activeWorkbookKey, () => {
-  void loadWorkbook()
-})
 
 function goToPage(nextPage: number): void {
   if (nextPage < 1 || nextPage > totalPages.value || nextPage === page.value) return
@@ -203,15 +203,17 @@ function handleUnitImportSuccess(result: UnitResultsImportResponse): void {
 }
 
 async function handleFinalizeFinalReport(): Promise<void> {
-  if (!isAdmin.value || isFinalizing.value) return
+  const { periodoId } = filters.value
+  if (!periodoId || !isAdmin.value || isFinalizing.value) return
   isFinalizing.value = true
   errorMessage.value = ''
 
   try {
-    const finalized = await metricsApi.finalizeFinalReport(filters.value.periodoId)
-    if (activeWorkbookKey.value === 'ReporteSemestralCoordinador') {
-      activeWorkbook.value = finalized
-    }
+    const finalized = await metricsApi.finalizeFinalReport(periodoId)
+    if (periodoId !== filters.value.periodoId) return
+    workbookSequence++
+    isLoadingWorkbook.value = false
+    activeWorkbook.value = finalized
     successMessage.value = 'Reporte Semestral Final cerrado oficialmente.'
   } catch (error) {
     errorMessage.value = normalizeApiError(error).message
@@ -254,11 +256,12 @@ async function handleCreateFailure(): Promise<void> {
       failedUnits: newFailure.value.failedUnits,
       preventiveActions: newFailure.value.preventiveActions,
     })
+    analyticsRefresh.value++
     isCreateFailureOpen.value = false
     newFailure.value = {
       claveMateria: '',
       grupo: '',
-      reportingMonth: filters.value.periodoId === 2 ? '9' : '3',
+      reportingMonth: defaultReportingMonth(),
       totalStudents: '',
       failedStudents: '0',
       failedUnits: '',
@@ -273,80 +276,14 @@ async function handleCreateFailure(): Promise<void> {
   }
 }
 
-async function handlePreviewWorkbook(
-  workbook: CoordinatorWorkbook,
-  tabKey: CoordinatorSheetKey,
-): Promise<void> {
-  if (isPreviewing.value) return
+function handlePreviewWorkbook(workbook: CoordinatorWorkbook, tabKey: CoordinatorSheetKey): void {
   previewWorkbookTarget.value = workbook
   previewTabKey.value = tabKey
-  previewResult.value = null
-  previewError.value = ''
   isPreviewOpen.value = true
-  await fetchWorkbookPreview()
-}
-
-async function fetchWorkbookPreview(): Promise<void> {
-  if (!previewWorkbookTarget.value || isPreviewing.value) return
-  isPreviewing.value = true
-  previewError.value = ''
-
-  try {
-    previewResult.value = await metricsApi.previewWorkbook(
-      previewWorkbookTarget.value.id,
-      previewTabKey.value,
-      previewFormat.value,
-    )
-  } catch (error) {
-    previewError.value = normalizeApiError(error).message
-  } finally {
-    isPreviewing.value = false
-  }
-}
-
-async function switchPreviewFormat(fmt: PreviewFormat): Promise<void> {
-  if (previewFormat.value === fmt || isPreviewing.value) return
-  previewFormat.value = fmt
-  await fetchWorkbookPreview()
-}
-
-async function handleExportWorkbook(
-  workbook: CoordinatorWorkbook,
-  tabKey?: CoordinatorSheetKey,
-): Promise<void> {
-  if (isExporting.value) return
-  isExporting.value = true
-  errorMessage.value = ''
-  previewError.value = ''
-
-  try {
-    const blob = await metricsApi.exportWorkbook(workbook.id, tabKey)
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = workbook.templateFileName
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
-    successMessage.value = `Libro exportado desde plantilla oficial (${workbook.templateFileName}).`
-  } catch (error) {
-    const normalized = normalizeApiError(error)
-    const msg =
-      normalized.status === 404 || normalized.status === 0
-        ? 'El servicio de exportación .xlsx en backend aún no está activo.'
-        : normalized.message
-    if (isPreviewOpen.value) {
-      previewError.value = msg
-    } else {
-      errorMessage.value = msg
-    }
-  } finally {
-    isExporting.value = false
-  }
 }
 
 const router = useRouter()
+const route = useRoute()
 
 function openMatrizControlView(): void {
   void router.push({
@@ -362,8 +299,16 @@ function openReporteSemestralView(): void {
   })
 }
 
-onMounted(() => {
-  void loadData()
+onMounted(async () => {
+  try {
+    academicPeriods.value = await getAcademicPeriods()
+    const requestedId = Number(route.query.periodoId)
+    const existingPeriod = academicPeriods.value.find(period => period.id === requestedId)
+    filters.value.periodoId = (existingPeriod ?? selectAcademicPeriod(academicPeriods.value)).id
+  } catch (error) {
+    errorMessage.value = academicPeriodErrorMessage(error)
+    isLoading.value = false
+  }
 })
 </script>
 
@@ -373,13 +318,13 @@ onMounted(() => {
     :title="isAdmin ? 'Métricas, Alertas y Reporte Semestral Final' : 'Métricas e Índices de Reprobación'"
     :description="
       isAdmin
-        ? 'Consolidación de coordinación, seguimiento de índices de reprobación por unidad (I–VIII) y cierre al alcanzar el 90% (9 de 10).'
+        ? 'Consolidación de coordinación, seguimiento de índices de reprobación por unidad (I–VIII) y cierre al alcanzar el 90% de entregas obligatorias.'
         : 'Captura de índices de reprobación por unidad/materia y seguimiento de alertas tempranas directamente en el sistema.'
     "
   >
     <template #actions>
       <div class="header-actions">
-        <UiButton v-if="!isAdmin" variant="primary" @click="isCreateFailureOpen = true">
+        <UiButton v-if="currentUser && !isAdmin && filters.periodoId" variant="primary" @click="isCreateFailureOpen = true">
           + Capturar Reprobación
         </UiButton>
       </div>
@@ -399,15 +344,19 @@ onMounted(() => {
       <UiText>{{ errorMessage }}</UiText>
     </UiAlert>
 
-    <!-- Bloque 1: Umbral del 90% (9 de 10 entregas) -->
+    <!-- Avance de entregas del periodo -->
     <div class="metrics-block">
       <ReadinessThresholdBanner
+        v-if="readiness && readiness.periodoId === filters.periodoId"
         :readiness="readiness"
         :is-admin="isAdmin"
         :is-finalizing="isFinalizing"
         :is-already-finalized="isFinalReportFinalized"
         @finalize="handleFinalizeFinalReport"
       />
+      <UiAlert v-else-if="readinessError" tone="warning" title="Avance semestral no disponible">
+        <UiText>{{ readinessError }}</UiText>
+      </UiAlert>
     </div>
 
     <!-- Bloque 2: Libros de Coordinación (solo Admin) -->
@@ -439,8 +388,23 @@ onMounted(() => {
 
     <!-- Bloque 4: Filtros de Reprobación -->
     <div class="metrics-block">
-      <MetricsFiltersBar v-model="filters" />
+      <MetricsFiltersBar v-model="filters" :available-periodos="academicPeriods" :is-admin="isAdmin" />
     </div>
+
+    <MetricsReportsCharts
+      v-if="currentUser"
+      class="metrics-block"
+      :filters="filters"
+      :refresh-version="analyticsRefresh"
+      :period="academicPeriods.find(period => period.id === filters.periodoId)"
+      :is-admin="isAdmin"
+    />
+
+    <SemesterSummaryCharts
+      v-if="isAdmin && activeWorkbook && activeWorkbook.periodoId === filters.periodoId"
+      :workbook="activeWorkbook"
+      class="metrics-block"
+    />
 
     <!-- Bloque 4: Tarjetas KPI -->
     <div class="metrics-block">
@@ -489,7 +453,7 @@ onMounted(() => {
           </template>
 
           <template #cell-reportingMonth="{ row }">
-            <span>{{ monthNames[row.reportingMonth] || `Mes ${row.reportingMonth}` }}</span>
+            <span>{{ academicMonthLabel(row.reportingMonth) }}</span>
           </template>
 
           <template #cell-failedStudents="{ row }">
@@ -565,60 +529,13 @@ onMounted(() => {
       </form>
     </UiDialog>
 
-    <!-- Modal: Vista Previa de Libro de Coordinación -->
-    <UiDialog
+    <CoordinatorWorkbookPreview
+      v-if="previewWorkbookTarget && previewTabKey"
       v-model="isPreviewOpen"
-      :title="previewWorkbookTarget ? `Vista previa: ${previewWorkbookTarget.title}` : 'Vista previa'"
-      class="preview-dialog"
-    >
-      <div v-if="previewWorkbookTarget" class="dialog-body">
-        <div class="preview-toolbar">
-          <div class="format-switch">
-            <UiButton
-              :variant="previewFormat === 'pdf' ? 'primary' : 'secondary'"
-              class="btn-sm"
-              :disabled="isPreviewing"
-              @click="switchPreviewFormat('pdf')"
-            >
-              Vista PDF
-            </UiButton>
-            <UiButton
-              :variant="previewFormat === 'xlsx' ? 'primary' : 'secondary'"
-              class="btn-sm"
-              :disabled="isPreviewing"
-              @click="switchPreviewFormat('xlsx')"
-            >
-              Vista XLSX
-            </UiButton>
-          </div>
-          <UiButton
-            variant="primary"
-            class="btn-sm"
-            :loading="isExporting"
-            @click="handleExportWorkbook(previewWorkbookTarget, previewTabKey)"
-          >
-            Exportar .xlsx
-          </UiButton>
-        </div>
-
-        <UiAlert v-if="previewError" tone="danger" title="Aviso">
-          <UiText>{{ previewError }}</UiText>
-        </UiAlert>
-        <UiAlert v-if="isPreviewing" tone="info" title="Generando vista previa..." />
-
-        <iframe
-          v-else-if="previewResult?.previewUrlOrContent"
-          :src="previewResult.previewUrlOrContent"
-          class="preview-frame"
-          title="Vista previa del libro de coordinación"
-        />
-        <pre v-else class="payload-preview">{{ JSON.stringify(previewWorkbookTarget.tabs.find((t) => t.tabKey === previewTabKey) ?? previewWorkbookTarget, null, 2) }}</pre>
-
-        <div class="dialog-actions">
-          <UiButton variant="secondary" @click="isPreviewOpen = false">Cerrar</UiButton>
-        </div>
-      </div>
-    </UiDialog>
+      :workbook="previewWorkbookTarget"
+      :tab-key="previewTabKey"
+      :label="previewWorkbookTarget.tabs.find(tab => tab.tabKey === previewTabKey)?.label ?? previewWorkbookTarget.title"
+    />
   </UiBasePage>
 </template>
 
@@ -691,23 +608,14 @@ onMounted(() => {
 }
 
 .pagination-actions,
-.format-switch,
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
 }
 
-.preview-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
 
 .capture-dialog { max-width: 580px; }
-.preview-dialog { max-width: 760px; }
 
 .dialog-body {
   display: flex;
@@ -733,23 +641,7 @@ onMounted(() => {
   margin: 0;
 }
 
-.preview-frame {
-  width: 100%;
-  height: 440px;
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 6px;
-}
 
-.payload-preview {
-  margin: 0;
-  padding: 0.75rem;
-  max-height: 300px;
-  overflow: auto;
-  font-size: 0.78rem;
-  background-color: var(--color-bg-light, #f8fafc);
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 6px;
-}
 
 .btn-sm {
   padding: 0.3rem 0.7rem;

@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
-import { authRoutes, authenticatedAuthRoutes } from '../../modules/auth'
+import { authRoutes, authenticatedAuthRoutes, clearAuthSession } from '../../modules/auth'
+import { me } from '../../modules/auth/api/authApi'
 import { complianceRoutes } from '../../modules/compliance'
 import { metricsRoutes } from '../../modules/metrics'
 import { referralsRoutes } from '../../modules/referrals'
@@ -38,14 +39,32 @@ const router = createRouter({
   },
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   if (!to.meta.requiresAuth) return true
 
   if (!hasActiveSession()) {
+    clearAuthSession()
     clearSessionMarker()
     return {
       name: 'login',
       query: { redirect: to.fullPath },
+    }
+  }
+
+  const allowedRoles = Array.isArray(to.meta.roles) ? (to.meta.roles as string[]) : null
+  if (allowedRoles && allowedRoles.length > 0) {
+    try {
+      const user = await me()
+      if (!allowedRoles.includes(user.role)) {
+        return { name: 'compliance-dashboard' }
+      }
+    } catch {
+      clearAuthSession()
+      clearSessionMarker()
+      return {
+        name: 'login',
+        query: { redirect: to.fullPath },
+      }
     }
   }
 

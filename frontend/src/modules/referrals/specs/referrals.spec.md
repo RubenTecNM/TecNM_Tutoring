@@ -17,6 +17,10 @@
 
 - **Formato de matrícula TecNM:** `^[A-Z]?[0-9]{8}$` (matrícula institucional de ocho dígitos con prefijo opcional).
 - **Estatus (`ReferralStatus`):** `Sent` (Enviado), `Received` (Recibido), `Read` (Leído), `Unread` (Sin leer), `Unattended` (Sin atender), `Attended` (Atendido).
-- **Áreas (`SupportArea`):** `Psychology` (Psicología), `Nursing` (Enfermería), `Performance` (Desempeño), `Tutoring` (Tutorías), `SocialWork` (Trabajo Social), `Academic` (Académico).
+- **Áreas (`SupportArea`):** `Psychology` (Psicología), `Nursing` (Enfermería), `Performance` (Desempeño), `Tutoring` (Tutorías), `SocialWork` (Trabajo Social), `Academic` (Académico), `Sports` (Actividades Deportivas), `MaintenanceScholarship` (Beca Manutención), `TransportScholarship` (Beca Transporte), `FoodScholarship` (Beca Alimenticia).
 
 La API aplica el alcance del usuario y devuelve la ficha de BD Principal. El frontend muestra los errores reales de consulta o guardado y conserva el identificador de solicitud para reintentos.
+
+## Catálogo de periodos escolares
+
+El selector usa el catálogo de la base principal. Consulta el [contrato de periodos](../../../../../backend/Modules/AcademicPeriods/specs/academic_periods.spec.md).

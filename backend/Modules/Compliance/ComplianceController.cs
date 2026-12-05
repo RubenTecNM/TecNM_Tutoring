@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -6,7 +7,7 @@ namespace TecNM.Api.Modules.Compliance;
 [ApiController]
 [Authorize(Roles = "Admin,User")]
 [Route("api/compliance")]
-public sealed class ComplianceController(ComplianceService service) : ControllerBase
+public sealed class ComplianceController(ComplianceService service, PhotoEvidenceService photoEvidence) : ControllerBase
 {
     [Authorize(Roles = "Admin")]
     [HttpGet("summary")]
@@ -52,14 +53,20 @@ public sealed class ComplianceController(ComplianceService service) : Controller
     }
 
     [HttpGet("tasks/{id:guid}/export")]
-    public async Task<IActionResult> ExportTask(Guid id, [FromServices] ComplianceDocumentExport exporter,
-        CancellationToken cancellationToken)
+    public async Task<IActionResult> ExportTask(Guid id, [FromQuery] string? tabKey,
+        [FromServices] ComplianceDocumentExport exporter, CancellationToken cancellationToken)
     {
         var result = await GetTask(id, cancellationToken);
         if (result.Result is not OkObjectResult { Value: DeliverableFormTask task })
             return result.Result!;
 
-        var document = await exporter.ExportAsync(task, cancellationToken);
+        if (task.FormatKey == "DiagnosticoInicial" && tabKey == "informe_del_diagnostico")
+            tabKey = null;
+
+        if (tabKey is not null && task.Tabs?.Any(tab => tab.TabKey == tabKey) != true)
+            return BadRequest(new { message = "La hoja seleccionada no pertenece a este formato." });
+
+        var document = await exporter.ExportAsync(task, cancellationToken, preview: false, tabKey: tabKey);
         return document is null
             ? StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "La plantilla no está disponible." })
             : File(document.Content, document.ContentType, document.FileName);
@@ -105,11 +112,77 @@ public sealed class ComplianceController(ComplianceService service) : Controller
         return File(pdf, "application/pdf");
     }
 
+    [HttpGet("tasks/{id:guid}/preview/worksheets")]
+    public async Task<IActionResult> PreviewWorksheets(Guid id, [FromQuery] string? tabKey,
+        [FromServices] ComplianceDocumentExport exporter, CancellationToken cancellationToken)
+    {
+        var result = await GetTask(id, cancellationToken);
+        if (result.Result is not OkObjectResult { Value: DeliverableFormTask task })
+            return result.Result!;
+
+        if (task.FormatKey is not ("DiagnosticoInicial" or "SeguimientoMensual" or "SeguimientoFinal"))
+            return UnprocessableEntity(new { message = "El formato no tiene una vista previa de hojas." });
+
+        if (task.FormatKey == "DiagnosticoInicial" && tabKey == "informe_del_diagnostico")
+            tabKey = null;
+        if (tabKey is not null && task.Tabs?.Any(tab => tab.TabKey == tabKey) != true)
+            return BadRequest(new { message = "La hoja seleccionada no pertenece a este formato." });
+
+        Response.Headers.CacheControl = "private, no-store";
+        var document = await exporter.ExportAsync(task, cancellationToken, preview: true, tabKey: tabKey);
+        return document is null
+            ? StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "No se pudo generar la vista previa de hojas." })
+            : Ok(ComplianceWorksheetPreview.Read(document.Content));
+    }
+
+    [HttpGet("tasks/{id:guid}/evidence/{evidenceId:guid}")]
+    public async Task<IActionResult> GetEvidence(Guid id, Guid evidenceId, CancellationToken cancellationToken)
+    {
+        var teacherKey = User.FindFirst("docente_clave")?.Value;
+        var isAdmin = User.IsInRole("Admin");
+        if (!isAdmin && string.IsNullOrWhiteSpace(teacherKey))
+            return Forbid();
+
+        var photo = await photoEvidence.ReadAsync(id, evidenceId, isAdmin ? null : teacherKey, cancellationToken);
+        Response.Headers.CacheControl = "private, no-store";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return photo is null ? NotFound() : File(photo.Content, photo.ContentType);
+    }
+
+    [Authorize(Roles = "User")]
+    [HttpPost("tasks/{id:guid}/form")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(PhotoEvidenceService.MaxRequestBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = PhotoEvidenceService.MaxRequestBytes,
+        ValueLengthLimit = PhotoEvidenceService.MaxFormBytes)]
+    public Task<ActionResult<DeliverableFormTask>> SaveTaskWithEvidence(
+        Guid id, [FromForm] SaveDeliverableMultipart request, CancellationToken cancellationToken)
+    {
+        if (request.PhotoEvidenceFiles is not { Count: > 0 } files || string.IsNullOrWhiteSpace(request.FormPayload))
+            return Task.FromResult<ActionResult<DeliverableFormTask>>(BadRequest(new { message = "Envía el formulario y al menos una imagen." }));
+
+        JsonElement payload;
+        try
+        {
+            payload = JsonSerializer.Deserialize<JsonElement>(request.FormPayload);
+        }
+        catch (JsonException)
+        {
+            return Task.FromResult<ActionResult<DeliverableFormTask>>(BadRequest(new { message = "El contenido del formulario no es válido." }));
+        }
+
+        return SaveTaskCore(id, new(payload, request.Submit, request.TabKey), files, cancellationToken);
+    }
+
     [Authorize(Roles = "User")]
     [HttpPut("tasks/{id:guid}/form")]
-    [RequestSizeLimit(3 * 1024 * 1024)]
-    public async Task<ActionResult<DeliverableFormTask>> SaveTask(
-        Guid id, SaveDeliverableRequest request, CancellationToken cancellationToken)
+    [RequestSizeLimit(PhotoEvidenceService.MaxFormBytes)]
+    public Task<ActionResult<DeliverableFormTask>> SaveTask(
+        Guid id, SaveDeliverableRequest request, CancellationToken cancellationToken) =>
+        SaveTaskCore(id, request, [], cancellationToken);
+
+    private async Task<ActionResult<DeliverableFormTask>> SaveTaskCore(
+        Guid id, SaveDeliverableRequest request, IReadOnlyList<IFormFile> files, CancellationToken cancellationToken)
     {
         var teacherKey = User.FindFirst("docente_clave")?.Value;
         var email = User.FindFirst("email")?.Value;
@@ -120,10 +193,21 @@ public sealed class ComplianceController(ComplianceService service) : Controller
         if (ip is null)
             return BadRequest(new { message = "No se pudo identificar el origen de la solicitud." });
 
-        var result = await service.SaveTaskAsync(id, teacherKey, email, ip, request, cancellationToken);
+        var result = await service.SaveTaskAsync(id, teacherKey, email, ip, request, cancellationToken, files);
         return result.Outcome switch
         {
             DeliverableSaveOutcome.Saved => Ok(result.Task),
+            DeliverableSaveOutcome.Blocked => Conflict(new
+            {
+                code = "DELIVERY_SEQUENCE_BLOCKED",
+                message = $"Completa el informe {result.BlockingReport!.Number} antes de continuar.",
+                blockingReport = result.BlockingReport
+            }),
+            DeliverableSaveOutcome.EvidenceCount => UnprocessableEntity(new { message = "El máximo es de 10 fotografías por entrega." }),
+            DeliverableSaveOutcome.EvidenceSize => StatusCode(StatusCodes.Status413PayloadTooLarge,
+                new { message = "Cada fotografía puede pesar hasta 5 MB." }),
+            DeliverableSaveOutcome.EvidenceType => StatusCode(StatusCodes.Status415UnsupportedMediaType,
+                new { message = "Cada archivo debe ser una imagen JPG, PNG o WEBP válida." }),
             DeliverableSaveOutcome.Invalid => UnprocessableEntity(new { message = "Revisa los campos del formulario antes de guardar o entregar." }),
             DeliverableSaveOutcome.Conflict => Conflict(new { message = "El entregable ya fue enviado o cambió. Recarga el formulario." }),
             _ => NotFound()

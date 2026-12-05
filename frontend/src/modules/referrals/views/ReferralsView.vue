@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import {
+  academicPeriodErrorMessage,
+  getAcademicPeriods,
+  selectAcademicPeriod,
+  type AcademicPeriod,
+} from '../../../shared/api/academicPeriods'
+import {
   UiAlert,
   UiBasePage,
   UiButton,
@@ -66,8 +72,9 @@ const selectedReferral = ref<Referral | null>(null)
 const editStatus = ref<ReferralStatus>('Read')
 const editCoordinatorNotes = ref('')
 
+const academicPeriods = ref<AcademicPeriod[]>([])
 const filters = ref<ReferralFilters>({
-  periodoId: 1,
+  periodoId: 0,
   supportArea: undefined,
   referralReason: undefined,
   status: undefined,
@@ -191,6 +198,8 @@ function canTutorModify(referral: Referral): boolean {
 }
 
 async function loadReferrals(): Promise<void> {
+  if (!filters.value.periodoId) return
+
   const sequence = ++listSequence
   isLoading.value = true
   errorMessage.value = ''
@@ -219,6 +228,7 @@ watch(
 )
 
 function openNewReferralModal(): void {
+  if (!filters.value.periodoId) return
   captureError.value = ''
   editingReferral.value = null
   isCreateModalOpen.value = true
@@ -374,8 +384,14 @@ function formatDate(iso: string): string {
   }
 }
 
-onMounted(() => {
-  void loadReferrals()
+onMounted(async () => {
+  try {
+    academicPeriods.value = await getAcademicPeriods()
+    filters.value.periodoId = selectAcademicPeriod(academicPeriods.value).id
+  } catch (error) {
+    errorMessage.value = academicPeriodErrorMessage(error)
+    isLoading.value = false
+  }
 })
 </script>
 
@@ -390,7 +406,7 @@ onMounted(() => {
     "
   >
     <template #actions>
-      <UiButton v-if="!isAdmin" variant="primary" @click="openNewReferralModal">
+      <UiButton v-if="currentUser && !isAdmin && filters.periodoId" variant="primary" @click="openNewReferralModal">
         + Nueva Canalización
       </UiButton>
     </template>
@@ -412,7 +428,7 @@ onMounted(() => {
 
     <!-- Bloque 1: Filtros de Búsqueda -->
     <div class="referrals-block">
-      <ReferralFiltersBar v-model="filters" :is-admin="isAdmin" />
+      <ReferralFiltersBar v-model="filters" :available-periodos="academicPeriods" :is-admin="isAdmin" />
     </div>
 
     <!-- Bloque 2: Tarjetas de Resumen KPI Interactivas -->

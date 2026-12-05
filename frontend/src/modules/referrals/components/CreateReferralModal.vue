@@ -70,6 +70,10 @@ const areaOptions = [
   { value: 'Tutoring', label: 'Tutorías' },
   { value: 'SocialWork', label: 'Trabajo Social' },
   { value: 'Academic', label: 'Académico' },
+  { value: 'Sports', label: 'Actividades Deportivas' },
+  { value: 'MaintenanceScholarship', label: 'Beca Manutención' },
+  { value: 'TransportScholarship', label: 'Beca Transporte' },
+  { value: 'FoodScholarship', label: 'Beca Alimenticia' },
 ]
 
 const reasonOptions = [

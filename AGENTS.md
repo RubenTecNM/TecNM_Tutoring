@@ -71,8 +71,8 @@ BD Principal (Legacy, Read-Only)          BD Tutorías (Read/Write)
 | `Auth` | `users` | [`Modules/Auth/specs/`](./backend/Modules/Auth/specs/) | ✅ Implementado |
 | `Health` | — | [`Modules/Health/specs/`](./backend/Modules/Health/specs/) | ✅ Implementado |
 | `Compliance` | `tutoring_deliverables` | [`Modules/Compliance/specs/`](./backend/Modules/Compliance/specs/) | 🔧 Spec lista, pendiente código |
-| `Referrals` | `tutoring_referrals` | [`Modules/Referrals/specs/`](./backend/Modules/Referrals/specs/) | 🔧 Spec lista, pendiente código |
-| `Metrics` | `tutoring_failure_reports` | [`Modules/Metrics/specs/`](./backend/Modules/Metrics/specs/) | 🔧 Spec lista, pendiente código |
+| `Referrals` | `tutoring_referrals` | [`Modules/Referrals/specs/`](./backend/Modules/Referrals/specs/) | ✅ Implementado |
+| `Metrics` | `tutoring_failure_reports` | [`Modules/Metrics/specs/`](./backend/Modules/Metrics/specs/) | 🔧 Captura de reprobación implementada |
 
 **Patrón por módulo:**
 ```text
@@ -91,8 +91,8 @@ Modules/<Feature>/
 | :--- | :--- | :--- | :--- |
 | `auth` | `/login` · `/` | [`src/modules/auth/specs/`](./frontend/src/modules/auth/specs/) | ✅ Implementado |
 | `compliance` | `/compliance` | pendiente | 🕐 Sin spec |
-| `referrals` | `/referrals` | pendiente | 🕐 Sin spec |
-| `metrics` | `/metrics` | pendiente | 🕐 Sin spec |
+| `referrals` | `/referrals` | [`src/modules/referrals/specs/`](./frontend/src/modules/referrals/specs/) | ✅ Implementado |
+| `metrics` | `/metrics` | [`src/modules/metrics/specs/`](./frontend/src/modules/metrics/specs/) | 🔧 Captura de reprobación implementada |
 
 **Patrón por módulo:**
 ```text
@@ -221,3 +221,5 @@ bash scripts/smoke-auth.sh
 | `User` (Docente/Tutor) | Solo sus propios registros. Compliance y canalizaciones propias. |
 
 Filtrado por rol implementado en servicios via LINQ inyectado desde claims JWT. Nunca filtrar en frontend.
+
+Catálogo de periodos de la base principal (solo lectura) → [backend/Modules/AcademicPeriods/specs/](backend/Modules/AcademicPeriods/specs/).

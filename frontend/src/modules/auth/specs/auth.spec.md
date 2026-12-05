@@ -50,3 +50,4 @@ Este archivo añade responsabilidades frontend. Contratos HTTP, DTOs, cookies y 
 - LogoutButton expuesto por Auth para acción persistente del layout; conserva cierre local incluso si falla API.
 
 - SessionView compone bienvenida y catálogo dentro de UiBasePage en modo fluid, aprovechando ancho disponible junto a sidebar.
+- `useAuthSession`: cachea en memoria `UserResponse` y deduplica llamadas simultáneas a `/api/auth/me`. `login` actualiza la caché; `logout` e interceptor `401` la limpian. El router raíz verifica `meta.roles` contra la sesión resuelta.

@@ -6,14 +6,15 @@ using TecNM.Api.Data;
 
 namespace TecNM.Api.Modules.Metrics;
 
-public sealed class UnitFailureTrackingService(TecNMDbContext tutoring, MainDbContext main)
+public sealed class UnitFailureTrackingService(TecNMDbContext tutoring, MainDbContext main, MetricsGroupScope groupScope)
 {
     public async Task<UnitFailureResponse> ReadAsync(int period, string? teacherKey, CancellationToken cancellationToken)
     {
         var label = await FindPeriodLabelAsync(period, cancellationToken) ?? $"Periodo {period}";
         var records = await Records(period, teacherKey).AsNoTracking().OrderBy(item => item.TeacherKey)
             .ToListAsync(cancellationToken);
-        return await ToResponseAsync(period, label, records, teacherKey, cancellationToken);
+        var allowedGroups = await groupScope.ReadAsync(period, teacherKey, cancellationToken);
+        return await ToResponseAsync(period, label, records, teacherKey, allowedGroups, cancellationToken);
     }
 
     public async Task<UnitFailureSaveResult> SaveAsync(SaveUnitFailureTrackingRequest request,
@@ -43,6 +44,10 @@ public sealed class UnitFailureTrackingService(TecNMDbContext tutoring, MainDbCo
         if (!await main.Teachers.AnyAsync(teacher => teacher.Key == teacherKey && teacher.IsActive, cancellationToken))
             return Invalid("La cuenta no está vinculada a un docente activo.");
 
+        var allowedGroups = await groupScope.ReadAsync(request.PeriodoId, teacherKey, cancellationToken);
+        if (entries.Any(row => !MetricsGroupScope.Allows(allowedGroups, row.Group)))
+            return Invalid("Selecciona solo grupos asignados a tu tutoría en este periodo.");
+
         var subjects = await AcademicSubjectCatalog.ResolveAsync(main,
             entries.Select(row => row.Key).Distinct().ToArray(), cancellationToken);
         var records = Records(request.PeriodoId, teacherKey);
@@ -66,15 +71,16 @@ public sealed class UnitFailureTrackingService(TecNMDbContext tutoring, MainDbCo
             var id = previousByGroup.TryGetValue(group, out var existing) ? existing.Id : Guid.NewGuid();
             proposed.Add(new StoredUnitFailureRow(id, subjectKey, entry.Group, entry.Units));
         }
-        var ordered = proposed.OrderBy(row => row.SubjectKey, StringComparer.Ordinal)
+        var ordered = proposed.Concat(previous.Where(row => !MetricsGroupScope.Allows(allowedGroups, row.Group)))
+            .OrderBy(row => row.SubjectKey, StringComparer.Ordinal)
             .ThenBy(row => row.Group, StringComparer.Ordinal).ToArray();
         var currentVersion = item?.Version ?? 0;
 
         if (item is not null && SameCapture(item, ordered, comments))
-            return await SavedAsync(item, label, cancellationToken);
+            return await SavedAsync(item, label, allowedGroups, cancellationToken);
         if (request.Version != currentVersion)
             return Conflict();
-        if (previous.Any(row => !groups.Contains((row.SubjectKey, row.Group))))
+        if (previous.Any(row => MetricsGroupScope.Allows(allowedGroups, row.Group) && !groups.Contains((row.SubjectKey, row.Group))))
             return Invalid("Conserva todas las materias y grupos que ya guardaste.");
 
         var payload = JsonSerializer.SerializeToElement(ordered, JsonSerializerOptions.Web);
@@ -106,10 +112,10 @@ public sealed class UnitFailureTrackingService(TecNMDbContext tutoring, MainDbCo
         {
             var actual = await records.AsNoTracking().SingleOrDefaultAsync(cancellationToken);
             return actual is not null && SameCapture(actual, ordered, comments)
-                ? await SavedAsync(actual, label, cancellationToken)
+                ? await SavedAsync(actual, label, allowedGroups, cancellationToken)
                 : Conflict();
         }
-        return await SavedAsync(item, label, cancellationToken);
+        return await SavedAsync(item, label, allowedGroups, cancellationToken);
     }
 
     private IQueryable<TutoringUnitFailureTracking> Records(int period, string? teacherKey) =>
@@ -120,16 +126,17 @@ public sealed class UnitFailureTrackingService(TecNMDbContext tutoring, MainDbCo
         main.AcademicPeriods.Where(item => item.Id == period).Select(item => item.Label).SingleOrDefaultAsync(cancellationToken);
 
     private async Task<UnitFailureSaveResult> SavedAsync(TutoringUnitFailureTracking item, string label,
-        CancellationToken cancellationToken) => new(UnitFailureSaveOutcome.Saved,
-            await ToResponseAsync(item.PeriodId, label, [item], item.TeacherKey, cancellationToken));
+        string[]? allowedGroups, CancellationToken cancellationToken) => new(UnitFailureSaveOutcome.Saved,
+            await ToResponseAsync(item.PeriodId, label, [item], item.TeacherKey, allowedGroups, cancellationToken));
 
     private async Task<UnitFailureResponse> ToResponseAsync(int period, string label,
-        IReadOnlyList<TutoringUnitFailureTracking> records, string? teacherKey, CancellationToken cancellationToken)
+        IReadOnlyList<TutoringUnitFailureTracking> records, string? teacherKey, string[]? allowedGroups, CancellationToken cancellationToken)
     {
         if (records.Count == 0)
             return new UnitFailureResponse(period, label, 0, "", [], [], null, null);
 
-        var snapshots = records.Select(item => new { Record = item, Rows = ReadRows(item) }).ToArray();
+        var snapshots = records.Select(item => new { Record = item, Rows = ReadRows(item)
+            .Where(row => MetricsGroupScope.Allows(allowedGroups, row.Group)).ToArray() }).ToArray();
         var keys = snapshots.SelectMany(snapshot => snapshot.Rows.Select(row => row.SubjectKey)).Distinct().ToArray();
         var subjects = await AcademicSubjectCatalog.ResolveAsync(main, keys, cancellationToken);
         var teacherKeys = records.Select(item => item.TeacherKey).ToArray();

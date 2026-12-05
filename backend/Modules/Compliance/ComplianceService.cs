@@ -7,8 +7,11 @@ using TecNM.Api.Data;
 
 namespace TecNM.Api.Modules.Compliance;
 
-public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutoring)
+public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutoring, DeliveryScheduleService schedule,
+    TimeProvider clock, PhotoEvidenceService photoEvidence, TutorGroupAssignmentService groupAssignments)
 {
+    private static readonly TimeZoneInfo CampusTimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Monterrey");
+
     public async Task<ComplianceSummaryPage?> GetSummaryAsync(
         ComplianceSummaryQuery query, CancellationToken cancellationToken)
     {
@@ -23,16 +26,17 @@ public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutorin
                 || (teacher.FirstName + " " + teacher.LastNames).ToLower().Contains(term));
         }
 
-        var total = await teachers.CountAsync(cancellationToken);
+        var keys = await teachers.Select(teacher => teacher.Key).ToArrayAsync(cancellationToken);
+        var total = keys.Length;
+        if (total == 0)
+            return new ComplianceSummaryPage([], query.Page, query.Limit, 0, new(0, 0, 0, 0, 0, 0, 0, 0));
+
         var page = await teachers.OrderBy(teacher => teacher.Key)
             .Skip((int)Offset(query)).Take(query.Limit)
             .Select(teacher => new { teacher.Key, Name = teacher.FirstName + " " + teacher.LastNames })
             .ToListAsync(cancellationToken);
 
-        if (page.Count == 0)
-            return new ComplianceSummaryPage([], query.Page, query.Limit, total);
-
-        var keys = page.Select(teacher => teacher.Key).ToArray();
+        var optionalTypes = DeliveryScheduleService.AlwaysOptionalFormatKeys.Select(ToReportType).OfType<string>().ToArray();
         var counts = await FilterDeliverables(query).Where(item => keys.Contains(item.TeacherKey))
             .GroupBy(item => item.TeacherKey)
             .Select(group => new
@@ -40,6 +44,7 @@ public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutorin
                 Key = group.Key,
                 Total = group.Count(),
                 Pending = group.Count(item => item.Status == "Pending"),
+                PendingRequired = group.Count(item => item.Status == "Pending" && !optionalTypes.Contains(item.ReportType)),
                 OnTime = group.Count(item => item.Status == "OnTime"),
                 Late = group.Count(item => item.Status == "Late"),
                 Delay = group.Sum(item => item.DelayDays)
@@ -49,11 +54,23 @@ public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutorin
         var rows = page.Select(teacher =>
         {
             var count = counts.GetValueOrDefault(teacher.Key);
-            return new TeacherComplianceSummary(teacher.Key, teacher.Name, count?.Total ?? 0,
-                count?.Pending ?? 0, count?.OnTime ?? 0, count?.Late ?? 0, count?.Delay ?? 0);
+            var totalRow = count?.Total ?? 0;
+            var pendingRow = count?.Pending ?? 0;
+            var pendingReqRow = count?.PendingRequired ?? 0;
+            var pendingOptRow = pendingRow - pendingReqRow;
+            return new TeacherComplianceSummary(teacher.Key, teacher.Name, totalRow, totalRow - pendingOptRow,
+                pendingRow, pendingReqRow, pendingOptRow, count?.OnTime ?? 0, count?.Late ?? 0, count?.Delay ?? 0);
         }).ToArray();
 
-        return new ComplianceSummaryPage(rows, query.Page, query.Limit, total);
+        var sumTotal = counts.Values.Sum(count => count.Total);
+        var sumPending = counts.Values.Sum(count => count.Pending);
+        var sumPendingRequired = counts.Values.Sum(count => count.PendingRequired);
+        var sumPendingOptional = sumPending - sumPendingRequired;
+        var totals = new ComplianceSummaryTotals(sumTotal, sumTotal - sumPendingOptional,
+            sumPending, sumPendingRequired, sumPendingOptional,
+            counts.Values.Sum(count => count.OnTime), counts.Values.Sum(count => count.Late),
+            counts.Values.Sum(count => count.Delay));
+        return new ComplianceSummaryPage(rows, query.Page, query.Limit, total, totals);
     }
 
     public async Task<DeliverableListPage?> GetDeliverablesAsync(
@@ -73,21 +90,32 @@ public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutorin
                 item.ReportingMonth, item.Status, item.DelayDays, item.UpdatedAt, item.ReviewedAt))
             .ToListAsync(cancellationToken);
 
-        return new DeliverableListPage(page, query.Page, query.Limit, total);
+        var tasks = await schedule.AddDeliveryContextAsync(query.PeriodoId, page, cancellationToken);
+        return new DeliverableListPage(tasks, query.Page, query.Limit, total);
     }
 
     public async Task<DeliverableFormTask?> GetTaskAsync(Guid id, string? teacherKey, CancellationToken cancellationToken)
     {
         var item = await FindTask(id, teacherKey).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
-        return item is null ? null : await ToTaskAsync(item, cancellationToken);
+        if (item is null)
+            return null;
+
+        var result = await ToTaskAsync(item, cancellationToken);
+        return teacherKey is not null && item.Status == "Pending"
+            ? result with { BlockingReport = await schedule.GetBlockingReportAsync(item, cancellationToken) }
+            : result;
     }
 
     public async Task<DeliverableSaveResult> SaveTaskAsync(Guid id, string teacherKey, string email,
-        string ip, SaveDeliverableRequest request, CancellationToken cancellationToken)
+        string ip, SaveDeliverableRequest request, CancellationToken cancellationToken, IReadOnlyList<IFormFile>? files = null)
     {
         var item = await FindTask(id, teacherKey).SingleOrDefaultAsync(cancellationToken);
         if (item is null)
             return new(DeliverableSaveOutcome.NotFound);
+
+        if (item.Status == "Pending"
+            && await schedule.GetBlockingReportAsync(item, cancellationToken) is { } blocker)
+            return new(DeliverableSaveOutcome.Blocked, BlockingReport: blocker);
 
         var existingPayload = item.FormPayload;
         var newPayload = item.ReportType is FollowUpWorkbook.MonthlyReportType or FollowUpWorkbook.FinalReportType
@@ -96,37 +124,69 @@ public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutorin
         if (newPayload is null)
             return new(DeliverableSaveOutcome.Invalid);
 
+        IReadOnlyList<TutoringDeliverablePhoto> uploads = [];
+        if (files is { Count: > 0 })
+        {
+            if (item.ReportType != FollowUpWorkbook.FinalReportType || request.TabKey != PhotoEvidenceService.TabKey)
+                return new(DeliverableSaveOutcome.Invalid);
+
+            var prepared = await PhotoEvidenceService.PrepareAsync(id, files, email, ip, cancellationToken);
+            if (prepared.Error is { } uploadError)
+                return new(uploadError);
+            uploads = prepared.Photos;
+        }
+
         if (item.Status != "Pending")
         {
-            if (request.Submit && JsonElement.DeepEquals(existingPayload, newPayload.Value))
+            if (request.Submit && JsonElement.DeepEquals(existingPayload, newPayload.Value)
+                && await photoEvidence.IncludesAsync(id, uploads, cancellationToken))
                 return new(DeliverableSaveOutcome.Saved, await ToTaskAsync(item, cancellationToken));
             return new(DeliverableSaveOutcome.Conflict);
         }
 
-        if (!request.Submit && JsonElement.DeepEquals(existingPayload, newPayload.Value))
+        TutoringDeliverablePhoto[] newPhotos = [];
+        if (uploads.Count > 0)
+        {
+            var hashes = await photoEvidence.ReadHashesAsync(id, cancellationToken);
+            newPhotos = uploads.Where(photo => !hashes.Contains(photo.ContentHash)).ToArray();
+            if (hashes.Count + newPhotos.Length > PhotoEvidenceService.MaxPhotoCount)
+                return new(DeliverableSaveOutcome.EvidenceCount);
+        }
+
+        if (!request.Submit && newPhotos.Length == 0 && JsonElement.DeepEquals(existingPayload, newPayload.Value))
             return new(DeliverableSaveOutcome.Saved, await ToTaskAsync(item, cancellationToken));
+
+        if (newPhotos.Length > 0)
+        {
+            photoEvidence.Add(newPhotos);
+            tutoring.Entry(item).Property(task => task.UpdatedBy).IsModified = true;
+        }
 
         item.FormPayload = newPayload.Value;
         item.UpdatedBy = email;
         item.UpdatedIp = ip;
         if (request.Submit)
         {
-            item.Status = "OnTime";
-            item.DelayDays = 0;
+            var submittedDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), CampusTimeZone).DateTime);
+            var deadline = await schedule.GetDeadlineAsync(item, cancellationToken);
+            item.DelayDays = deadline is { } due ? Math.Max(0, submittedDate.DayNumber - due.DayNumber) : 0;
+            item.Status = item.DelayDays > 0 ? "Late" : "OnTime";
         }
 
         try
         {
             await tutoring.SaveChangesAsync(cancellationToken);
         }
-        catch (DbUpdateConcurrencyException)
+        catch (DbUpdateException error) when (error is DbUpdateConcurrencyException || error.InnerException is PostgresException
+            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "uq_deliverable_photo_evidence_content" })
         {
             var current = await FindTask(id, teacherKey).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
             if (current is null)
                 return new(DeliverableSaveOutcome.NotFound);
 
-            var expectedStatus = request.Submit ? "OnTime" : "Pending";
-            if (current.Status != expectedStatus || !JsonElement.DeepEquals(current.FormPayload, newPayload.Value))
+            var sameAction = request.Submit ? current.Status is "OnTime" or "Late" : current.Status == "Pending";
+            if (!sameAction || !JsonElement.DeepEquals(current.FormPayload, newPayload.Value)
+                || !await photoEvidence.IncludesAsync(id, uploads, cancellationToken))
                 return new(DeliverableSaveOutcome.Conflict);
             item = current;
         }
@@ -243,22 +303,24 @@ public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutorin
         if (teacherName is not null)
             prefilledData["docente_nombre"] = teacherName;
 
-        if (item.ReportType is FollowUpWorkbook.MonthlyReportType or FollowUpWorkbook.FinalReportType)
-        {
-            var period = await main.AcademicPeriods.Where(period => period.Id == item.PeriodId)
-                .Select(period => period.Label).SingleOrDefaultAsync(cancellationToken);
-            if (period is not null)
-                prefilledData["periodo"] = period;
-        }
+        var period = await main.AcademicPeriods.Where(period => period.Id == item.PeriodId)
+            .Select(period => period.Label).SingleOrDefaultAsync(cancellationToken);
+        if (period is not null)
+            prefilledData["periodo"] = period;
+
+        var roster = await groupAssignments.ApplyPrefillAsync(item.PeriodId, item.TeacherKey, prefilledData, cancellationToken);
+        var formatKey = DeliveryScheduleService.FormatKey(item.ReportType);
+        var deliveryReport = DeliveryScheduleService.ResolveReportContext(item.PeriodId, period, formatKey, item.ReportingMonth);
 
         return new DeliverableFormTask(item.Id, item.TeacherKey, item.PeriodId, item.ReportingMonth, item.Status,
-            item.DelayDays, item.UpdatedAt, prefilledData, item.FormPayload, item.ReviewedAt,
-            item.ReportType switch
-            {
-                FollowUpWorkbook.MonthlyReportType => "SeguimientoMensual",
-                FollowUpWorkbook.FinalReportType => "SeguimientoFinal",
-                _ => item.ReportType
-            });
+            item.DelayDays, item.UpdatedAt, prefilledData, item.FormPayload, item.ReviewedAt, formatKey)
+        {
+            DeliveryReport = deliveryReport,
+            GroupStudents = roster,
+            PhotoEvidence = item.ReportType == FollowUpWorkbook.FinalReportType
+                ? await photoEvidence.ListAsync(item.Id, cancellationToken)
+                : []
+        };
     }
 
     private static JsonElement? ValidateSingleForm(string reportType, SaveDeliverableRequest request)
@@ -375,7 +437,7 @@ public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutorin
         && (query.FormatKey is null || ToReportType(query.FormatKey) is not null)
         && query.Status is null or "Pending" or "OnTime" or "Late";
 
-    private static string? ToReportType(string? formatKey) => formatKey switch
+    internal static string? ToReportType(string? formatKey) => formatKey switch
     {
         "SeguimientoMensual" => FollowUpWorkbook.MonthlyReportType,
         "SeguimientoFinal" => FollowUpWorkbook.FinalReportType,

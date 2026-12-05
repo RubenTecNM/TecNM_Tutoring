@@ -93,3 +93,7 @@ En móvil, navegación mantiene flujo superior y altura natural.
 Usar `UiBasePage` dentro de cada vista autenticada. MainLayout no impone límite central.
 `fluid` ocupa todo ancho disponible; sin `fluid`, máximo 960 px centrados.
 SessionView usa `fluid`. Márgenes responsive siguen en UiShell.
+
+## Indicador de periodo e informe activo
+
+La barra superior de `MainLayout.vue` presenta a la izquierda el periodo institucional vigente desde `GET /api/academic-periods`, indicando ventana escolar/laboral, paridad de semestres (pares o impares), informe mensual en curso y días restantes del mes o cierre próximo, manteniendo a la derecha la tarjeta del usuario autenticado.

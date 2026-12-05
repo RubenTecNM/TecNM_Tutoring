@@ -48,4 +48,8 @@ Prueba de humo prevista: `curl` con cookie jar sobre HTTPS. Debe cubrir login in
 - [`Data/`](./Data/): `TecNMDbContext` y mapeo PostgreSQL.
 - [`Modules/Auth/`](./Modules/Auth/): controller, service y DTOs del slice.
 - [`Modules/Auth/specs/`](./Modules/Auth/specs/): contexto backend de Auth.
+- [`Modules/Referrals/`](./Modules/Referrals/): canalizaciones, catálogos y seguimiento.
+- [`Modules/Metrics/`](./Modules/Metrics/): captura y consulta de reprobación.
 - [Contrato raíz](../specs/auth.spec.md): única fuente de verdad compartida.
+
+Catálogo de periodos de la base principal (solo lectura) → [Modules/AcademicPeriods/specs/](Modules/AcademicPeriods/specs/).

@@ -19,6 +19,14 @@ const areaConfig = computed(() => {
       return { label: 'Tutorías', class: 'area-tutoring' }
     case 'SocialWork':
       return { label: 'Trabajo Social', class: 'area-social' }
+    case 'Sports':
+      return { label: 'Actividades Deportivas', class: 'area-sports' }
+    case 'MaintenanceScholarship':
+      return { label: 'Beca Manutención', class: 'area-scholarship' }
+    case 'TransportScholarship':
+      return { label: 'Beca Transporte', class: 'area-scholarship' }
+    case 'FoodScholarship':
+      return { label: 'Beca Alimenticia', class: 'area-scholarship' }
     case 'Academic':
     default:
       return { label: 'Académico', class: 'area-academic' }
@@ -66,6 +74,18 @@ const areaConfig = computed(() => {
   background-color: var(--color-danger-bg, #fef2f2);
   color: var(--color-danger-text, #991b1b);
   border: 1px solid var(--color-danger-border, #fecaca);
+}
+
+.area-sports {
+  background-color: #ecfdf5;
+  color: #0f766e;
+  border: 1px solid #99f6e4;
+}
+
+.area-scholarship {
+  background-color: #eef2ff;
+  color: #4338ca;
+  border: 1px solid #c7d2fe;
 }
 
 .area-academic {

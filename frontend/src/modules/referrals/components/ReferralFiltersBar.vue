@@ -1,19 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { AcademicPeriod } from '../../../shared/api/academicPeriods'
 import { UiButton, UiCard, UiField } from '../../../shared/components'
 import type { ReferralFilters, ReferralReason, ReferralStatus, SupportArea } from '../types/referrals'
 
 const props = withDefaults(
   defineProps<{
     modelValue: ReferralFilters
-    availablePeriodos?: { id: number; label: string }[]
+    availablePeriodos: AcademicPeriod[]
     isAdmin?: boolean
   }>(),
   {
-    availablePeriodos: () => [
-      { id: 1, label: 'Ene - Jun 2026' },
-      { id: 2, label: 'Ago - Dic 2026' },
-    ],
     isAdmin: false,
   },
 )
@@ -34,6 +31,10 @@ const areaOptions = [
   { value: 'Tutoring', label: 'Tutorías' },
   { value: 'SocialWork', label: 'Trabajo Social' },
   { value: 'Academic', label: 'Académico' },
+  { value: 'Sports', label: 'Actividades Deportivas' },
+  { value: 'MaintenanceScholarship', label: 'Beca Manutención' },
+  { value: 'TransportScholarship', label: 'Beca Transporte' },
+  { value: 'FoodScholarship', label: 'Beca Alimenticia' },
 ]
 
 const reasonOptions = [
@@ -57,9 +58,12 @@ const statusOptions = [
 ]
 
 function onPeriodoChange(val: string) {
+  const periodId = Number(val)
+  if (!props.availablePeriodos.some(period => period.id === periodId)) return
+
   emit('update:modelValue', {
     ...props.modelValue,
-    periodoId: Number(val) || 1,
+    periodoId: periodId,
   })
 }
 
@@ -129,6 +133,7 @@ function clearFilters() {
         label="Periodo escolar"
         as="select"
         :options="periodoOptions"
+        :disabled="!availablePeriodos.length"
         @update:model-value="onPeriodoChange"
       />
 

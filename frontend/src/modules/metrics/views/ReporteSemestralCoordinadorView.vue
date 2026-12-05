@@ -1,5 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import {
+  academicPeriodErrorMessage,
+  getAcademicPeriods,
+  selectAcademicPeriod,
+} from '../../../shared/api/academicPeriods'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import {
   UiAlert,
@@ -7,21 +12,19 @@ import {
   UiBasePage,
   UiButton,
   UiCard,
-  UiDialog,
   UiField,
   UiText,
 } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
-import type { PreviewFormat } from '../../compliance/types/compliance'
 import { metricsApi } from '../api/metricsApi'
+import CoordinatorWorkbookPreview from '../components/CoordinatorWorkbookPreview.vue'
 import { ReadinessThresholdBanner } from '../components'
 import type {
   CoordinatorSheetKey,
   CoordinatorWorkbook,
   FinalReportReadiness,
-  WorkbookPreviewResult,
 } from '../types/metrics'
 
 type ReporteTabKey = 'hoja1' | 'hoja2'
@@ -114,7 +117,6 @@ const markTabCompleted = ref(false)
 const isLoading = ref(true)
 const isSaving = ref(false)
 const isFinalizing = ref(false)
-const isPreviewing = ref(false)
 const isExporting = ref(false)
 const isTabDirty = ref(false)
 const errorMessage = ref('')
@@ -122,14 +124,8 @@ const successMessage = ref('')
 
 // Vista previa
 const isPreviewOpen = ref(false)
-const previewFormat = ref<PreviewFormat>('pdf')
-const previewResult = ref<WorkbookPreviewResult | null>(null)
-const previewError = ref('')
 
-const periodoId = computed(() => {
-  const raw = Number(route.params.periodoId ?? route.query.periodoId ?? 1)
-  return raw === 2 ? 2 : 1
-})
+const periodoId = ref<number | undefined>()
 
 // Encabezado compartido
 const header = ref({
@@ -440,10 +436,13 @@ async function loadWorkbook(): Promise<void> {
   errorMessage.value = ''
 
   try {
+    const routePeriod = route.params.periodoId || route.query.periodoId
+    const period = selectAcademicPeriod(await getAcademicPeriods(), routePeriod ? Number(routePeriod) : undefined)
+    periodoId.value = period.id
     const [user, wb, readinessRes] = await Promise.all([
       me(),
-      metricsApi.getCoordinatorWorkbook('ReporteSemestralCoordinador', periodoId.value),
-      metricsApi.getReadiness(periodoId.value),
+      metricsApi.getCoordinatorWorkbook('ReporteSemestralCoordinador', period.id),
+      metricsApi.getReadiness(period.id),
     ])
     currentUser.value = user
     workbook.value = wb
@@ -455,7 +454,7 @@ async function loadWorkbook(): Promise<void> {
     }
     hydrateTab(wb, activeTabKey.value)
   } catch (error) {
-    errorMessage.value = normalizeApiError(error).message
+    errorMessage.value = academicPeriodErrorMessage(error)
   } finally {
     isLoading.value = false
   }
@@ -610,10 +609,10 @@ async function handleSaveTab(): Promise<void> {
 }
 
 async function handleFinalizeReport(): Promise<void> {
-  if (!isAdmin.value || isFinalizing.value || isFinalized.value) return
+  if (!periodoId.value || !isAdmin.value || isFinalizing.value || isFinalized.value) return
   if (!readiness.value?.canGenerateFinalReport) {
     errorMessage.value =
-      'No se puede cerrar el Reporte Semestral Final: se requiere al menos 90% (9 de 10 entregas).'
+      'No se puede cerrar el Reporte Semestral Final: se requiere al menos el 90% de entregas obligatorias.'
     return
   }
   if (isTabDirty.value) {
@@ -635,70 +634,23 @@ async function handleFinalizeReport(): Promise<void> {
   }
 }
 
-async function openPreview(): Promise<void> {
-  if (!workbook.value || isPreviewing.value) return
-  isPreviewOpen.value = true
-  await fetchPreview()
-}
-
-async function fetchPreview(): Promise<void> {
-  if (!workbook.value || isPreviewing.value) return
-  isPreviewing.value = true
-  previewError.value = ''
-  try {
-    previewResult.value = await metricsApi.previewWorkbook(
-      workbook.value.id,
-      activeTabKey.value as CoordinatorSheetKey,
-      previewFormat.value,
-    )
-  } catch (error) {
-    previewError.value = normalizeApiError(error).message
-  } finally {
-    isPreviewing.value = false
-  }
-}
-
-async function switchPreviewFormat(fmt: PreviewFormat): Promise<void> {
-  if (previewFormat.value === fmt || isPreviewing.value) return
-  previewFormat.value = fmt
-  await fetchPreview()
-}
-
 async function handleExport(): Promise<void> {
   if (!workbook.value || isExporting.value) return
   isExporting.value = true
   errorMessage.value = ''
-  previewError.value = ''
 
   try {
-    const blob = await metricsApi.exportWorkbook(
-      workbook.value.id,
-      activeTabKey.value as CoordinatorSheetKey,
-    )
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = workbook.value.templateFileName || 'REPORTE SEMESTRAL DEL COORNADOR  EDITABLE.xlsx'
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
-    successMessage.value = 'Reporte Semestral exportado desde plantilla oficial (.xlsx).'
+    await metricsApi.exportWorkbook(workbook.value.id, activeTabKey.value)
+    successMessage.value = 'Se descargó la pestaña en Excel con los datos guardados.'
   } catch (error) {
-    const normalized = normalizeApiError(error)
-    const msg =
-      normalized.status === 404 || normalized.status === 0
-        ? 'El servicio de exportación .xlsx en backend aún no está activo.'
-        : normalized.message
-    if (isPreviewOpen.value) previewError.value = msg
-    else errorMessage.value = msg
+    errorMessage.value = normalizeApiError(error).message
   } finally {
     isExporting.value = false
   }
 }
 
 function goBack(): void {
-  void router.push({ name: 'metrics-dashboard' })
+  void router.push({ name: 'metrics-dashboard', query: { periodoId: periodoId.value } })
 }
 
 onBeforeRouteLeave(() => {
@@ -720,10 +672,10 @@ onMounted(() => {
     <template #actions>
       <div class="top-actions">
         <UiButton variant="secondary" @click="goBack">← Volver a Métricas</UiButton>
-        <UiButton variant="secondary" :disabled="isLoading || isPreviewing" @click="openPreview">
+        <UiButton variant="secondary" :disabled="isLoading || !workbook" @click="isPreviewOpen = true">
           Vista previa
         </UiButton>
-        <UiButton variant="secondary" :loading="isExporting" :disabled="isLoading" @click="handleExport">
+        <UiButton variant="secondary" :loading="isExporting" :disabled="isLoading || !workbook" @click="handleExport">
           Exportar .xlsx
         </UiButton>
         <UiButton
@@ -1046,25 +998,14 @@ onMounted(() => {
       </div>
     </template>
 
-    <!-- Diálogo de Vista Previa (PDF / XLSX) -->
-    <UiDialog v-model="isPreviewOpen" :title="`Vista previa: ${activeTabMeta.label}`" class="preview-dialog">
-      <div class="dialog-body">
-        <div class="preview-toolbar">
-          <div class="format-switch">
-            <UiButton :variant="previewFormat === 'pdf' ? 'primary' : 'secondary'" class="btn-sm" @click="switchPreviewFormat('pdf')">Vista PDF</UiButton>
-            <UiButton :variant="previewFormat === 'xlsx' ? 'primary' : 'secondary'" class="btn-sm" @click="switchPreviewFormat('xlsx')">Vista XLSX</UiButton>
-          </div>
-          <UiButton variant="primary" class="btn-sm" :loading="isExporting" @click="handleExport">Exportar .xlsx</UiButton>
-        </div>
-        <UiAlert v-if="previewError" tone="danger" title="Aviso"><UiText>{{ previewError }}</UiText></UiAlert>
-        <UiAlert v-if="isPreviewing" tone="info" title="Generando vista previa..." />
-        <iframe v-else-if="previewResult?.previewUrlOrContent" :src="previewResult.previewUrlOrContent" class="preview-frame" title="Vista previa reporte semestral" />
-        <pre v-else class="payload-preview">{{ JSON.stringify(getTabPayload(activeTabKey), null, 2) }}</pre>
-        <div class="dialog-actions">
-          <UiButton variant="secondary" @click="isPreviewOpen = false">Cerrar</UiButton>
-        </div>
-      </div>
-    </UiDialog>
+    <CoordinatorWorkbookPreview
+      v-if="workbook"
+      v-model="isPreviewOpen"
+      :workbook="workbook"
+      :tab-key="activeTabKey"
+      :label="activeTabMeta.label"
+      :has-unsaved-changes="isTabDirty"
+    />
   </UiBasePage>
 </template>
 
@@ -1105,11 +1046,6 @@ onMounted(() => {
 .field-label { font-size: 0.82rem; font-weight: 600; color: var(--color-text-primary, #0f172a); }
 .footer-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; }
 .confirm-checkbox { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; cursor: pointer; }
-.preview-dialog { max-width: 860px; }
-.dialog-body { display: flex; flex-direction: column; gap: 1rem; }
-.preview-toolbar, .format-switch, .dialog-actions { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-.dialog-actions { justify-content: flex-end; }
-.preview-frame { width: 100%; height: 460px; border: 1px solid var(--color-border, #e2e8f0); border-radius: 6px; }
-.payload-preview { margin: 0; padding: 0.75rem; max-height: 360px; overflow: auto; font-size: 0.76rem; background: var(--color-bg-light, #f8fafc); border: 1px solid var(--color-border, #e2e8f0); border-radius: 6px; }
+
 .btn-sm { padding: 0.3rem 0.7rem; font-size: 0.8125rem; width: fit-content; }
 </style>

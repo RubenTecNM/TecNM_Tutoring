@@ -1,20 +1,14 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { reportMonthOptions, type AcademicPeriod } from '../../../shared/api/academicPeriods'
 import { UiButton, UiCard, UiField } from '../../../shared/components'
 import type { MetricsFilters, RiskLevel } from '../types/metrics'
 
-const props = withDefaults(
-  defineProps<{
-    modelValue: MetricsFilters
-    availablePeriodos?: { id: number; label: string }[]
-  }>(),
-  {
-    availablePeriodos: () => [
-      { id: 1, label: 'Ene - Jun 2026' },
-      { id: 2, label: 'Ago - Dic 2026' },
-    ],
-  },
-)
+const props = defineProps<{
+  modelValue: MetricsFilters
+  availablePeriodos: AcademicPeriod[]
+  isAdmin: boolean
+}>()
 
 const emit = defineEmits<{
   'update:modelValue': [filters: MetricsFilters]
@@ -24,26 +18,24 @@ const periodoOptions = computed(() =>
   props.availablePeriodos.map((p) => ({ value: String(p.id), label: p.label })),
 )
 
-const monthOptions = computed(() => {
-  const allOption = { value: '', label: 'Todos los meses' }
-  if (props.modelValue.periodoId === 1) {
-    return [
-      allOption,
-      { value: '2', label: 'Febrero' },
-      { value: '3', label: 'Marzo' },
-      { value: '4', label: 'Abril' },
-      { value: '5', label: 'Mayo' },
-      { value: '6', label: 'Junio' },
-    ]
-  }
-  return [
-    allOption,
-    { value: '9', label: 'Septiembre' },
-    { value: '10', label: 'Octubre' },
-    { value: '11', label: 'Noviembre' },
-    { value: '12', label: 'Diciembre' },
-  ]
-})
+const period = computed(() => props.availablePeriodos.find(period => period.id === props.modelValue.periodoId))
+const reportingMonths = computed(() => reportMonthOptions(period.value))
+const reportOptions = computed(() => [
+  { value: '', label: 'Todos los informes' },
+  ...reportingMonths.value.slice(0, props.isAdmin ? 5 : 4).map((month, index) => ({
+    value: String(index + 1),
+    label: index === 4 ? `Informe 5 (Coordinación) · ${month.label}` : `Informe ${index + 1} · ${month.label}`,
+  })),
+])
+const selectedReportMonth = computed(() => monthForReport(props.modelValue.entregaNumero))
+const monthOptions = computed(() => selectedReportMonth.value
+  ? [selectedReportMonth.value]
+  : [{ value: '', label: 'Todos los meses' }, ...reportingMonths.value],
+)
+
+function monthForReport(report?: number) {
+  return report === undefined ? undefined : reportingMonths.value[report - 1]
+}
 
 const riskOptions: { value: RiskLevel | ''; label: string }[] = [
   { value: '', label: 'Todos los riesgos' },
@@ -54,11 +46,32 @@ const riskOptions: { value: RiskLevel | ''; label: string }[] = [
 ]
 
 const hasActiveFilters = computed(() =>
-  Boolean(props.modelValue.month || props.modelValue.riskLevel || props.modelValue.search?.trim()),
+  Boolean(
+    props.modelValue.entregaNumero || props.modelValue.month || props.modelValue.riskLevel || props.modelValue.search?.trim(),
+  ),
 )
 
 function update(patch: Partial<MetricsFilters>) {
   emit('update:modelValue', { ...props.modelValue, ...patch })
+}
+
+function onPeriodoChange(val: string) {
+  const periodId = Number(val)
+  if (props.availablePeriodos.some(period => period.id === periodId)) {
+    update({ periodoId: periodId, entregaNumero: undefined, month: undefined })
+  }
+}
+
+function onReportChange(val: string) {
+  if (!reportOptions.value.some(option => option.value === val)) return
+
+  const report = val ? Number(val) : undefined
+  const currentMonth = props.modelValue.month
+  const reportMonth = monthForReport(report)
+  update({
+    entregaNumero: report,
+    month: reportMonth && Number(reportMonth.value) !== currentMonth ? undefined : currentMonth,
+  })
 }
 
 function clearFilters() {
@@ -72,20 +85,30 @@ function clearFilters() {
 </script>
 
 <template>
-  <UiCard title="Filtros de Métricas y Reprobación" description="Filtrar por periodo, mes, nivel de riesgo o materia/docente">
+  <UiCard title="Filtros de Métricas y Reprobación" description="Filtrar por periodo, informe, mes, nivel de riesgo o materia/docente">
     <div class="filters-grid">
       <UiField
         :model-value="String(modelValue.periodoId)"
         label="Periodo escolar"
         as="select"
         :options="periodoOptions"
-        @update:model-value="(val) => update({ periodoId: Number(val) || 1, month: undefined })"
+        :disabled="!availablePeriodos.length"
+        @update:model-value="onPeriodoChange"
       />
       <UiField
-        :model-value="modelValue.month !== undefined ? String(modelValue.month) : ''"
+        :model-value="modelValue.entregaNumero?.toString() ?? ''"
+        label="Número de informe"
+        as="select"
+        :options="reportOptions"
+        :disabled="reportOptions.length <= 1"
+        @update:model-value="onReportChange"
+      />
+      <UiField
+        :model-value="selectedReportMonth?.value ?? modelValue.month?.toString() ?? ''"
         label="Mes evaluado"
         as="select"
         :options="monthOptions"
+        :disabled="!!selectedReportMonth || monthOptions.length <= 1"
         @update:model-value="(val) => update({ month: val ? Number(val) : undefined })"
       />
       <UiField

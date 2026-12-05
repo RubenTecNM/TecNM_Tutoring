@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import DeliveryContextBanner from '../components/DeliveryContextBanner.vue'
 import { computed, onMounted, ref } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   UiAlert,
   UiBadge,
@@ -12,6 +13,7 @@ import {
   UiText,
 } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
+import { useUnsavedChangesGuard } from '../../../shared/composables/useUnsavedChangesGuard'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi, isPersistedTask } from '../api/complianceApi'
@@ -24,7 +26,7 @@ import type {
   DeliverableTask,
   PlanTrabajoSignatureMode,
 } from '../types/compliance'
-import { useDeliverablePreview } from '../deliverablePreview'
+import DeliverablePreviewPane from '../components/DeliverablePreviewPane.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -34,7 +36,6 @@ const task = ref<DeliverableTask | null>(null)
 const isLoading = ref(true)
 const isSaving = ref(false)
 const isReviewing = ref(false)
-const isPreviewing = ref(false)
 const isExporting = ref(false)
 const isDirty = ref(false)
 const errorMessage = ref('')
@@ -42,7 +43,6 @@ const successMessage = ref('')
 
 // Vista previa
 const isPreviewOpen = ref(false)
-const { previewResult, setPreviewResult } = useDeliverablePreview(isPreviewOpen)
 const previewError = ref('')
 
 // Firma canvas opcional
@@ -141,7 +141,9 @@ const coordinatorName = ref('Lic. María Fernanda López Garza')
 const isAdmin = computed(() => currentUser.value?.role === 'Admin')
 const isSubmitted = computed(() => Boolean(task.value && isPersistedTask(task.value.id)
   && task.value.status !== 'Pending'))
-const isReadOnly = computed(() => isAdmin.value || isSubmitted.value)
+const isReadOnly = computed(() =>
+  isAdmin.value || isSubmitted.value || Boolean(task.value?.blockingReport),
+)
 const canReview = computed(() => isAdmin.value && isSubmitted.value && !task.value?.reviewedAt)
 
 const totalMarkedIncidences = computed(() =>
@@ -226,6 +228,13 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
       ? [...saved.subjects]
       : DEFAULT_SUBJECTS.map((subject) => isReal ? '' : subject)
 
+  const rosterFallback: Anexo14StudentRow[] = (loadedTask.groupStudents ?? []).map((s, idx) => ({
+    listNumber: idx + 1,
+    controlNumber: s.controlNumber,
+    studentName: s.fullName,
+    incidencesBySubject: { 0: [], 1: [], 2: [], 3: [], 4: [], 5: [] },
+  }))
+
   students.value =
     Array.isArray(saved.students) && saved.students.length > 0
       ? saved.students.map((s, idx) => ({
@@ -241,7 +250,9 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
             5: [...(s.incidencesBySubject?.[5] ?? [])],
           },
         }))
-      : isReal ? [] : buildDefaultStudents()
+      : isReal
+        ? rosterFallback
+        : buildDefaultStudents()
 
   individualSessionsInput.value = String(saved.individualSessions ?? 0)
   groupSessionsInput.value = String(saved.groupSessions ?? 0)
@@ -423,19 +434,10 @@ async function handleSignatureImageUpload(event: Event): Promise<void> {
   }
 }
 // Vista previa y exportación .docx
-async function openPreview(): Promise<void> {
-  if (!task.value || isPreviewing.value) return
-  isPreviewOpen.value = true
-  isPreviewing.value = true
+function openPreview(): void {
+  if (!task.value) return
   previewError.value = ''
-
-  try {
-    setPreviewResult(await complianceApi.previewDeliverableTemplate(task.value.id))
-  } catch (error) {
-    previewError.value = normalizeApiError(error).message
-  } finally {
-    isPreviewing.value = false
-  }
+  isPreviewOpen.value = true
 }
 
 async function handleExport(): Promise<void> {
@@ -450,17 +452,7 @@ async function handleExport(): Promise<void> {
   previewError.value = ''
 
   try {
-    const blob = await complianceApi.exportDeliverableTemplate(task.value.id)
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    const { docenteClave, periodoId, reportingMonth } = task.value
-    const month = String(reportingMonth ?? '').padStart(2, '0')
-    link.download = `Anexo14-${docenteClave}-${periodoId}-${month}.docx`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
+    await complianceApi.downloadDeliverableTemplate(task.value)
     successMessage.value = 'Anexo 14 exportado desde la plantilla oficial (.docx).'
   } catch (error) {
     const normalized = normalizeApiError(error)
@@ -484,10 +476,7 @@ function goBack(): void {
   void router.push({ name: 'compliance-dashboard' })
 }
 
-onBeforeRouteLeave(() => {
-  if (!isDirty.value) return true
-  return window.confirm('Hay cambios sin guardar en el Anexo 14. ¿Deseas salir?')
-})
+useUnsavedChangesGuard(isDirty, 'Hay cambios sin guardar en el Anexo 14. ¿Deseas salir?')
 
 onMounted(() => {
   void loadAnexo14()
@@ -508,7 +497,7 @@ onMounted(() => {
         <UiButton variant="secondary" @click="goBack">
           ← Volver a Cumplimiento
         </UiButton>
-        <UiButton variant="secondary" :disabled="isLoading || isPreviewing" @click="openPreview">
+        <UiButton variant="secondary" :disabled="isLoading" @click="openPreview">
           Vista previa
         </UiButton>
         <UiButton variant="secondary" :loading="isExporting" :disabled="isLoading" @click="handleExport">
@@ -534,6 +523,8 @@ onMounted(() => {
         </UiButton>
       </div>
     </template>
+
+    <DeliveryContextBanner v-if="task" :task="task" />
 
     <UiAlert
       v-if="successMessage"
@@ -803,59 +794,52 @@ onMounted(() => {
     </template>
 
     <!-- Diálogo de Vista Previa (DOCX / PDF) -->
-    <UiDialog v-model="isPreviewOpen" title="Vista previa: Anexo 14 — Trayectoria Académica" class="preview-dialog">
+    <UiDialog v-model="isPreviewOpen" title="Vista previa: Anexo 14 — Trayectoria Académica" class="compliance-preview-dialog">
       <div class="dialog-body">
-        <UiAlert v-if="previewError" tone="danger" title="Aviso">
+        <UiAlert v-if="previewError" tone="danger" title="No se pudo descargar">
           <UiText>{{ previewError }}</UiText>
         </UiAlert>
-        <UiAlert v-if="isPreviewing" tone="info" title="Generando vista previa..." />
-
-        <iframe
-          v-else-if="previewResult?.previewUrlOrContent"
-          :src="previewResult.previewUrlOrContent"
-          class="preview-frame"
-          title="Vista previa Anexo 14"
-        />
-
-        <div v-else-if="!previewError" class="docx-preview">
-          <div class="docx-header">
-            <h3>ANEXO 14 · FORMATO DE SEGUIMIENTO DE LA TRAYECTORIA ACADÉMICA</h3>
-            <p>{{ instituteName }} · {{ career }} · {{ semester }} · Grupo {{ groupName }} (Aula {{ classroom }})</p>
-            <p>Mes: {{ monthLabel }} · {{ partialEvaluation }} · Tutor: {{ tutorName }}</p>
+        <UiAlert v-if="isDirty" tone="warning" title="Cambios sin guardar">
+          <UiText>La vista previa muestra la captura actual. La exportación usa la última versión guardada.</UiText>
+        </UiAlert>
+        <DeliverablePreviewPane v-if="task" :task="task">
+          <div class="docx-preview" tabindex="0" role="region" aria-label="Contenido del documento">
+            <div class="docx-header">
+              <h3>ANEXO 14 · FORMATO DE SEGUIMIENTO DE LA TRAYECTORIA ACADÉMICA</h3>
+              <p>{{ instituteName }} · {{ career }} · {{ semester }} · Grupo {{ groupName }} (Aula {{ classroom }})</p>
+              <p>Mes: {{ monthLabel }} · {{ partialEvaluation }} · Tutor: {{ tutorName }}</p>
+            </div>
+            <table class="docx-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>No. Control</th>
+                  <th>Estudiante</th>
+                  <th v-for="(s, idx) in subjects" :key="`p-${idx}`">{{ s }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in students" :key="row.listNumber">
+                  <td>{{ row.listNumber }}</td>
+                  <td>{{ row.controlNumber }}</td>
+                  <td>{{ row.studentName }}</td>
+                  <td v-for="(_, sIdx) in subjects" :key="`pc-${row.listNumber}-${sIdx}`">
+                    {{ (row.incidencesBySubject[sIdx] ?? []).join(', ') || '—' }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p><strong>Sesiones Individuales:</strong> {{ individualSessionsInput }} · <strong>Sesiones Grupales:</strong> {{ groupSessionsInput }} · <strong>Fecha:</strong> {{ reportDate }}</p>
+            <p><strong>Observaciones:</strong> {{ observations || '—' }}</p>
+            <div class="docx-signs">
+              <div><strong>Firma del tutor:</strong> {{ tutorName }}</div>
+              <div><strong>Coordinador de Tutoría:</strong> {{ coordinatorName }}</div>
+            </div>
           </div>
-          <table class="docx-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>No. Control</th>
-                <th>Estudiante</th>
-                <th v-for="(s, idx) in subjects" :key="`p-${idx}`">{{ s }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in students" :key="row.listNumber">
-                <td>{{ row.listNumber }}</td>
-                <td>{{ row.controlNumber }}</td>
-                <td>{{ row.studentName }}</td>
-                <td v-for="(_, sIdx) in subjects" :key="`pc-${row.listNumber}-${sIdx}`">
-                  {{ (row.incidencesBySubject[sIdx] ?? []).join(', ') || '—' }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <p><strong>Sesiones Individuales:</strong> {{ individualSessionsInput }} · <strong>Sesiones Grupales:</strong> {{ groupSessionsInput }} · <strong>Fecha:</strong> {{ reportDate }}</p>
-          <p><strong>Observaciones:</strong> {{ observations || '—' }}</p>
-          <div class="docx-signs">
-            <div><strong>Firma del tutor:</strong> {{ tutorName }}</div>
-            <div><strong>Coordinador de Tutoría:</strong> {{ coordinatorName }}</div>
-          </div>
-        </div>
-
+        </DeliverablePreviewPane>
         <div class="dialog-actions">
           <UiButton variant="secondary" @click="isPreviewOpen = false">Cerrar</UiButton>
-          <UiButton variant="primary" :loading="isExporting" @click="handleExport">
-            Exportar .docx
-          </UiButton>
+          <UiButton variant="primary" :loading="isExporting" @click="handleExport">Exportar .docx</UiButton>
         </div>
       </div>
     </UiDialog>
@@ -1104,9 +1088,6 @@ onMounted(() => {
   color: var(--color-text-secondary, #64748b);
 }
 
-.preview-dialog {
-  max-width: 900px;
-}
 
 .dialog-body {
   display: flex;
@@ -1114,12 +1095,6 @@ onMounted(() => {
   gap: 1rem;
 }
 
-.preview-frame {
-  width: 100%;
-  height: 480px;
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 6px;
-}
 
 .docx-preview {
   padding: 1rem;
@@ -1127,7 +1102,7 @@ onMounted(() => {
   color: #0f172a;
   border: 1px solid var(--color-border, #e2e8f0);
   border-radius: 8px;
-  max-height: 500px;
+  max-height: min(30rem, 62dvh);
   overflow: auto;
   font-size: 0.78rem;
 }

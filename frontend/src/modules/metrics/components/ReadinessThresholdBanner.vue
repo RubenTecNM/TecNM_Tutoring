@@ -28,30 +28,38 @@ const clampedPercent = computed(() =>
 
 <template>
   <UiCard
-    title="Umbral del 90% — Reporte Semestral Final"
-    description="Habilitado al alcanzar al menos 9 de 10 entregas (90%) de los tutores en el periodo."
+    :title="isAdmin ? 'Umbral del 90% — Reporte Semestral Final' : 'Mi avance de entregas'"
+    :description="isAdmin
+      ? 'El cierre se habilita al alcanzar el 90 % de entregas obligatorias del periodo.'
+      : 'Entregas obligatorias enviadas de tus informes de tutoría en el periodo.'"
   >
     <div class="readiness-body">
       <div class="readiness-top">
         <div class="readiness-stats">
           <span class="readiness-percent">{{ readiness.compliancePercentage }}%</span>
           <span class="readiness-detail">
-            {{ readiness.completedDeliveries }} de {{ readiness.totalExpectedDeliveries }} entregas ·
-            {{ readiness.totalTutors }} tutores
+            {{ readiness.completedDeliveries }} de {{ readiness.totalExpectedDeliveries }} entregas
+            <template v-if="isAdmin"> · {{ readiness.totalTutors }} tutores</template>
           </span>
         </div>
 
-        <div class="readiness-badges">
+        <div v-if="isAdmin" class="readiness-badges">
           <UiBadge v-if="isAlreadyFinalized" tone="success">
             Reporte Finalizado
           </UiBadge>
           <UiBadge v-else-if="readiness.canGenerateFinalReport" tone="success">
             Umbral cumplido (>= 90%)
           </UiBadge>
+          <UiBadge v-else-if="readiness.totalExpectedDeliveries === 0" tone="info">
+            Sin tutores asignados
+          </UiBadge>
           <UiBadge v-else tone="warning">
             Bloqueado (< 90%)
           </UiBadge>
         </div>
+        <UiBadge v-else-if="readiness.totalExpectedDeliveries === 0" tone="info">
+          Sin asignaciones del calendario
+        </UiBadge>
       </div>
 
       <div
@@ -60,14 +68,14 @@ const clampedPercent = computed(() =>
         :aria-valuenow="clampedPercent"
         aria-valuemin="0"
         aria-valuemax="100"
-        aria-label="Porcentaje de cumplimiento para Reporte Semestral Final"
+        :aria-label="isAdmin ? 'Porcentaje de cumplimiento institucional' : 'Porcentaje de mis entregas obligatorias'"
       >
         <div
           class="progress-fill"
           :class="{ ready: readiness.canGenerateFinalReport }"
           :style="{ width: `${clampedPercent}%` }"
         />
-        <div class="threshold-marker" title="Umbral obligatorio: 90%" />
+        <div v-if="isAdmin" class="threshold-marker" title="Umbral obligatorio: 90%" />
       </div>
 
       <div v-if="isAdmin" class="readiness-actions">
@@ -75,7 +83,7 @@ const clampedPercent = computed(() =>
           {{
             readiness.canGenerateFinalReport
               ? 'El umbral del 90% se ha cumplido. Puedes consolidar y cerrar el Reporte Semestral Final.'
-              : 'Puedes editar borradores y previsualizar; el cierre oficial se habilita al llegar al 90% (9 de 10).'
+              : 'Puedes consultar y guardar el borrador. El cierre se habilita al llegar al 90%.'
           }}
         </span>
         <UiButton

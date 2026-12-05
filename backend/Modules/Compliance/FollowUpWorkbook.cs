@@ -21,7 +21,7 @@ internal static class FollowUpWorkbook
     internal static IReadOnlyList<DeliverableTab> FinalTabs { get; } =
     [
         new("anexo_19_reporte_semestral", "Anexo 19 Reporte Semestral"),
-        new("informe_final_tutores", "Informe final de tutores"),
+        new(PhotoEvidenceService.TabKey, "Informe final de tutores", RequiresPhotoEvidence: true),
         new("resultados_indice_reprob", "Resultados del índice de reprobación"),
         new("caracteristicas_gpo", "Características del grupo")
     ];
