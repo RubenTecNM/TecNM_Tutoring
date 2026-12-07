@@ -120,8 +120,233 @@ INSERT INTO tutoring_deliverables (
                 {"listNumber": 2, "studentName": "Luis Andrés Vega Soto", "groupTutoringCount": 2, "individualTutoringCount": 2, "referredCount": 1, "referredArea": "AA"}
             ]
         }'::jsonb
+    ),
+    (
+        '30000000-0000-4000-8000-000000000005', 'D0001', 1, 'Anexo15', 2, 'Pending', 0,
+        'usuario@tecnm.local', '127.0.0.1',
+        '{
+            "semester": "2",
+            "studentName": "Luis Andrés Vega Soto",
+            "studentControlNumber": "23050002",
+            "passingGrade": 70,
+            "subjects": [
+                {"rowNumber": 1, "subjectName": "Cálculo Integral", "topics": ["62", "65", "74", "", "", "", "", ""], "observations": "Asesoría programada en unidades I y II"},
+                {"rowNumber": 2, "subjectName": "Química", "topics": ["84", "88", "82", "", "", "", "", ""], "observations": "Buen desempeño"},
+                {"rowNumber": 3, "subjectName": "Estadística Inferencial I", "topics": ["78", "75", "80", "", "", "", "", ""], "observations": "Estable"},
+                {"rowNumber": 4, "subjectName": "Desarrollo Sustentable", "topics": ["92", "90", "95", "", "", "", "", ""], "observations": "Destacado"}
+            ]
+        }'::jsonb
+    ),
+    (
+        '30000000-0000-4000-8000-000000000006', 'D0001', 1, 'Asistencia', 2, 'Pending', 0,
+        'usuario@tecnm.local', '127.0.0.1',
+        '{
+            "tabs": {
+                "anexo_14_trayectoria_academica": {
+                    "sheetKey": "anexo_14_trayectoria_academica",
+                    "excelSheetName": "ANEXO 14 Trayectoria Academica",
+                    "header": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "periodLabel": "Feb-Jun 2026", "monthLabel": "Febrero", "groupName": "2A", "career": "Ingeniería Industrial", "shift": "Matutino"},
+                    "signature": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "confirmed": false, "mode": "name_confirmation"},
+                    "observations": "Seguimiento mensual de trayectoria académica del grupo 2A.",
+                    "rows": [
+                        {"listNumber": 1, "matricula": "23050001", "studentName": "María Fernanda Ríos Luna", "incidences": [], "notes": "Sin incidencias"},
+                        {"listNumber": 2, "matricula": "23050002", "studentName": "Luis Andrés Vega Soto", "incidences": [1, 3], "notes": "Canalizado a asesoría en Cálculo Integral"},
+                        {"listNumber": 3, "matricula": "23050003", "studentName": "Camila Torres Salas", "incidences": [2], "notes": "Seguimiento psicopedagógico"},
+                        {"listNumber": 4, "matricula": "23050004", "studentName": "Diego Martín Cruz León", "incidences": [], "notes": "Asistencia regular"}
+                    ]
+                },
+                "anexo_15_desempeno_acad": {
+                    "sheetKey": "anexo_15_desempeno_acad",
+                    "excelSheetName": "ANEXO 15 desempeño acad ",
+                    "header": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "periodLabel": "Feb-Jun 2026", "monthLabel": "Febrero", "groupName": "2A", "career": "Ingeniería Industrial", "shift": "Matutino"},
+                    "signature": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "confirmed": false, "mode": "name_confirmation"},
+                    "rows": [
+                        {"rowNumber": 1, "subjectName": "Cálculo Integral", "topics": ["64", "68", "75", "", "", "", "", ""], "observations": "Refuerzo en integración por partes"},
+                        {"rowNumber": 2, "subjectName": "Química", "topics": ["85", "82", "88", "", "", "", "", ""], "observations": "Cumple prácticas"},
+                        {"rowNumber": 3, "subjectName": "Estadística Inferencial I", "topics": ["79", "81", "77", "", "", "", "", ""], "observations": "Sin alertas"},
+                        {"rowNumber": 4, "subjectName": "Desarrollo Sustentable", "topics": ["94", "91", "93", "", "", "", "", ""], "observations": "Excelente"}
+                    ]
+                },
+                "seguimiento_ind_reprob": {
+                    "sheetKey": "seguimiento_ind_reprob",
+                    "excelSheetName": "SEGUIMIENTO IND. REPROB.",
+                    "header": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "periodLabel": "Feb-Jun 2026", "monthLabel": "Febrero", "groupName": "2A", "career": "Ingeniería Industrial", "shift": "Matutino"},
+                    "signature": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "confirmed": false, "mode": "name_confirmation"},
+                    "rows": [
+                        {"claveMateria": "ACF-0902", "subjectName": "Cálculo Integral", "enrolled": "32", "failed": "11", "failedUnits": "I, II", "preventiveAction": "Asesorías semanales con Ciencias Básicas"},
+                        {"claveMateria": "AEC-1058", "subjectName": "Química", "enrolled": "32", "failed": "4", "failedUnits": "I", "preventiveAction": "Guía de ejercicios de laboratorio"}
+                    ]
+                },
+                "anexo_19a_mensual_tutor": {
+                    "sheetKey": "anexo_19a_mensual_tutor",
+                    "excelSheetName": "Anexo 19A Mensual del tutor",
+                    "header": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "periodLabel": "Feb-Jun 2026", "monthLabel": "Febrero", "groupName": "2A", "career": "Ingeniería Industrial", "shift": "Matutino"},
+                    "signature": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "confirmed": false, "mode": "name_confirmation"},
+                    "observations": "Atención grupal e individual completada conforme al plan de trabajo.",
+                    "rows": [
+                        {"listNumber": 1, "studentName": "María Fernanda Ríos Luna", "groupCount": "2", "individualCount": "1", "referredCount": "0", "referredArea": ""},
+                        {"listNumber": 2, "studentName": "Luis Andrés Vega Soto", "groupCount": "2", "individualCount": "2", "referredCount": "1", "referredArea": "Académico"},
+                        {"listNumber": 3, "studentName": "Camila Torres Salas", "groupCount": "2", "individualCount": "1", "referredCount": "1", "referredArea": "Psicología"},
+                        {"listNumber": 4, "studentName": "Diego Martín Cruz León", "groupCount": "2", "individualCount": "0", "referredCount": "0", "referredArea": ""}
+                    ]
+                },
+                "seguimiento_individual": {
+                    "sheetKey": "seguimiento_individual",
+                    "excelSheetName": "SEGUIMIENTO INDIVIDUAL",
+                    "header": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "periodLabel": "Feb-Jun 2026", "monthLabel": "Febrero", "groupName": "2A", "career": "Ingeniería Industrial", "shift": "Matutino"},
+                    "signature": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "confirmed": false, "mode": "name_confirmation"},
+                    "rows": [
+                        {"matricula": "23050002", "studentName": "Luis Andrés Vega Soto", "sessionDate": "2026-02-18", "reason": "Dificultad en unidad II de Cálculo Integral", "agreements": "Asistir a asesoría martes y jueves", "referred": true},
+                        {"matricula": "23050003", "studentName": "Camila Torres Salas", "sessionDate": "2026-02-20", "reason": "Ansiedad ante exámenes parciales", "agreements": "Canalización a Psicología y seguimiento quincenal", "referred": true}
+                    ]
+                },
+                "lista_asistencia": {
+                    "sheetKey": "lista_asistencia",
+                    "excelSheetName": "LISTA DE ASISTENCIA",
+                    "header": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "periodLabel": "Feb-Jun 2026", "monthLabel": "Febrero", "groupName": "2A", "career": "Ingeniería Industrial", "shift": "Matutino"},
+                    "signature": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "confirmed": false, "mode": "name_confirmation"},
+                    "rows": [
+                        {"listNumber": 1, "matricula": "23050001", "studentName": "María Fernanda Ríos Luna", "s1": true, "s2": true, "s3": true, "s4": true},
+                        {"listNumber": 2, "matricula": "23050002", "studentName": "Luis Andrés Vega Soto", "s1": true, "s2": true, "s3": false, "s4": true},
+                        {"listNumber": 3, "matricula": "23050003", "studentName": "Camila Torres Salas", "s1": true, "s2": true, "s3": true, "s4": false},
+                        {"listNumber": 4, "matricula": "23050004", "studentName": "Diego Martín Cruz León", "s1": true, "s2": true, "s3": true, "s4": true}
+                    ]
+                }
+            }
+        }'::jsonb
+    ),
+    (
+        '30000000-0000-4000-8000-000000000007', 'D0001', 1, 'Anexo19Final', 5, 'Pending', 0,
+        'usuario@tecnm.local', '127.0.0.1',
+        '{
+            "tabs": {
+                "anexo_19_reporte_semestral": {
+                    "sheetKey": "anexo_19_reporte_semestral",
+                    "excelSheetName": "Anexo 19 Reporte Semestral",
+                    "header": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "periodLabel": "Feb-Jun 2026", "groupName": "2A", "career": "Ingeniería Industrial", "shift": "Matutino"},
+                    "signature": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "confirmed": false, "mode": "name_confirmation"},
+                    "rows": [
+                        {"listNumber": 1, "studentName": "María Fernanda Ríos Luna", "groupCount": "8", "individualCount": "2", "referredCount": "0", "referredArea": ""},
+                        {"listNumber": 2, "studentName": "Luis Andrés Vega Soto", "groupCount": "7", "individualCount": "4", "referredCount": "1", "referredArea": "Académico"}
+                    ]
+                },
+                "informe_final_tutores": {
+                    "sheetKey": "informe_final_tutores",
+                    "excelSheetName": "informe final de tutores",
+                    "header": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "periodLabel": "Feb-Jun 2026", "groupName": "2A", "career": "Ingeniería Industrial", "shift": "Matutino"},
+                    "signature": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "confirmed": false, "mode": "name_confirmation"},
+                    "totalStudents": "34", "droppedOutCount": "2", "approvedCount": "28", "failedCount": "4",
+                    "activitiesPerformed": "Sesiones grupales de hábitos de estudio, seguimiento parcial y canalización preventiva.",
+                    "dropoutReasons": "Cambio de residencia y situación laboral.",
+                    "goalsMetSummary": "Se redujo la reprobación en Cálculo Integral del 34% al 12% al cierre.",
+                    "tutorialFeedback": "Mantener asesorías de pares desde la semana 3.",
+                    "failureCausesBySubject": [
+                        {"subject": "Cálculo Integral", "students": "3", "cause": "Bases algebraicas previas"},
+                        {"subject": "Química", "students": "1", "cause": "Inasistencias en laboratorio"}
+                    ]
+                },
+                "resultados_indice_reprob": {
+                    "sheetKey": "resultados_indice_reprob",
+                    "excelSheetName": "RESULTADOS DE INDICE DE REPROB.",
+                    "header": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "periodLabel": "Feb-Jun 2026", "groupName": "2A", "career": "Ingeniería Industrial", "shift": "Matutino"},
+                    "signature": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "confirmed": false, "mode": "name_confirmation"},
+                    "rows": [
+                        {"subjectName": "Cálculo Integral", "units": ["34", "28", "18", "12", "", "", "", ""]},
+                        {"subjectName": "Química", "units": ["12", "9", "6", "3", "", "", "", ""]}
+                    ]
+                },
+                "caracteristicas_gpo": {
+                    "sheetKey": "caracteristicas_gpo",
+                    "excelSheetName": "CARACTERISTICAS DEL GPO.",
+                    "header": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "periodLabel": "Feb-Jun 2026", "groupName": "2A", "career": "Ingeniería Industrial", "shift": "Matutino"},
+                    "signature": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "confirmed": false, "mode": "name_confirmation"},
+                    "groupDescription": "Grupo 2A colaborativo con asistencia promedio superior al 88%.",
+                    "strengths": "Trabajo en equipo y respuesta rápida a asesorías académicas.",
+                    "opportunityAreas": "Reforzar cálculo diferencial/integral y gestión del tiempo previo a parciales.",
+                    "recommendations": "Continuar talleres de estudio guiado en el siguiente semestre."
+                }
+            }
+        }'::jsonb
     )
 ON CONFLICT DO NOTHING;
+
+-- Si ya existían registros vacíos previos de DiagnosticoInicial o Anexo19Final para D0001 en periodo 1, poblar sus campos
+UPDATE tutoring_deliverables
+SET form_payload = '{
+    "groupName": "2A",
+    "shift": "Matutino",
+    "reportDate": "2026-02-12",
+    "totalReceivedStudents": 34,
+    "droppedOutCount": 2,
+    "dropoutReasons": "Cambio de residencia y situación económica",
+    "approvedCount": 26,
+    "failedCount": 6,
+    "groupCharacteristics": "Grupo participativo con necesidad de refuerzo en Cálculo Integral y Química."
+}'::jsonb
+WHERE docente_clave = 'D0001' AND periodo_id = 1 AND report_type = 'DiagnosticoInicial' AND is_deleted = false
+  AND (form_payload IS NULL OR form_payload = '{}'::jsonb);
+
+UPDATE tutoring_deliverables
+SET form_payload = '{
+    "tabs": {
+        "anexo_19_reporte_semestral": {
+            "sheetKey": "anexo_19_reporte_semestral",
+            "excelSheetName": "Anexo 19 Reporte Semestral",
+            "header": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "periodLabel": "Feb-Jun 2026", "groupName": "2A", "career": "Ingeniería Industrial", "shift": "Matutino"},
+            "signature": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "confirmed": false, "mode": "name_confirmation"},
+            "rows": [
+                {"listNumber": 1, "studentName": "María Fernanda Ríos Luna", "groupCount": "8", "individualCount": "2", "referredCount": "0", "referredArea": ""},
+                {"listNumber": 2, "studentName": "Luis Andrés Vega Soto", "groupCount": "7", "individualCount": "4", "referredCount": "1", "referredArea": "Académico"}
+            ]
+        },
+        "informe_final_tutores": {
+            "sheetKey": "informe_final_tutores",
+            "excelSheetName": "informe final de tutores",
+            "header": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "periodLabel": "Feb-Jun 2026", "groupName": "2A", "career": "Ingeniería Industrial", "shift": "Matutino"},
+            "signature": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "confirmed": false, "mode": "name_confirmation"},
+            "totalStudents": "34", "droppedOutCount": "2", "approvedCount": "28", "failedCount": "4",
+            "activitiesPerformed": "Sesiones grupales de hábitos de estudio, seguimiento parcial y canalización preventiva.",
+            "dropoutReasons": "Cambio de residencia y situación laboral.",
+            "goalsMetSummary": "Se redujo la reprobación en Cálculo Integral del 34% al 12% al cierre.",
+            "tutorialFeedback": "Mantener asesorías de pares desde la semana 3.",
+            "failureCausesBySubject": [
+                {"subject": "Cálculo Integral", "students": "3", "cause": "Bases algebraicas previas"},
+                {"subject": "Química", "students": "1", "cause": "Inasistencias en laboratorio"}
+            ]
+        },
+        "resultados_indice_reprob": {
+            "sheetKey": "resultados_indice_reprob",
+            "excelSheetName": "RESULTADOS DE INDICE DE REPROB.",
+            "header": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "periodLabel": "Feb-Jun 2026", "groupName": "2A", "career": "Ingeniería Industrial", "shift": "Matutino"},
+            "signature": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "confirmed": false, "mode": "name_confirmation"},
+            "rows": [
+                {"subjectName": "Cálculo Integral", "units": ["34", "28", "18", "12", "", "", "", ""]},
+                {"subjectName": "Química", "units": ["12", "9", "6", "3", "", "", "", ""]}
+            ]
+        },
+        "caracteristicas_gpo": {
+            "sheetKey": "caracteristicas_gpo",
+            "excelSheetName": "CARACTERISTICAS DEL GPO.",
+            "header": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "periodLabel": "Feb-Jun 2026", "groupName": "2A", "career": "Ingeniería Industrial", "shift": "Matutino"},
+            "signature": {"tutorName": "Ing. Carlos Alberto Mendoza Gómez", "confirmed": false, "mode": "name_confirmation"},
+            "groupDescription": "Grupo 2A colaborativo con asistencia promedio superior al 88%.",
+            "strengths": "Trabajo en equipo y respuesta rápida a asesorías académicas.",
+            "opportunityAreas": "Reforzar cálculo diferencial/integral y gestión del tiempo previo a parciales.",
+            "recommendations": "Continuar talleres de estudio guiado en el siguiente semestre."
+        }
+    }
+}'::jsonb
+WHERE docente_clave = 'D0001' AND periodo_id = 1 AND report_type = 'Anexo19Final' AND is_deleted = false
+  AND (form_payload IS NULL OR form_payload = '{}'::jsonb OR COALESCE(form_payload->'tabs', '{}'::jsonb) = '{}'::jsonb);
+
+-- Poblar también Seguimiento Mensual (6 hojas) en Periodo 2 (Ago-Ene 2026-2027, periodo por defecto)
+UPDATE tutoring_deliverables
+SET form_payload = (
+    SELECT form_payload FROM tutoring_deliverables
+    WHERE id = '30000000-0000-4000-8000-000000000006'
+)
+WHERE docente_clave = 'D0001' AND periodo_id = 2 AND report_type = 'Asistencia' AND is_deleted = false
+  AND (form_payload IS NULL OR form_payload = '{}'::jsonb OR COALESCE(form_payload->'tabs', '{}'::jsonb) = '{}'::jsonb);
 
 -- 4. Reportes de reprobación (Métricas) para D0001 (grupo 2A) y D0002 (grupo 4A)
 INSERT INTO tutoring_failure_reports (
