@@ -42,6 +42,7 @@ services:
       # PG 18: montar en /var/lib/postgresql (PGDATA = /var/lib/postgresql/18/docker)
       - postgres_data:/var/lib/postgresql
       # Init scripts — orden lexicográfico (solo en volumen vacío)
+      - ./docs/database/00_replication_hba.sh:/docker-entrypoint-initdb.d/00_replication_hba.sh:ro
       - ./docs/database/01_users.sql:/docker-entrypoint-initdb.d/01_users.sql:ro
       - ./docs/database/02_tutoring.sql:/docker-entrypoint-initdb.d/02_tutoring.sql:ro
       - ./docs/database/03_main_legacy.sql:/docker-entrypoint-initdb.d/03_main_legacy.sql:ro
@@ -109,6 +110,7 @@ services:
       - ConnectionStrings__DefaultConnection=Host=db;Port=5432;Database=${POSTGRES_DB:-tecnm_tutoring};Username=${POSTGRES_USER:-tecnm_app};Password=${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
       - ConnectionStrings__ReadReplicaConnection=Host=db-replica;Port=5432;Database=${POSTGRES_DB:-tecnm_tutoring};Username=${POSTGRES_USER:-tecnm_app};Password=${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
       - Jwt__SecretKey=${JWT_SECRET_KEY:?Variable JWT_SECRET_KEY requerida}
+      - Cors__AllowedOrigin=${CORS_ALLOWED_ORIGIN:-https://tutorias.tecnm-monclova.local}
       - ConnectionStrings__MainConnection=Host=db;Port=5432;Database=${MAIN_DB:-tecnm_main};Username=${POSTGRES_USER:-tecnm_app};Password=${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
       - Compliance__TemplatesPath=/app/templates
     ports:
