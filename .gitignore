@@ -38,7 +38,14 @@ appsettings.Local.json
 # ==========================================
 .env
 .env.*
+.env.local
+.env.*.local
 !.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.dump
 
 # ==========================================
 # Editores e IDEs (VS Code, Visual Studio, JetBrains)
