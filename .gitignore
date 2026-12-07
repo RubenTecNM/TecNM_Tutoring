@@ -53,7 +53,8 @@ appsettings.Local.json
 !.vscode/extensions.json
 
 # ==========================================
-# Sistema Operativo
+# Sistema Operativo y Respaldos Locales
 # ==========================================
 .DS_Store
 Thumbs.db
+backups/

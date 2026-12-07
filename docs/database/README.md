@@ -8,9 +8,21 @@
 
 | Archivo | Rol | Montado en `docker-compose.yml` |
 | :--- | :--- | :--- |
-| `02_tutoring.sql` | Esquema consolidado de las **9 tablas de Tutorías**, índices, `fn_set_updated_at()` y 9 triggers `BEFORE UPDATE`. **Sin datos demo.** | Sí (`/docker-entrypoint-initdb.d/`) |
+| `02_tutoring.sql` | Esquema consolidado de las **9 tablas de Tutorías** + `tutoring_audit_log`, índices, `fn_audit_trigger()`, 9 triggers `BEFORE UPDATE` y 10 triggers `AFTER INSERT/UPDATE/DELETE`. **Sin datos demo.** | Sí (`/docker-entrypoint-initdb.d/`) |
 | `04_plan_trabajo_capture.sql` .. `07_monthly_follow_up_assignment.sql` | Migraciones incrementales para volúmenes existentes (ya incluidas en `02_tutoring.sql`). | No (manual en upgrade) |
 | `09_final_follow_up_assignment.sql` .. `20_single_tutor_group_per_period.sql` | Migraciones incrementales para volúmenes existentes (ya incluidas en `02_tutoring.sql`). | No (manual en upgrade) |
+| `21_audit_log_triggers.sql` | Bitácora activa `tutoring_audit_log` + `fn_audit_trigger()` + triggers `AFTER INSERT/UPDATE/DELETE` (ya integrada al final de `02_tutoring.sql`). | No (manual en upgrade) |
+
+---
+
+## 1.1 Respaldos, Restauración y Continuidad (`scripts/` y `DR_PLAN.md`)
+
+| Ruta | Propósito |
+| :--- | :--- |
+| `scripts/backup_full.sh` · `scripts/backup_full.ps1` | Respaldo lógico completo (`pg_dump -Fc -Z 6`) de `tecnm_tutoring` y `tecnm_main` con verificación `pg_restore --list` y rotación (`RETENTION_DAYS`, default 7). |
+| `scripts/backup_incremental.sh` · `scripts/backup_incremental.ps1` | Respaldo físico base/incremental PG 18 (`pg_basebackup -Ft -z -X stream` + `--incremental` cuando `summarize_wal=on`). |
+| `scripts/restore_backup.sh` · `scripts/restore_backup.ps1` | Restauración controlada de `.dump` con validación previa y confirmación explícita. |
+| `DR_PLAN.md` | Plan formal de Recuperación ante Desastres (RTO, RPO, clasificación SEV-1/2/3, procedimientos paso a paso y matriz de responsabilidades). |
 
 ---
 
