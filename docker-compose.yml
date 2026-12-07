@@ -18,6 +18,8 @@ services:
     image: postgres:18-alpine
     container_name: tecnm-db
     restart: unless-stopped
+    cpus: 1.0
+    mem_limit: 1g
     command:
       - "postgres"
       - "-c"
@@ -57,6 +59,8 @@ services:
     image: postgres:18-alpine
     container_name: tecnm-db-replica
     restart: unless-stopped
+    cpus: 0.5
+    mem_limit: 512m
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tecnm_tutoring}
       POSTGRES_USER: ${POSTGRES_USER:-tecnm_app}
@@ -97,6 +101,8 @@ services:
       dockerfile: Dockerfile
     container_name: tecnm-backend
     restart: unless-stopped
+    cpus: 1.0
+    mem_limit: 1g
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:6090
@@ -123,6 +129,8 @@ services:
       dockerfile: Dockerfile
     container_name: tecnm-frontend
     restart: unless-stopped
+    cpus: 0.5
+    mem_limit: 256m
     ports:
       - "${FRONTEND_PORT:-6100}:80"
     depends_on:
