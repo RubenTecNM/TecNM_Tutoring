@@ -1,5 +1,7 @@
 # Especificación de Base de Datos: Módulo de Métricas y Alertas (Metrics)
 
+Para la captura agregada vigente y su contrato HTTP, ver [Reportes de reprobación](./failure_reports.spec.md). El diseño nominal de este documento describe una evolución posterior.
+
 ## 1. Contexto y Objetivo
 
 * **Módulo:** `Metrics` (Métricas e Índices de Reprobación).

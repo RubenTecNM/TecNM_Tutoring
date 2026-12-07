@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import DeliveryContextBanner from '../components/DeliveryContextBanner.vue'
 import { computed, onMounted, ref } from 'vue'
-import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   UiAlert,
   UiBadge,
@@ -12,6 +13,7 @@ import {
   UiText,
 } from '../../../shared/components'
 import { normalizeApiError } from '../../../shared/api/apiErrors'
+import { useUnsavedChangesGuard } from '../../../shared/composables/useUnsavedChangesGuard'
 import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi, isPersistedTask } from '../api/complianceApi'
@@ -21,7 +23,7 @@ import type {
   Anexo15SubjectRow,
   DeliverableTask,
 } from '../types/compliance'
-import { useDeliverablePreview } from '../deliverablePreview'
+import DeliverablePreviewPane from '../components/DeliverablePreviewPane.vue'
 
 const PASSING_GRADE = 70
 const TOPIC_HEADERS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'] as const
@@ -34,7 +36,6 @@ const task = ref<DeliverableTask | null>(null)
 const isLoading = ref(true)
 const isSaving = ref(false)
 const isReviewing = ref(false)
-const isPreviewing = ref(false)
 const isExporting = ref(false)
 const isDirty = ref(false)
 const errorMessage = ref('')
@@ -42,7 +43,6 @@ const successMessage = ref('')
 
 // Vista previa
 const isPreviewOpen = ref(false)
-const { previewResult, setPreviewResult } = useDeliverablePreview(isPreviewOpen)
 const previewError = ref('')
 
 const STUDENT_PRESETS: { value: string; controlNumber: string; label: string }[] = [
@@ -82,7 +82,9 @@ const subjects = ref<Anexo15SubjectRow[]>(buildDefaultSubjects())
 const isAdmin = computed(() => currentUser.value?.role === 'Admin')
 const isSubmitted = computed(() => Boolean(task.value && isPersistedTask(task.value.id)
   && task.value.status !== 'Pending'))
-const isReadOnly = computed(() => isAdmin.value || isSubmitted.value)
+const isReadOnly = computed(() =>
+  isAdmin.value || isSubmitted.value || Boolean(task.value?.blockingReport),
+)
 const canReview = computed(() => isAdmin.value && isSubmitted.value && !task.value?.reviewedAt)
 
 function markDirty(): void {
@@ -139,9 +141,25 @@ const totalFailedTopics = computed(() =>
   subjects.value.reduce((acc, row) => acc + failedTopicsInRow(row), 0),
 )
 
+const studentOptions = computed<{ value: string; controlNumber: string; label: string }[]>(() => {
+  if (task.value && isPersistedTask(task.value.id)) {
+    const groupRoster = task.value.groupStudents ?? []
+    if (!groupRoster.length) return []
+    return [
+      { value: '', controlNumber: '', label: 'Capturar manualmente...' },
+      ...groupRoster.map((s) => ({
+        value: s.fullName,
+        controlNumber: s.controlNumber,
+        label: `${s.controlNumber} · ${s.fullName}`,
+      })),
+    ]
+  }
+  return STUDENT_PRESETS
+})
+
 function onStudentPresetChange(val: string): void {
   studentPreset.value = val
-  const found = STUDENT_PRESETS.find((p) => p.value === val)
+  const found = studentOptions.value.find((p) => p.value === val)
   if (val && found) {
     studentName.value = found.value
     studentControlNumber.value = found.controlNumber
@@ -151,7 +169,7 @@ function onStudentPresetChange(val: string): void {
 
 function onStudentNameInput(val: string): void {
   studentName.value = val
-  const found = STUDENT_PRESETS.find((p) => p.value === val)
+  const found = studentOptions.value.find((p) => p.value === val)
   studentPreset.value = found ? found.value : ''
   if (found) {
     studentControlNumber.value = found.controlNumber
@@ -165,7 +183,10 @@ function hydrateForm(loadedTask: DeliverableTask): void {
 
   semester.value = saved.semester ?? String(pre.semestre ?? (isPersistedTask(loadedTask.id) ? '' : '1er Semestre'))
   studentName.value = saved.studentName || String(pre.alumno_nombre ?? '')
-  const matchedPreset = STUDENT_PRESETS.find((p) => p.value === studentName.value)
+  const available = isPersistedTask(loadedTask.id)
+    ? (loadedTask.groupStudents ?? []).map((s) => ({ value: s.fullName, controlNumber: s.controlNumber }))
+    : STUDENT_PRESETS
+  const matchedPreset = available.find((p) => p.value === studentName.value)
   studentPreset.value = matchedPreset ? matchedPreset.value : ''
   studentControlNumber.value =
     saved.studentControlNumber ||
@@ -287,19 +308,10 @@ async function handleSave(submit: boolean): Promise<void> {
   }
 }
 
-async function openPreview(): Promise<void> {
-  if (!task.value || isPreviewing.value) return
-  isPreviewOpen.value = true
-  isPreviewing.value = true
+function openPreview(): void {
+  if (!task.value) return
   previewError.value = ''
-
-  try {
-    setPreviewResult(await complianceApi.previewDeliverableTemplate(task.value.id))
-  } catch (error) {
-    previewError.value = normalizeApiError(error).message
-  } finally {
-    isPreviewing.value = false
-  }
+  isPreviewOpen.value = true
 }
 
 async function handleExport(): Promise<void> {
@@ -314,17 +326,7 @@ async function handleExport(): Promise<void> {
   previewError.value = ''
 
   try {
-    const blob = await complianceApi.exportDeliverableTemplate(task.value.id)
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    const { docenteClave, periodoId, reportingMonth } = task.value
-    const month = String(reportingMonth ?? '').padStart(2, '0')
-    link.download = `Anexo15-${docenteClave}-${periodoId}-${month}.docx`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
+    await complianceApi.downloadDeliverableTemplate(task.value)
     successMessage.value = 'Anexo 15 exportado desde la plantilla oficial (.docx).'
   } catch (error) {
     const normalized = normalizeApiError(error)
@@ -348,10 +350,7 @@ function goBack(): void {
   void router.push({ name: 'compliance-dashboard' })
 }
 
-onBeforeRouteLeave(() => {
-  if (!isDirty.value) return true
-  return window.confirm('Hay cambios sin guardar en el Anexo 15. ¿Deseas salir?')
-})
+useUnsavedChangesGuard(isDirty, 'Hay cambios sin guardar en el Anexo 15. ¿Deseas salir?')
 
 onMounted(() => {
   void loadAnexo15()
@@ -372,7 +371,7 @@ onMounted(() => {
         <UiButton variant="secondary" @click="goBack">
           ← Volver a Cumplimiento
         </UiButton>
-        <UiButton variant="secondary" :disabled="isLoading || isPreviewing" @click="openPreview">
+        <UiButton variant="secondary" :disabled="isLoading" @click="openPreview">
           Vista previa
         </UiButton>
         <UiButton variant="secondary" :loading="isExporting" :disabled="isLoading" @click="handleExport">
@@ -398,6 +397,8 @@ onMounted(() => {
         </UiButton>
       </div>
     </template>
+
+    <DeliveryContextBanner v-if="task" :task="task" />
 
     <UiAlert
       v-if="successMessage"
@@ -458,11 +459,11 @@ onMounted(() => {
               @update:model-value="markDirty"
             />
             <UiField
-              v-if="!isReadOnly && task && !isPersistedTask(task.id)"
+              v-if="!isReadOnly && studentOptions.length > 1"
               :model-value="studentPreset"
               label="Seleccionar estudiante (catálogo del grupo)"
               as="select"
-              :options="STUDENT_PRESETS"
+              :options="studentOptions"
               @update:model-value="onStudentPresetChange"
             />
             <UiField
@@ -578,64 +579,57 @@ onMounted(() => {
     </template>
 
     <!-- Diálogo de Vista Previa (DOCX / PDF) -->
-    <UiDialog v-model="isPreviewOpen" title="Vista previa: Anexo 15 — Desempeño Académico" class="preview-dialog">
+    <UiDialog v-model="isPreviewOpen" title="Vista previa: Anexo 15 — Desempeño Académico" class="compliance-preview-dialog">
       <div class="dialog-body">
-        <UiAlert v-if="previewError" tone="danger" title="Aviso">
+        <UiAlert v-if="previewError" tone="danger" title="No se pudo descargar">
           <UiText>{{ previewError }}</UiText>
         </UiAlert>
-        <UiAlert v-if="isPreviewing" tone="info" title="Generando vista previa..." />
-
-        <iframe
-          v-else-if="previewResult?.previewUrlOrContent"
-          :src="previewResult.previewUrlOrContent"
-          class="preview-frame"
-          title="Vista previa Anexo 15"
-        />
-
-        <div v-else-if="!previewError" class="docx-preview">
-          <div class="docx-header">
-            <h3>ANEXO 15 · FORMATO DE REGISTRO PARA DESEMPEÑO ACADÉMICO</h3>
-            <p><strong>Semestre:</strong> {{ semester }} · <strong>Estudiante:</strong> {{ studentName || '—' }}</p>
+        <UiAlert v-if="isDirty" tone="warning" title="Cambios sin guardar">
+          <UiText>La vista previa muestra la captura actual. La exportación usa la última versión guardada.</UiText>
+        </UiAlert>
+        <DeliverablePreviewPane v-if="task" :task="task">
+          <div class="docx-preview" tabindex="0" role="region" aria-label="Contenido del documento">
+            <div class="docx-header">
+              <h3>ANEXO 15 · FORMATO DE REGISTRO PARA DESEMPEÑO ACADÉMICO</h3>
+              <p><strong>Semestre:</strong> {{ semester }} · <strong>Estudiante:</strong> {{ studentName || '—' }}</p>
+            </div>
+            <table class="docx-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Asignaturas</th>
+                  <th v-for="t in TOPIC_HEADERS" :key="`pt-${t}`">{{ t }}</th>
+                  <th>Observaciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in subjects" :key="`pr-${row.rowNumber}`">
+                  <td>{{ row.rowNumber }}.</td>
+                  <td>{{ row.subjectName || '—' }}</td>
+                  <td
+                    v-for="(_, tIdx) in TOPIC_HEADERS"
+                    :key="`pc-${row.rowNumber}-${tIdx}`"
+                    :class="{ 'preview-failing': isFailingGrade(row.topics[tIdx]) }"
+                  >
+                    {{ row.topics[tIdx] || '—' }}
+                  </td>
+                  <td>{{ row.observations || '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="docx-instructions">
+              <p>
+                <strong>INSTRUCCIONES:</strong> En la primera columna anotas las asignaturas que estás cursando; en las casillas de temas, las calificaciones obtenidas en cada tema evaluado para detectar focos de alerta (&gt; 1 tema reprobado).
+              </p>
+              <p>
+                Calificaciones reprobatorias (&lt; {{ PASSING_GRADE }}) resaltadas en tinta roja. En caso de requerir apoyo, acude a tu tutor o Coordinador de Tutorías del Departamento Académico.
+              </p>
+            </div>
           </div>
-          <table class="docx-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Asignaturas</th>
-                <th v-for="t in TOPIC_HEADERS" :key="`pt-${t}`">{{ t }}</th>
-                <th>Observaciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in subjects" :key="`pr-${row.rowNumber}`">
-                <td>{{ row.rowNumber }}.</td>
-                <td>{{ row.subjectName || '—' }}</td>
-                <td
-                  v-for="(_, tIdx) in TOPIC_HEADERS"
-                  :key="`pc-${row.rowNumber}-${tIdx}`"
-                  :class="{ 'preview-failing': isFailingGrade(row.topics[tIdx]) }"
-                >
-                  {{ row.topics[tIdx] || '—' }}
-                </td>
-                <td>{{ row.observations || '—' }}</td>
-              </tr>
-            </tbody>
-          </table>
-          <div class="docx-instructions">
-            <p>
-              <strong>INSTRUCCIONES:</strong> En la primera columna anotas las asignaturas que estás cursando; en las casillas de temas, las calificaciones obtenidas en cada tema evaluado para detectar focos de alerta (&gt; 1 tema reprobado).
-            </p>
-            <p>
-              Calificaciones reprobatorias (&lt; {{ PASSING_GRADE }}) resaltadas en tinta roja. En caso de requerir apoyo, acude a tu tutor o Coordinador de Tutorías del Departamento Académico.
-            </p>
-          </div>
-        </div>
-
+        </DeliverablePreviewPane>
         <div class="dialog-actions">
           <UiButton variant="secondary" @click="isPreviewOpen = false">Cerrar</UiButton>
-          <UiButton variant="primary" :loading="isExporting" @click="handleExport">
-            Exportar .docx
-          </UiButton>
+          <UiButton variant="primary" :loading="isExporting" @click="handleExport">Exportar .docx</UiButton>
         </div>
       </div>
     </UiDialog>
@@ -794,9 +788,6 @@ onMounted(() => {
   border-radius: 6px;
 }
 
-.preview-dialog {
-  max-width: 880px;
-}
 
 .dialog-body {
   display: flex;
@@ -804,12 +795,6 @@ onMounted(() => {
   gap: 1rem;
 }
 
-.preview-frame {
-  width: 100%;
-  height: 460px;
-  border: 1px solid var(--color-border, #e2e8f0);
-  border-radius: 6px;
-}
 
 .docx-preview {
   padding: 1rem;
@@ -817,7 +802,7 @@ onMounted(() => {
   color: #0f172a;
   border: 1px solid var(--color-border, #e2e8f0);
   border-radius: 8px;
-  max-height: 480px;
+  max-height: min(30rem, 62dvh);
   overflow: auto;
   font-size: 0.8rem;
 }

@@ -606,6 +606,18 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),select,text
   font-size:14px;
 }
 
+input[type="number"] {
+  appearance:textfield;
+  -moz-appearance:textfield;
+  font-variant-numeric:tabular-nums;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance:none;
+  margin:0;
+}
+
 input::placeholder,textarea::placeholder {
   color:var(--color-text-muted);
 }

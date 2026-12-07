@@ -12,7 +12,30 @@ export interface NormalizedApiError {
   fieldErrors?: ApiFieldError[]
 }
 
+const SENSITIVE_SERVER_PATTERNS =
+  /(stack\s*trace|exception|npgsql|postgres|select\s+.+\s+from|bearer\s+[a-z0-9\-_.]+|eyJ[a-zA-Z0-9_-]{10,})/i
+
+export function sanitizeServerMessage(raw?: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 260 || SENSITIVE_SERVER_PATTERNS.test(trimmed)) {
+    return undefined
+  }
+  return trimmed
+}
+
 export function normalizeApiError(error: unknown): NormalizedApiError {
+  if (
+    error &&
+    typeof error === 'object' &&
+    'status' in error &&
+    'code' in error &&
+    'message' in error &&
+    !('isAxiosError' in error)
+  ) {
+    return error as NormalizedApiError
+  }
+
   const axiosErr = error as AxiosError<{
     code?: string
     message?: string
@@ -20,19 +43,34 @@ export function normalizeApiError(error: unknown): NormalizedApiError {
   }>
   const status = axiosErr?.response?.status ?? 0
   const data = axiosErr?.response?.data
+  const safeMessage = sanitizeServerMessage(data?.message)
 
+  if (status === 401) {
+    return {
+      status,
+      code: data?.code ?? 'UNAUTHORIZED',
+      message: safeMessage ?? 'Tu sesión expiró o no es válida. Inicia sesión nuevamente.',
+    }
+  }
+  if (status === 403) {
+    return {
+      status,
+      code: data?.code ?? 'FORBIDDEN',
+      message: safeMessage ?? 'No cuentas con permisos para realizar esta acción.',
+    }
+  }
   if (status === 413) {
     return {
       status,
       code: 'PAYLOAD_TOO_LARGE',
-      message: 'El archivo excede el tamaño máximo permitido (5 MB por imagen).',
+      message: safeMessage ?? 'El archivo excede el tamaño máximo permitido (5 MB por imagen).',
     }
   }
   if (status === 415) {
     return {
       status,
       code: 'UNSUPPORTED_MEDIA_TYPE',
-      message: 'Tipo de archivo no permitido. Usa únicamente formatos válidos.',
+      message: safeMessage ?? 'Tipo de archivo no permitido. Usa únicamente formatos válidos.',
     }
   }
   if (status === 409) {
@@ -40,7 +78,7 @@ export function normalizeApiError(error: unknown): NormalizedApiError {
       status,
       code: data?.code ?? 'CONFLICT',
       message:
-        data?.message ??
+        safeMessage ??
         'Conflicto de concurrencia o registro duplicado. Recarga la tarea antes de guardar.',
     }
   }
@@ -49,14 +87,22 @@ export function normalizeApiError(error: unknown): NormalizedApiError {
       status,
       code: data?.code ?? 'VALIDATION_ERROR',
       message:
-        data?.message ??
+        safeMessage ??
         'Hay campos obligatorios faltantes o con formato inválido. Revisa la captura.',
-      fieldErrors: data?.errors ?? [],
+      fieldErrors: Array.isArray(data?.errors) ? data.errors : [],
+    }
+  }
+  if (status >= 500) {
+    return {
+      status,
+      code: data?.code ?? 'SERVER_ERROR',
+      message:
+        safeMessage ?? 'Ocurrió un problema en el servidor. Intenta nuevamente en unos momentos.',
     }
   }
   return {
     status,
     code: data?.code ?? 'UNKNOWN',
-    message: data?.message ?? 'No fue posible completar la operación. Intenta nuevamente.',
+    message: safeMessage ?? 'No fue posible completar la operación. Intenta nuevamente.',
   }
 }

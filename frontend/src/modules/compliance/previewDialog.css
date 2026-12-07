@@ -1,0 +1,22 @@
+dialog.compliance-preview-dialog {
+  box-sizing: border-box;
+  width: min(57.5rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  padding: clamp(0.75rem, 2vw, 1.5rem);
+  overscroll-behavior: contain;
+}
+
+.compliance-preview-dialog > h2 {
+  margin: 0 0 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--color-border);
+  font-size: clamp(1.15rem, 2vw, 1.45rem);
+}
+
+@media (max-width: 600px) {
+  dialog.compliance-preview-dialog :is(.document-sheet, .docx-preview, .sheet-preview, .worksheet-scroll) {
+    box-sizing: border-box;
+    max-height: clamp(9rem, calc(100dvh - 21rem), 30rem);
+  }
+}

@@ -5,9 +5,12 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using TecNM.Api.Core.Entities;
 using TecNM.Api.Data;
+using TecNM.Api.Modules.AcademicPeriods;
 using TecNM.Api.Modules.Auth;
 using TecNM.Api.Modules.Compliance;
 using TecNM.Api.Modules.Health;
+using TecNM.Api.Modules.Metrics;
+using TecNM.Api.Modules.Referrals;
 
 const string FrontendCors = "Frontend";
 
@@ -63,18 +66,34 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 builder.Services.AddDbContext<TecNMDbContext>(options => options.UseNpgsql(connectionString));
 builder.Services.AddDbContext<MainDbContext>(options => options.UseNpgsql(mainConnectionString));
+builder.Services.AddScoped<AcademicPeriodService>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<ComplianceService>();
+builder.Services.AddScoped<TutorGroupAssignmentService>();
+builder.Services.AddScoped<FormatComplianceService>();
+builder.Services.AddScoped<DeliveryScheduleService>();
+builder.Services.AddScoped<PhotoEvidenceService>();
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<ComplianceWorkbookExport>();
 builder.Services.AddScoped<ComplianceDocumentExport>();
 builder.Services.AddSingleton<CompliancePdfPreview>();
 builder.Services.AddScoped<PlanWordExport>();
 builder.Services.AddScoped<AnnexWordExport>();
 builder.Services.AddScoped<HealthService>();
+builder.Services.AddScoped<FailureReportService>();
+builder.Services.AddScoped<MetricsGroupScope>();
+builder.Services.AddScoped<FailureAnalyticsSource>();
+builder.Services.AddScoped<SemesterReportService>();
+builder.Services.AddScoped<CoordinatorMatrixService>();
+builder.Services.AddScoped<CoordinatorWorkbookDocuments>();
+builder.Services.AddScoped<UnitFailureTrackingService>();
+builder.Services.AddScoped<ReferralDirectory>();
+builder.Services.AddScoped<ReferralService>();
 builder.Services.AddScoped<PasswordHasher<User>>();
 builder.Services.AddSingleton(jwtSettings);
 builder.Services.AddCors(options => options.AddPolicy(FrontendCors, policy =>
-    policy.WithOrigins(allowedOrigin).AllowAnyHeader().AllowAnyMethod().AllowCredentials()));
+    policy.WithOrigins(allowedOrigin).AllowAnyHeader().AllowAnyMethod().AllowCredentials()
+        .WithExposedHeaders("Content-Disposition")));
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>

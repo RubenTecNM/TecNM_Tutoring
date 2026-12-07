@@ -60,8 +60,8 @@ Verificación visual prevista: login, error genérico, carga, sesión, logout, r
 | :--- | :--- | :--- | :--- |
 | `auth` | `/login` · `/` | [`src/modules/auth/specs/`](./src/modules/auth/specs/) | ✅ Implementado |
 | `compliance` | `/compliance` · `/compliance/:docenteClave` | [`src/modules/compliance/specs/`](./src/modules/compliance/specs/) | 🔧 Spec lista, pendiente código |
-| `referrals` | `/referrals` | pendiente | 🕐 Sin spec |
-| `metrics` | `/metrics` | pendiente | 🕐 Sin spec |
+| `referrals` | `/referrals` | [`src/modules/referrals/specs/`](./src/modules/referrals/specs/) | ✅ Implementado |
+| `metrics` | `/metrics` | [`src/modules/metrics/specs/`](./src/modules/metrics/specs/) | 🔧 Captura de reprobación implementada |
 
 ## Mapa de Archivos
 

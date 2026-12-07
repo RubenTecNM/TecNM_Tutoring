@@ -7,6 +7,19 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
 {
     public DbSet<User> Users => Set<User>();
     public DbSet<TutoringDeliverable> Deliverables => Set<TutoringDeliverable>();
+    public DbSet<TutoringDeliverablePhoto> DeliverablePhotos => Set<TutoringDeliverablePhoto>();
+
+    public DbSet<TutoringReferral> Referrals => Set<TutoringReferral>();
+
+    public DbSet<TutoringFailureReport> FailureReports => Set<TutoringFailureReport>();
+
+    public DbSet<TutoringUnitFailureTracking> UnitFailureTracking => Set<TutoringUnitFailureTracking>();
+
+    public DbSet<TutoringDeliverySchedule> DeliverySchedules => Set<TutoringDeliverySchedule>();
+
+    public DbSet<TutoringCoordinatorMatrixTab> CoordinatorMatrixTabs => Set<TutoringCoordinatorMatrixTab>();
+    public DbSet<TutoringSemesterReport> SemesterReports => Set<TutoringSemesterReport>();
+    public DbSet<TutoringGroupAssignment> GroupAssignments => Set<TutoringGroupAssignment>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -30,6 +43,147 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
         deliverable.Property(item => item.FormPayload).HasColumnName("form_payload").HasColumnType("jsonb");
         deliverable.Property(item => item.Version).IsRowVersion();
         deliverable.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+
+        var photo = modelBuilder.Entity<TutoringDeliverablePhoto>();
+        photo.ToTable("tutoring_deliverable_photo_evidence");
+        photo.Property(item => item.Id).HasColumnName("id");
+        photo.Property(item => item.DeliverableId).HasColumnName("deliverable_id");
+        photo.Property(item => item.FileName).HasColumnName("file_name");
+        photo.Property(item => item.ContentType).HasColumnName("content_type");
+        photo.Property(item => item.ContentHash).HasColumnName("content_hash");
+        photo.Property(item => item.Content).HasColumnName("content");
+        photo.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
+        photo.Property(item => item.CreatedBy).HasColumnName("created_by");
+        photo.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        photo.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        photo.HasOne<TutoringDeliverable>().WithMany().HasForeignKey(item => item.DeliverableId);
+
+        var schedule = modelBuilder.Entity<TutoringDeliverySchedule>();
+        schedule.ToTable("tutoring_delivery_schedules");
+        schedule.HasKey(item => item.PeriodId);
+        schedule.Property(item => item.PeriodId).HasColumnName("periodo_id").ValueGeneratedNever();
+        schedule.Property(item => item.DaysPayload).HasColumnName("days_payload").HasColumnType("jsonb");
+        schedule.Property(item => item.CreatedBy).HasColumnName("created_by");
+        schedule.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        schedule.Property(item => item.UpdatedBy).HasColumnName("updated_by");
+        schedule.Property(item => item.UpdatedIp).HasColumnName("updated_ip");
+        schedule.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        schedule.Property(item => item.Version).IsRowVersion();
+
+        var referral = modelBuilder.Entity<TutoringReferral>();
+        referral.ToTable("tutoring_referrals");
+        referral.Property(item => item.Id).HasColumnName("id");
+        referral.Property(item => item.RequestId).HasColumnName("request_id");
+        referral.Property(item => item.PeriodId).HasColumnName("periodo_id");
+        referral.Property(item => item.EnrollmentNumber).HasColumnName("matricula");
+        referral.Property(item => item.TutorKey).HasColumnName("tutor_clave");
+        referral.Property(item => item.DetectionSource).HasColumnName("detection_source");
+        referral.Property(item => item.DetectedByTeacherName).HasColumnName("detected_by_teacher_name");
+        referral.Property(item => item.SupportArea).HasColumnName("support_area");
+        referral.Property(item => item.ReferralReason).HasColumnName("referral_reason");
+        referral.Property(item => item.Observations).HasColumnName("observations");
+        referral.Property(item => item.CoordinatorNotes).HasColumnName("coordinator_notes");
+        referral.Property(item => item.Status).HasColumnName("status");
+        referral.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
+        referral.Property(item => item.CreatedBy).HasColumnName("created_by");
+        referral.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        referral.Property(item => item.UpdatedAt).HasColumnName("updated_at").ValueGeneratedOnAddOrUpdate();
+        referral.Property(item => item.UpdatedBy).HasColumnName("updated_by");
+        referral.Property(item => item.UpdatedIp).HasColumnName("updated_ip");
+        referral.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        referral.Property(item => item.DeletedAt).HasColumnName("deleted_at");
+        referral.Property(item => item.DeletedBy).HasColumnName("deleted_by");
+        referral.Property(item => item.DeletedIp).HasColumnName("deleted_ip");
+        referral.Property(item => item.Version).IsRowVersion();
+
+        var report = modelBuilder.Entity<TutoringFailureReport>();
+        report.ToTable("tutoring_failure_reports");
+        report.Property(item => item.Id).HasColumnName("id");
+        report.Property(item => item.PeriodId).HasColumnName("periodo_id");
+        report.Property(item => item.TeacherKey).HasColumnName("docente_clave");
+        report.Property(item => item.SubjectKey).HasColumnName("clave_materia");
+        report.Property(item => item.Group).HasColumnName("grupo");
+        report.Property(item => item.ReportingMonth).HasColumnName("reporting_month");
+        report.Property(item => item.TotalStudents).HasColumnName("total_students");
+        report.Property(item => item.FailedStudents).HasColumnName("failed_students");
+        report.Property(item => item.FailurePercentage).HasColumnName("failure_percentage").HasPrecision(5, 2);
+        report.Property(item => item.FailedUnits).HasColumnName("failed_units");
+        report.Property(item => item.RiskLevel).HasColumnName("risk_level");
+        report.Property(item => item.PreventiveActions).HasColumnName("preventive_actions");
+        report.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
+        report.Property(item => item.CreatedBy).HasColumnName("created_by");
+        report.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        report.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+
+        var tracking = modelBuilder.Entity<TutoringUnitFailureTracking>();
+        tracking.ToTable("tutoring_unit_failure_tracking");
+        tracking.Property(item => item.Id).HasColumnName("id");
+        tracking.Property(item => item.PeriodId).HasColumnName("periodo_id");
+        tracking.Property(item => item.TeacherKey).HasColumnName("docente_clave");
+        tracking.Property(item => item.RowsPayload).HasColumnName("rows_payload").HasColumnType("jsonb");
+        tracking.Property(item => item.Comments).HasColumnName("comments");
+        tracking.Property(item => item.Version).HasColumnName("version");
+        tracking.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
+        tracking.Property(item => item.CreatedBy).HasColumnName("created_by");
+        tracking.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        tracking.Property(item => item.UpdatedAt).HasColumnName("updated_at").ValueGeneratedOnAddOrUpdate();
+        tracking.Property(item => item.UpdatedBy).HasColumnName("updated_by");
+        tracking.Property(item => item.UpdatedIp).HasColumnName("updated_ip");
+        tracking.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        tracking.Property(item => item.RowVersion).IsRowVersion();
+
+        var semester = modelBuilder.Entity<TutoringSemesterReport>();
+        semester.ToTable("tutoring_semester_reports");
+        semester.HasKey(item => item.PeriodId);
+        semester.Property(item => item.PeriodId).HasColumnName("periodo_id").ValueGeneratedNever();
+        semester.Property(item => item.TabsPayload).HasColumnName("tabs_payload").HasColumnType("jsonb");
+        semester.Property(item => item.ClosurePayload).HasColumnName("closure_payload").HasColumnType("jsonb");
+        semester.Property(item => item.FinalizedAt).HasColumnName("finalized_at");
+        semester.Property(item => item.UpdatedAt).HasColumnName("updated_at").ValueGeneratedOnAddOrUpdate();
+        semester.Property(item => item.CreatedBy).HasColumnName("created_by");
+        semester.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        semester.Property(item => item.UpdatedBy).HasColumnName("updated_by");
+        semester.Property(item => item.UpdatedIp).HasColumnName("updated_ip");
+        semester.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        semester.Property(item => item.RowVersion).IsRowVersion();
+
+        var matrix = modelBuilder.Entity<TutoringCoordinatorMatrixTab>();
+        matrix.ToTable("tutoring_coordinator_matrix_tabs");
+        matrix.HasKey(item => new { item.PeriodId, item.TabKey }).HasName("pk_tutoring_coordinator_matrix_tabs");
+        matrix.Property(item => item.PeriodId).HasColumnName("periodo_id");
+        matrix.Property(item => item.TabKey).HasColumnName("tab_key");
+        matrix.Property(item => item.Payload).HasColumnName("tab_payload").HasColumnType("jsonb");
+        matrix.Property(item => item.IsCompleted).HasColumnName("is_completed");
+        matrix.Property(item => item.Version).HasColumnName("version").IsConcurrencyToken();
+        matrix.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
+        matrix.Property(item => item.CreatedBy).HasColumnName("created_by");
+        matrix.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        matrix.Property(item => item.UpdatedAt).HasColumnName("updated_at").ValueGeneratedOnAddOrUpdate();
+        matrix.Property(item => item.UpdatedBy).HasColumnName("updated_by");
+        matrix.Property(item => item.UpdatedIp).HasColumnName("updated_ip");
+        matrix.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+
+        var assignment = modelBuilder.Entity<TutoringGroupAssignment>();
+        assignment.ToTable("tutoring_group_assignments");
+        assignment.Property(item => item.Id).HasColumnName("id");
+        assignment.Property(item => item.PeriodId).HasColumnName("periodo_id");
+        assignment.Property(item => item.TeacherKey).HasColumnName("docente_clave");
+        assignment.Property(item => item.CareerId).HasColumnName("carrera_id");
+        assignment.Property(item => item.CareerName).HasColumnName("career_name");
+        assignment.Property(item => item.Semester).HasColumnName("semestre");
+        assignment.Property(item => item.Group).HasColumnName("grupo");
+        assignment.Property(item => item.Shift).HasColumnName("turno");
+        assignment.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
+        assignment.Property(item => item.CreatedBy).HasColumnName("created_by");
+        assignment.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        assignment.Property(item => item.UpdatedAt).HasColumnName("updated_at").ValueGeneratedOnAddOrUpdate();
+        assignment.Property(item => item.UpdatedBy).HasColumnName("updated_by");
+        assignment.Property(item => item.UpdatedIp).HasColumnName("updated_ip");
+        assignment.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        assignment.Property(item => item.DeletedAt).HasColumnName("deleted_at");
+        assignment.Property(item => item.DeletedBy).HasColumnName("deleted_by");
+        assignment.Property(item => item.DeletedIp).HasColumnName("deleted_ip");
+        assignment.Property(item => item.Version).IsRowVersion();
 
         var user = modelBuilder.Entity<User>();
 
