@@ -111,12 +111,12 @@ export function describeAcademicPeriod(
       ? Number(yearMatch[1])
       : now.getFullYear()
 
-  const schoolLabel = odd ? `Agosto - Diciembre ${year}` : `Febrero - Junio ${year}`
-  const laborLabel = odd ? `Julio - Diciembre ${year}` : `Enero - Junio ${year}`
+  const schoolLabel = odd ? `Agosto ${year} - Enero ${year + 1}` : `Febrero - Junio ${year}`
+  const laborLabel = odd ? `Julio ${year} - Enero ${year + 1}` : `Enero - Junio ${year}`
   const semesterParityLabel = odd
     ? 'Semestres impares (1°, 3°, 5°, 7°, 9°)'
     : 'Semestres pares (2°, 4°, 6°, 8°)'
-  const nextPeriodLabel = odd ? `Febrero - Junio ${year + 1}` : `Agosto - Diciembre ${year}`
+  const nextPeriodLabel = odd ? `Febrero - Junio ${year + 1}` : `Agosto ${year} - Enero ${year + 1}`
 
   const parsedMonths = period.reportMonths
     .map((iso, idx) => {
@@ -159,4 +159,52 @@ export function describeAcademicPeriod(
     isClosingSoon: daysRemaining <= 15,
     nextPeriodLabel,
   }
+}
+
+export interface AcademicPeriodDateRange {
+  startIso: string
+  endIso: string
+  schoolLabel: string
+}
+
+export function getAcademicPeriodDateRange(period?: AcademicPeriod | null): AcademicPeriodDateRange | null {
+  if (!period) return null
+  const odd = isOddSemesterPeriod(period)
+  const rawYear = Number(period.reportMonths[0]?.slice(0, 4))
+  const yearMatch = period.label.match(/\b(20\d{2})\b/)
+  const year = Number.isFinite(rawYear) && rawYear >= 2000
+    ? rawYear
+    : yearMatch
+      ? Number(yearMatch[1])
+      : new Date().getFullYear()
+
+  if (odd) {
+    return {
+      startIso: `${year}-08-01`,
+      endIso: `${year + 1}-01-31`,
+      schoolLabel: `Agosto ${year} - Enero ${year + 1}`,
+    }
+  }
+  return {
+    startIso: `${year}-02-01`,
+    endIso: `${year}-06-30`,
+    schoolLabel: `Febrero - Junio ${year}`,
+  }
+}
+
+export function validateDateInAcademicPeriod(
+  isoDate: string | undefined,
+  period?: AcademicPeriod | null,
+): string | null {
+  if (!isoDate?.trim() || !period) return null
+  const range = getAcademicPeriodDateRange(period)
+  if (!range) return null
+  const clean = isoDate.trim().slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+    return 'Usa el formato de fecha AAAA-MM-DD.'
+  }
+  if (clean < range.startIso || clean > range.endIso) {
+    return `La fecha debe estar dentro del periodo ${range.schoolLabel} (${range.startIso} a ${range.endIso}).`
+  }
+  return null
 }

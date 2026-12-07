@@ -42,6 +42,7 @@
 | Archivo | Tipo | Uso |
 | :--- | :--- | :--- |
 | `08_demo_monthly_workbook.sql` | **Seed demo puro** | Inserta 1 entregable ficticio `Asistencia` para `D0001` con 4 alumnos inventados. Excluir siempre en producción. |
+| `seeds/seed_local_main.sql` · `seeds/seed_local_tutoring.sql` | **Semilla local de verificación** | Pobla ambos periodos (`Febrero - Junio 2026` y `Agosto 2026 - Enero 2027`), calendarios, entregables, métricas y canalizaciones. Cargar manualmente con `scripts/load_local_seed.ps1` o `.sh` (nunca montar en `initdb.d`). |
 | `scriptAlumnosTEC.sql` | Referencia SQL Server (`SET_MX`) | Dump original legado (85 tablas). No ejecutable en PostgreSQL. |
 | `estructura_tablas.sql` | Referencia SQL Server (`SET_MX`) | Extracto simplificado de las 85 tablas legadas. |
 | `estructura_usuarios_alumnos.sql` | Referencia SQL Server (`SET_MX`) | Extracto de catálogos de usuarios/alumnos legados. |
