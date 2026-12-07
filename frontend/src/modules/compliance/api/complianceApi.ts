@@ -348,7 +348,8 @@ export const complianceApi = {
         { params: { ...filters, page, limit } },
       )
       return data
-    } catch {
+    } catch (error) {
+      if (isAxiosError(error) && [400, 401, 403].includes(error.response?.status ?? 0)) throw error
       const periodItems = getMockTasksForPeriod(filters.periodoId)
 
       let summaries: DocenteComplianceSummary[] = DOCENTES_CATALOG.map((doc) => {
@@ -471,7 +472,7 @@ export const complianceApi = {
       return data
     } catch (error: unknown) {
       const status = (error as { response?: { status?: number } })?.response?.status
-      if (payload.photoEvidenceFiles?.length || isPersistedTask(deliverableId) || status === 409 || status === 413 || status === 415 || status === 422) {
+      if (payload.photoEvidenceFiles?.length || isPersistedTask(deliverableId) || status === 401 || status === 403 || status === 409 || status === 413 || status === 415 || status === 422) {
         throw error
       }
       const store = loadMockStore()
