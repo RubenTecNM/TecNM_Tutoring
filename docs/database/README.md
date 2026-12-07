@@ -52,6 +52,7 @@
 
 | Archivo | Formato | Contenido | Coincide con PostgreSQL actual |
 | :--- | :--- | :--- | :--- |
+| `DIAGRAMA_ER_TUTORIAS.md` | Mermaid `erDiagram` + Arquitectura | **11 tablas reales de `tecnm_tutoring`** (incluye `tutoring_audit_log`), llaves lógicas hacia `tecnm_main`, triggers y réplica `db-replica`. | **Sí (fuente de verdad actual).** |
 | `base_de_datos_completa.canvas` | Obsidian Canvas | 85 tablas del sistema escolar legado (`SET_MX`). | Solo referencia legacy (no incluye Tutorías). |
 | `esquema.canvas` | Obsidian Canvas | **Duplicado exacto** (mismo SHA-256) de `base_de_datos_completa.canvas`. | Duplicado legacy. |
 | `DIAGRAMA_ER_COMPLETO.md` | Mermaid `erDiagram` | 85 tablas legadas (`SET_MX`). | Solo referencia legacy. |

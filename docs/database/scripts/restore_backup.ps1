@@ -48,7 +48,7 @@ try {
     }
   }
 
-  $exists = (docker exec $DbContainer psql -U $PgUser -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$TargetDb';").Trim()
+  $exists = ((docker exec $DbContainer psql -U $PgUser -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname = '$TargetDb';") -join '').Trim()
   if ($exists -ne '1') {
     Write-Host "[restore_backup] Creando base destino '$TargetDb'..."
     docker exec $DbContainer psql -U $PgUser -d postgres -c "CREATE DATABASE `"$TargetDb`";"

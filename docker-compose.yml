@@ -6,16 +6,30 @@ networks:
 volumes:
   postgres_data:
     name: tecnm_postgres_data
+  postgres_replica_data:
+    name: tecnm_postgres_replica_data
   uploads_data:
     name: tecnm_uploads_data
 
 services:
 
-  # ── Base de Datos PostgreSQL 18 ──────────────────────────────────────────────
+  # ── Base de Datos PostgreSQL 18 (Maestro) ────────────────────────────────────
   db:
     image: postgres:18-alpine
     container_name: tecnm-db
     restart: unless-stopped
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=replica"
+      - "-c"
+      - "max_wal_senders=10"
+      - "-c"
+      - "max_replication_slots=10"
+      - "-c"
+      - "hot_standby=on"
+      - "-c"
+      - "summarize_wal=on"
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tecnm_tutoring}
       POSTGRES_USER: ${POSTGRES_USER:-tecnm_app}
@@ -38,6 +52,44 @@ services:
       retries: 5
       start_period: 15s
 
+  # ── Réplica de Lectura PostgreSQL 18 (Streaming Hot Standby para reportes) ───
+  db-replica:
+    image: postgres:18-alpine
+    container_name: tecnm-db-replica
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tecnm_tutoring}
+      POSTGRES_USER: ${POSTGRES_USER:-tecnm_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
+      PGDATA: /var/lib/postgresql/18/docker
+    ports:
+      - "${DB_REPLICA_PORT:-5440}:5432"
+    volumes:
+      - postgres_replica_data:/var/lib/postgresql
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          mkdir -p "$$PGDATA"
+          chown -R postgres:postgres "$$PGDATA"
+          chmod 0700 "$$PGDATA"
+          until pg_isready -h db -p 5432 -U "$$POSTGRES_USER"; do sleep 2; done
+          PGPASSWORD="$$POSTGRES_PASSWORD" su -s /bin/sh postgres -c 'pg_basebackup -h db -p 5432 -U "'"$$POSTGRES_USER"'" -D "'"$$PGDATA"'" -Fp -Xs -P -R'
+        fi
+        exec docker-entrypoint.sh postgres -c hot_standby=on
+    networks:
+      - tecnm_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tecnm_app} -d ${POSTGRES_DB:-tecnm_tutoring}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
   # ── Backend .NET 10 Web API ──────────────────────────────────────────────────
   backend:
     build:
@@ -49,6 +101,7 @@ services:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:6090
       - ConnectionStrings__DefaultConnection=Host=db;Port=5432;Database=${POSTGRES_DB:-tecnm_tutoring};Username=${POSTGRES_USER:-tecnm_app};Password=${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
+      - ConnectionStrings__ReadReplicaConnection=Host=db-replica;Port=5432;Database=${POSTGRES_DB:-tecnm_tutoring};Username=${POSTGRES_USER:-tecnm_app};Password=${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
       - Jwt__SecretKey=${JWT_SECRET_KEY:?Variable JWT_SECRET_KEY requerida}
       - ConnectionStrings__MainConnection=Host=db;Port=5432;Database=${MAIN_DB:-tecnm_main};Username=${POSTGRES_USER:-tecnm_app};Password=${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
       - Compliance__TemplatesPath=/app/templates
