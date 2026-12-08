@@ -24,6 +24,12 @@ const router = createRouter({
           redirect: { name: 'compliance-dashboard' },
         },
         ...authenticatedAuthRoutes,
+        {
+          path: 'access-denied',
+          name: 'access-denied',
+          component: () => import('../../modules/auth/views/AccessDeniedView.vue'),
+          meta: { requiresAuth: true, title: 'Acceso denegado' },
+        },
         ...complianceRoutes,
         ...referralsRoutes,
         ...metricsRoutes,
@@ -56,7 +62,7 @@ router.beforeEach(async (to) => {
     try {
       const user = await me()
       if (!allowedRoles.includes(user.role)) {
-        return { name: 'compliance-dashboard' }
+        return { name: 'access-denied' }
       }
     } catch {
       clearAuthSession()

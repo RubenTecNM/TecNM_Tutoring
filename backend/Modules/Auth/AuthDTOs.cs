@@ -1,9 +1,5 @@
 namespace TecNM.Api.Modules.Auth;
 
-public sealed record LoginRequest(
-    string? Username,
-    string? Password);
-
 public sealed record UserResponse(
     Guid Id,
     string Username,
@@ -15,3 +11,7 @@ public sealed record AuthSession(
     UserResponse User,
     string Token,
     DateTimeOffset ExpiresAt);
+
+public sealed record SsoSignInResult(
+    AuthSession? Session,
+    string? ErrorCode);

@@ -1,6 +1,6 @@
 using System.Text;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
-using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using TecNM.Api.Core.Entities;
@@ -89,7 +89,26 @@ builder.Services.AddScoped<CoordinatorWorkbookDocuments>();
 builder.Services.AddScoped<UnitFailureTrackingService>();
 builder.Services.AddScoped<ReferralDirectory>();
 builder.Services.AddScoped<ReferralService>();
-builder.Services.AddScoped<PasswordHasher<User>>();
+var loginControlOptions = LoginControlOptions.FromConfiguration(configuration);
+builder.Services.AddSingleton(loginControlOptions);
+builder.Services.AddHttpClient<ILoginControlClient, LoginControlClient>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+    client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+})
+.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    AllowAutoRedirect = false,
+    ServerCertificateCustomValidationCallback = loginControlOptions.AllowInvalidServerCertificate
+        ? HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
+        : null
+});
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
 builder.Services.AddSingleton(jwtSettings);
 builder.Services.AddCors(options => options.AddPolicy(FrontendCors, policy =>
     policy.WithOrigins(allowedOrigin).AllowAnyHeader().AllowAnyMethod().AllowCredentials()
@@ -144,7 +163,7 @@ app.UseSwaggerUI(c =>
     c.RoutePrefix = "swagger";
 });
 
-app.UseHttpsRedirection();
+app.UseForwardedHeaders();
 app.UseCors(FrontendCors);
 app.UseAuthentication();
 app.UseAuthorization();

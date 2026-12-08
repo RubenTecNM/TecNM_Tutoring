@@ -4,9 +4,9 @@ import { me } from '../auth/api/authApi'
 async function requireCoordinator() {
   try {
     const user = await me()
-    return user.role === 'Admin' || { name: 'metrics-dashboard' }
+    return user.role === 'Admin' || { name: 'access-denied' }
   } catch {
-    return { name: 'metrics-dashboard' }
+    return { name: 'access-denied' }
   }
 }
 
