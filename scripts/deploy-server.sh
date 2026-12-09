@@ -68,7 +68,7 @@ fi
 
 if [[ "$SKIP_DB_INIT" -eq 0 ]]; then
   echo "[1/3] Inicializando esquema propio en PostgreSQL del host..."
-  ENV_FILE="$ENV_FILE" bash "$REPO_ROOT/docs/database/scripts/init-host-db.sh"
+  bash "$REPO_ROOT/docs/database/scripts/init-host-db.sh" --env-file "$ENV_FILE" --apply-migrations
 else
   echo "[1/3] Inicialización de BD omitida (--skip-db-init)."
 fi

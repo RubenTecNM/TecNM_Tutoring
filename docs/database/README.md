@@ -19,6 +19,8 @@
 
 | Ruta | Propósito |
 | :--- | :--- |
+| `scripts/init-host-db.sh` | Inicialización segura de `tecnm_tutoring` en PostgreSQL nativo sobre Debian (Escenario A/B, guardia anti-destrucción, `schema_migrations`, `--verify-triggers`, `--check-docker-net`). |
+| `DEBIAN_DB_SETUP.md` | Guía completa de instalación en servidor Debian: preparación DBA, funcionamiento de `init-host-db.sh`, verificación de triggers y despliegue con `scripts/deploy-server.sh`. |
 | `scripts/backup_full.sh` · `scripts/backup_full.ps1` | Respaldo lógico completo (`pg_dump -Fc -Z 6`) de `tecnm_tutoring` y `tecnm_main` con verificación `pg_restore --list` y rotación (`RETENTION_DAYS`, default 7). |
 | `scripts/backup_incremental.sh` · `scripts/backup_incremental.ps1` | Respaldo físico base/incremental PG 18 (`pg_basebackup -Ft -z -X stream` + `--incremental` cuando `summarize_wal=on`). |
 | `scripts/restore_backup.sh` · `scripts/restore_backup.ps1` | Restauración controlada de `.dump` con validación previa y confirmación explícita. |

@@ -7,8 +7,14 @@
 
 BEGIN;
 
--- 1. Extensiones necesarias para UUIDs criptográficos
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+-- 1. Extensión pgcrypto (opcional en PostgreSQL 13+, donde gen_random_uuid() es nativa)
+DO $$
+BEGIN
+    CREATE EXTENSION IF NOT EXISTS pgcrypto;
+EXCEPTION
+    WHEN insufficient_privilege THEN
+        RAISE NOTICE 'Sin permiso CREATE ON DATABASE para pgcrypto; usando gen_random_uuid() nativa de PostgreSQL.';
+END $$;
 
 -- 2. Función Trigger para actualización automática del campo updated_at
 CREATE OR REPLACE FUNCTION update_updated_at_column()
