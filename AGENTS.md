@@ -59,7 +59,7 @@ BD Principal (Legacy, Read-Only)          BD Tutorías (Read/Write)
 ```
 
 - **Sin FK físicas** entre BDs. Solo llaves lógicas (`docente_clave`, `matricula`, etc.).
-- **Application-Level Joins** en C# vía `MainDbContext` + `TutoringDbContext` paralelos.
+- **Base única autónoma (`tecnm_tutoring`):** todos los catálogos (`tutoring_academic_periods`, `tutoring_careers`, `tutoring_subjects`), usuarios (`users`), padrón (`tutoring_group_assignments`, `tutoring_group_students`) y módulos se consultan exclusivamente vía `TecNMDbContext`.
 - **Resolución DTO en servicios** antes de responder al frontend.
 
 ---
@@ -121,7 +121,7 @@ src/modules/<feature>/
 | Estándar Auth | [`docs/architecture/AUTH.md`](./docs/architecture/AUTH.md) | Cookies, JWT, ciclo de vida, proveedores |
 | Spec BD (Tutorías) | [`docs/specs/especificaciones_de_base_de_datos.md`](./docs/specs/especificaciones_de_base_de_datos.md) | ERD, tablas, auditoría, llaves lógicas |
 | Plan Auth | [`docs/plans/01-auth-implementation.md`](./docs/plans/01-auth-implementation.md) | Fases 1-4 de implementación base |
-| DB SQL (init Docker) | [`docs/database/`](./docs/database/) | `01_users.sql` (Auth) · `02_tutoring.sql` (Tutorías) · `03_main_legacy.sql` (espejo BD Principal, dev) |
+| DB SQL (init Docker) | [`docs/database/`](./docs/database/) | `01_users.sql` (Auth) · `02_tutoring.sql` (Tutorías autónoma · 15 tablas) · `22..24` (migraciones idempotentes) |
 | AGENTS Backend | [`backend/AGENTS.md`](./backend/AGENTS.md) | Contexto específico .NET para agentes |
 | AGENTS Frontend | [`frontend/AGENTS.md`](./frontend/AGENTS.md) | Contexto específico Vue para agentes |
 

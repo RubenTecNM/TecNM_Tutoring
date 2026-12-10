@@ -10,7 +10,6 @@ namespace TecNM.Api.Modules.TutorRoster;
 
 public sealed class TutorRosterService(
     TecNMDbContext tutoring,
-    MainDbContext main,
     TimeProvider clock,
     IConfiguration configuration)
 {
@@ -48,21 +47,13 @@ public sealed class TutorRosterService(
                 .GroupBy(u => u.DocenteClave!, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
-        var teachersMain = teacherKeys.Length == 0
-            ? new Dictionary<string, Teacher>(StringComparer.OrdinalIgnoreCase)
-            : await main.Teachers
-                .Where(t => teacherKeys.Contains(t.Key))
-                .ToDictionaryAsync(t => t.Key, StringComparer.OrdinalIgnoreCase, cancellationToken);
-
         var careers = await LoadCareersAsync(cancellationToken);
 
         var items = assignments.Select(a =>
         {
             users.TryGetValue(a.TeacherKey, out var user);
-            teachersMain.TryGetValue(a.TeacherKey, out var mainTeacher);
-            var fullName = user?.Name
-                ?? (mainTeacher is not null ? $"{mainTeacher.FirstName} {mainTeacher.LastNames}".Trim() : a.TeacherKey);
-            var email = user?.Email ?? mainTeacher?.Email ?? "";
+            var fullName = user?.Name ?? a.TeacherKey;
+            var email = user?.Email ?? "";
             var role = user?.Role ?? "Pending";
 
             return new TutorRosterItemResponse(
@@ -105,7 +96,7 @@ public sealed class TutorRosterService(
         var updated = 0;
         var skipped = errors.Count;
         var seenEmails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var careers = await main.Careers.ToListAsync(cancellationToken);
+        var careers = await tutoring.Careers.AsNoTracking().Where(c => !c.IsDeleted).ToListAsync(cancellationToken);
 
         foreach (var row in rows)
         {
@@ -162,7 +153,7 @@ public sealed class TutorRosterService(
         if (string.IsNullOrEmpty(group) || group.Length > 16)
             return new(RosterOperationStatus.BadRequest, Message: "Ingresa un grupo válido.");
 
-        var careers = await main.Careers.ToListAsync(cancellationToken);
+        var careers = await tutoring.Careers.AsNoTracking().Where(c => !c.IsDeleted).ToListAsync(cancellationToken);
         var outcome = await UpsertSingleTutorAsync(
             request.PeriodId, request.AssignmentId, email, fullName, careerName, request.Semester, group, shift,
             careers, actorEmail, actorIp, cancellationToken);
@@ -310,7 +301,7 @@ public sealed class TutorRosterService(
         if (string.IsNullOrEmpty(group) || group.Length > 16)
             return new(RosterOperationStatus.BadRequest, Message: "Ingresa un grupo válido.");
 
-        var careers = await main.Careers.ToListAsync(cancellationToken);
+        var careers = await tutoring.Careers.AsNoTracking().Where(c => !c.IsDeleted).ToListAsync(cancellationToken);
         var matchedCareer = MatchCareer(careers, careerName);
 
         var assignment = await tutoring.GroupAssignments
@@ -382,7 +373,7 @@ public sealed class TutorRosterService(
             if (firstWithMeta is null)
                 return new(RosterOperationStatus.BadRequest, Message: "Primero guarda los datos de tu grupo (carrera, semestre y grupo) antes de cargar la lista de alumnos.");
 
-            var careers = await main.Careers.ToListAsync(cancellationToken);
+            var careers = await tutoring.Careers.AsNoTracking().Where(c => !c.IsDeleted).ToListAsync(cancellationToken);
             var matchedCareer = MatchCareer(careers, firstWithMeta.CareerName ?? "");
             assignment = new TutoringGroupAssignment
             {
@@ -404,7 +395,7 @@ public sealed class TutorRosterService(
             // Si el archivo trae datos de grupo y la asignación tenía valores por defecto, los enriquece
             if (assignment.CareerName == "Sin especificar" && !string.IsNullOrEmpty(firstWithMeta.CareerName))
             {
-                var careers = await main.Careers.ToListAsync(cancellationToken);
+                var careers = await tutoring.Careers.AsNoTracking().Where(c => !c.IsDeleted).ToListAsync(cancellationToken);
                 var matchedCareer = MatchCareer(careers, firstWithMeta.CareerName);
                 assignment.CareerId = matchedCareer?.Id;
                 assignment.CareerName = matchedCareer?.Name ?? firstWithMeta.CareerName;
@@ -706,29 +697,7 @@ public sealed class TutorRosterService(
             .ToListAsync(cancellationToken))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        // 1. Buscar en tecnm_main.docentes por correo exacto
-        var byEmail = await main.Teachers
-            .Where(t => t.Email != null && t.Email.ToLower() == email)
-            .Select(t => t.Key)
-            .FirstOrDefaultAsync(cancellationToken);
-        if (!string.IsNullOrWhiteSpace(byEmail) && !usedKeys.Contains(byEmail))
-            return byEmail.Trim();
-
-        // 2. Buscar en tecnm_main.docentes por nombre normalizado
-        var targetName = NormalizeForMatch(fullName);
-        if (!string.IsNullOrEmpty(targetName))
-        {
-            var mainTeachers = await main.Teachers
-                .Select(t => new { t.Key, t.FirstName, t.LastNames })
-                .ToListAsync(cancellationToken);
-            var byName = mainTeachers.FirstOrDefault(t =>
-                NormalizeForMatch($"{t.FirstName} {t.LastNames}") == targetName
-                || NormalizeForMatch($"{t.LastNames} {t.FirstName}") == targetName);
-            if (byName is not null && !usedKeys.Contains(byName.Key))
-                return byName.Key.Trim();
-        }
-
-        // 3. Generar clave única interna T0001..T9999 (<= 5 chars)
+        // Generar clave única interna T0001..T9999 (<= 5 chars)
         for (var i = 1; i <= 9999; i++)
         {
             var candidate = $"T{i:0000}";
@@ -740,10 +709,11 @@ public sealed class TutorRosterService(
     }
 
     private Task<AcademicPeriod?> FindPeriodAsync(int periodId, CancellationToken cancellationToken) =>
-        main.AcademicPeriods.FirstOrDefaultAsync(p => p.Id == periodId, cancellationToken);
+        tutoring.AcademicPeriods.AsNoTracking().FirstOrDefaultAsync(p => !p.IsDeleted && p.Id == periodId, cancellationToken);
 
     private async Task<IReadOnlyList<TutorRosterCareerOption>> LoadCareersAsync(CancellationToken cancellationToken) =>
-        await main.Careers
+        await tutoring.Careers.AsNoTracking()
+            .Where(c => !c.IsDeleted && c.IsActive)
             .OrderBy(c => c.Name)
             .Select(c => new TutorRosterCareerOption(c.Id, c.Name))
             .ToArrayAsync(cancellationToken);

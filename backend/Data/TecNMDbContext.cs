@@ -21,6 +21,9 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
     public DbSet<TutoringSemesterReport> SemesterReports => Set<TutoringSemesterReport>();
     public DbSet<TutoringGroupAssignment> GroupAssignments => Set<TutoringGroupAssignment>();
     public DbSet<TutoringGroupStudent> GroupStudents => Set<TutoringGroupStudent>();
+    public DbSet<AcademicPeriod> AcademicPeriods => Set<AcademicPeriod>();
+    public DbSet<AcademicCareer> Careers => Set<AcademicCareer>();
+    public DbSet<AcademicSubject> Subjects => Set<AcademicSubject>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -229,5 +232,31 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
             .HasColumnName("created_at")
             .HasDefaultValueSql("CURRENT_TIMESTAMP")
             .IsRequired();
+
+        var period = modelBuilder.Entity<AcademicPeriod>();
+        period.ToTable("tutoring_academic_periods");
+        period.HasKey(item => item.Id);
+        period.Property(item => item.Id).HasColumnName("periodo_id").ValueGeneratedNever();
+        period.Property(item => item.Label).HasColumnName("periodo").HasMaxLength(40).IsRequired();
+        period.Property(item => item.ShortName).HasColumnName("nombre_corto").HasMaxLength(20).IsRequired();
+        period.Property(item => item.IsActive).HasColumnName("is_active");
+        period.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+
+        var career = modelBuilder.Entity<AcademicCareer>();
+        career.ToTable("tutoring_careers");
+        career.HasKey(item => item.Id);
+        career.Property(item => item.Id).HasColumnName("carrera_id").ValueGeneratedNever();
+        career.Property(item => item.Name).HasColumnName("carrera").HasMaxLength(90).IsRequired();
+        career.Property(item => item.ShortName).HasColumnName("nombre_corto").HasMaxLength(50);
+        career.Property(item => item.IsActive).HasColumnName("vigente");
+        career.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+
+        var subject = modelBuilder.Entity<AcademicSubject>();
+        subject.ToTable("tutoring_subjects");
+        subject.HasKey(item => item.Key);
+        subject.Property(item => item.Key).HasColumnName("clave_materia").HasMaxLength(32);
+        subject.Property(item => item.OfficialCode).HasColumnName("clave_oficial").HasMaxLength(32).IsRequired();
+        subject.Property(item => item.Name).HasColumnName("asignatura").HasMaxLength(120).IsRequired();
+        subject.Property(item => item.IsDeleted).HasColumnName("is_deleted");
     }
 }

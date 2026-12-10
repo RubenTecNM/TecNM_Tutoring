@@ -1,35 +1,37 @@
 # Especificación Técnica de Arquitectura de Base de Datos e Integración de Tutorías
 
-## 1. Visión General de la Arquitectura de Datos Dual (Bounded Context)
+## 1. Visión General de la Arquitectura Autónoma (Base de Datos Única)
 
-El **Sistema de Tutorías del TecNM Campus Monclova** opera bajo el patrón de diseño **Bounded Context** (Dominio Limitado Autónomo). Para garantizar el aislamiento de responsabilidades, alta disponibilidad y prevenir alteraciones no autorizadas en el sistema escolar central, la arquitectura utiliza una **Estrategia de Base de Datos Dual**:
+El **Sistema de Tutorías del TecNM Campus Monclova** opera de forma **100% autónoma** sobre una única base de datos PostgreSQL (`tecnm_tutoring`), con sus propios catálogos internos (periodos, carreras, asignaturas), padrón de grupos/alumnos (`tutoring_group_assignments`, `tutoring_group_students`), cuentas vinculadas a `TecNM_LoginControl` (`users`) y bitácora activa de auditoría (`tutoring_audit_log`).
 
 ```
-┌──────────────────────────────────────┐        ┌──────────────────────────────────────────┐
-│  BASE DE DATOS PRINCIPAL (HEREDADA)  │        │     BASE DE DATOS EXCLUSIVA TUTORÍAS     │
-│     (tecnm_main · Read-Only API)     │        │     (tecnm_tutoring · 11 Tablas)         │
-├──────────────────────────────────────┤        ├──────────────────────────────────────────┤
-│ - Alumnos, Docentes, Periodos        │        │ - tutoring_deliverables + photo_evidence │
-│ - Asignaturas, Carreras, Catálogos   │        │ - tutoring_delivery_schedules            │
-│ - Lectura Exclusiva (MainDbContext)  │        │ - tutoring_referrals                     │
-└──────────────────┬───────────────────┘        │ - tutoring_failure_reports + unit_track  │
-                   │                            │ - tutoring_semester_reports + matrix_tabs│
-                   │                            │ - tutoring_group_assignments             │
-                   │                            │ - users (temporal) + tutoring_audit_log  │
-                   │                            └────────────────────┬─────────────────────┘
-                   │                                                 │ Streaming WAL
-                   │           LLAVES LÓGICAS DE INTEGRACIÓN         ▼
-                   └───────────────────────┬──────────────┬────────────────────────┐
-                                           ▼              │ tecnm-db-replica (RO)  │
-                       ┌──────────────────────────────────┴────────────────────────┘
-                       │      Capa de Servicios .NET 10 (Lectura / Escritura)
-                       └───────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│     BASE DE DATOS AUTÓNOMA DE TUTORÍAS                   │
+│     (tecnm_tutoring · 15 Tablas + 27 Triggers)           │
+├──────────────────────────────────────────────────────────┤
+│ - Catálogos nativos: periods, careers, subjects          │
+│ - Padrón: tutoring_group_assignments + group_students    │
+│ - Cumplimiento: deliverables, photo_evidence, schedules  │
+│ - Canalizaciones: tutoring_referrals                     │
+│ - Métricas: failure_reports, unit_failure_tracking       │
+│ - Coordinación: semester_reports, coordinator_matrix_tabs│
+│ - Seguridad/Auditoría: users + tutoring_audit_log        │
+└───────────────────────────┬──────────────────────────────┘
+                            │ Streaming WAL (opcional)
+                            ▼
+                ┌───────────────────────┐
+                │ tecnm-db-replica (RO) │
+                └───────────┬───────────┘
+                            ▼
+    ┌───────────────────────────────────────────────┐
+    │  Capa de Servicios .NET 10 (TecNMDbContext)   │
+    └───────────────────────────────────────────────┘
 ```
 
 ### Principios Fundamentales
-1. **Desacoplamiento Estructural (Loose Coupling):** La BD de Tutorías no crea Foreign Keys (`CONSTRAINT FK`) físicas dirigidas a la BD Principal. En su lugar, almacena **Llaves Lógicas** (`docente_clave`, `matricula`, `periodo_id`, `clave_materia`, `carrera_id`, `file_id`).
-2. **Consultas a Nivel Aplicación (Application-Level Joins):** La API REST en .NET 10 mantiene cadenas de conexión separadas (`DefaultConnection`, `MainConnection` y `ReadReplicaConnection` opcional para lectura de reportes).
-3. **Auditoría Inmutable Estándar (10 Campos + Bitácora Activa):** Todas las tablas del dominio de tutorías implementan los 10 campos de auditoría/soft-delete, triggers `BEFORE UPDATE` (`updated_at`) y triggers `AFTER INSERT/UPDATE/DELETE` hacia `tutoring_audit_log`.
+1. **Autonomía Total:** Todas las entidades operativas y de catálogo viven dentro de `tecnm_tutoring` (sin dependencias de bases escolares externas).
+2. **Conexión Única (con Réplica Opcional):** La API REST en .NET 10 opera vía `DefaultConnection` (`TecNMDbContext`) y soporta opcionalmente `ReadReplicaConnection` para consultas de reportes.
+3. **Auditoría Inmutable Estándar (10 Campos + Bitácora Activa):** Todas las tablas del dominio de tutorías implementan los 10 campos de auditoría/soft-delete, 13 triggers `BEFORE UPDATE` (`updated_at`) y 14 triggers `AFTER INSERT/UPDATE/DELETE` hacia `tutoring_audit_log`.
 
 ---
 
@@ -226,14 +228,11 @@ deleted_ip   varchar(45) NULL
 
 ---
 
-## 6. Espejo de BD Principal (desarrollo) y vínculo usuario-docente
+## 6. Catálogos Nativos y Vínculo Usuario-Docente
 
-- Script: `docs/database/03_main_legacy.sql` → crea BD `tecnm_main` (separada de `tecnm_tutoring`).
-- Tablas (snake_case, espejo reducido de SET_MX): `periodos`, `departamentos`, `turnos`, `estatus`, `carreras`, `plan_estudios`, `especialidades`, `asignaturas`, `docentes`, `alumnos`.
-- FK solo **dentro** de `tecnm_main`. Nunca entre BDs.
-- Excluido por privacidad: contraseñas, CURP, RFC, NSS, fotos, datos médicos/socioeconómicos.
-- Solo lectura desde API (`MainDbContext`). Producción: conexión directa a la BD institucional real (sin datos demo).
-- `users.docente_clave varchar(5) NULL` (único) → llave lógica a `docentes.clave`. `NULL` = no docente. Claim JWT pendiente de definir en `specs/auth.spec.md` antes de codificar.
+- Migración `docs/database/24_standalone_tutoring_db.sql` (consolidada en `02_tutoring.sql`) crea `tutoring_academic_periods`, `tutoring_careers` y `tutoring_subjects` dentro de `tecnm_tutoring`.
+- Los tutores se gestionan mediante `users` (`docente_clave`, `name`, `email`, `role`, `is_active`) vinculados con `TecNM_LoginControl` (`external_id`).
+- Los alumnos por grupo se gestionan mediante `tutoring_group_students` (FK física hacia `tutoring_group_assignments`).
 
 ---
 

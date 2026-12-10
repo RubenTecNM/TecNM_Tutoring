@@ -7,7 +7,7 @@ using TecNM.Api.Data;
 
 namespace TecNM.Api.Modules.Compliance;
 
-public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutoring, DeliveryScheduleService schedule,
+public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleService schedule,
     TimeProvider clock, PhotoEvidenceService photoEvidence, TutorGroupAssignmentService groupAssignments)
 {
     private static readonly TimeZoneInfo CampusTimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Monterrey");
@@ -18,22 +18,22 @@ public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutorin
         if (!IsValid(query))
             return null;
 
-        var teachers = main.Teachers.Where(teacher => teacher.IsActive);
+        var teachers = tutoring.Users.AsNoTracking().Where(user => user.IsActive && user.DocenteClave != null);
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
             var term = query.Search.Trim().ToLowerInvariant();
-            teachers = teachers.Where(teacher => teacher.Key.ToLower().Contains(term)
-                || (teacher.FirstName + " " + teacher.LastNames).ToLower().Contains(term));
+            teachers = teachers.Where(user => user.DocenteClave!.ToLower().Contains(term)
+                || user.Name.ToLower().Contains(term));
         }
 
-        var keys = await teachers.Select(teacher => teacher.Key).ToArrayAsync(cancellationToken);
+        var keys = await teachers.Select(user => user.DocenteClave!).ToArrayAsync(cancellationToken);
         var total = keys.Length;
         if (total == 0)
             return new ComplianceSummaryPage([], query.Page, query.Limit, 0, new(0, 0, 0, 0, 0, 0, 0, 0));
 
-        var page = await teachers.OrderBy(teacher => teacher.Key)
+        var page = await teachers.OrderBy(user => user.DocenteClave)
             .Skip((int)Offset(query)).Take(query.Limit)
-            .Select(teacher => new { teacher.Key, Name = teacher.FirstName + " " + teacher.LastNames })
+            .Select(user => new { Key = user.DocenteClave!, user.Name })
             .ToListAsync(cancellationToken);
 
         var optionalTypes = DeliveryScheduleService.AlwaysOptionalFormatKeys.Select(ToReportType).OfType<string>().ToArray();
@@ -213,8 +213,8 @@ public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutorin
         if (existing is not null)
             return await ExistingAssignmentAsync(existing, request.ReportingMonth, cancellationToken);
 
-        if (!await main.Teachers.AnyAsync(teacher => teacher.Key == key && teacher.IsActive, cancellationToken)
-            || !await main.AcademicPeriods.AnyAsync(period => period.Id == request.PeriodoId, cancellationToken))
+        if (!await tutoring.Users.AsNoTracking().AnyAsync(user => user.DocenteClave == key && user.IsActive, cancellationToken)
+            || !await tutoring.AcademicPeriods.AsNoTracking().AnyAsync(period => !period.IsDeleted && period.Id == request.PeriodoId, cancellationToken))
             return new(DeliverableAssignmentOutcome.Invalid);
 
         var item = new TutoringDeliverable
@@ -296,14 +296,16 @@ public sealed class ComplianceService(MainDbContext main, TecNMDbContext tutorin
 
     private async Task<DeliverableFormTask> ToTaskAsync(TutoringDeliverable item, CancellationToken cancellationToken)
     {
-        var teacherName = await main.Teachers.Where(teacher => teacher.Key == item.TeacherKey)
-            .Select(teacher => teacher.FirstName + " " + teacher.LastNames)
+        var teacherName = await tutoring.Users.AsNoTracking()
+            .Where(user => user.DocenteClave == item.TeacherKey)
+            .Select(user => user.Name)
             .SingleOrDefaultAsync(cancellationToken);
         var prefilledData = new Dictionary<string, string>();
         if (teacherName is not null)
             prefilledData["docente_nombre"] = teacherName;
 
-        var period = await main.AcademicPeriods.Where(period => period.Id == item.PeriodId)
+        var period = await tutoring.AcademicPeriods.AsNoTracking()
+            .Where(period => !period.IsDeleted && period.Id == item.PeriodId)
             .Select(period => period.Label).SingleOrDefaultAsync(cancellationToken);
         if (period is not null)
             prefilledData["periodo"] = period;

@@ -5,7 +5,7 @@ using TecNM.Api.Data;
 
 namespace TecNM.Api.Modules.Referrals;
 
-public sealed class ReferralService(TecNMDbContext tutoring, MainDbContext main, ReferralDirectory directory)
+public sealed class ReferralService(TecNMDbContext tutoring, ReferralDirectory directory)
 {
     private const string Duplicate = "Ya existe una canalización activa para este alumno, área y periodo.";
     private const string Changed = "La canalización cambió. Actualiza el listado e intenta nuevamente.";
@@ -56,9 +56,9 @@ public sealed class ReferralService(TecNMDbContext tutoring, MainDbContext main,
         var error = await ValidateCaptureAsync(request, enrollment, cancellationToken);
         if (error is not null)
             return Invalid(error);
-        if (!await main.AcademicPeriods.AnyAsync(item => item.Id == request.PeriodoId.Value, cancellationToken))
+        if (!await tutoring.AcademicPeriods.AsNoTracking().AnyAsync(item => !item.IsDeleted && item.Id == request.PeriodoId.Value, cancellationToken))
             return Invalid("El periodo seleccionado no existe.");
-        if (!await main.Teachers.AnyAsync(item => item.Key == actor.TeacherKey && item.IsActive, cancellationToken))
+        if (!await tutoring.Users.AsNoTracking().AnyAsync(item => item.DocenteClave == actor.TeacherKey && item.IsActive, cancellationToken))
             return Invalid("La cuenta no está vinculada a un docente activo.");
 
         var referral = new TutoringReferral
@@ -175,8 +175,14 @@ public sealed class ReferralService(TecNMDbContext tutoring, MainDbContext main,
         if (request.DetectionSource == "Docente" && (detected is null || detected.Length > 160))
             return "Ingresa el nombre del docente que detectó el caso.";
 
-        return await main.Students.AnyAsync(student => student.EnrollmentNumber == enrollment && student.IsEnrolled,
-            cancellationToken) ? null : "No se encontró un alumno inscrito con esa matrícula.";
+        var hasRoster = await tutoring.GroupStudents.AsNoTracking().AnyAsync(student => !student.IsDeleted, cancellationToken);
+        if (!hasRoster)
+            return null;
+
+        return await tutoring.GroupStudents.AsNoTracking()
+            .AnyAsync(student => !student.IsDeleted && student.Matricula == enrollment, cancellationToken)
+            ? null
+            : "No se encontró un alumno registrado con esa matrícula en el padrón de grupos.";
     }
 
     private async Task<ReferralResult?> SaveAsync(CancellationToken cancellationToken)
@@ -212,10 +218,10 @@ public sealed class ReferralService(TecNMDbContext tutoring, MainDbContext main,
 
         var enrollments = records.Select(item => item.EnrollmentNumber).Distinct().ToArray();
         var tutors = records.Select(item => item.TutorKey).Distinct().ToArray();
-        var students = await directory.StudentProfiles(main.Students.Where(item => enrollments.Contains(item.EnrollmentNumber)))
-            .ToDictionaryAsync(item => item.Matricula, cancellationToken);
-        var teachers = await main.Teachers.Where(item => tutors.Contains(item.Key))
-            .Select(item => new { item.Key, Name = item.FirstName + " " + item.LastNames })
+        var students = await directory.FindStudentsByEnrollmentsAsync(enrollments, cancellationToken);
+        var teachers = await tutoring.Users.AsNoTracking()
+            .Where(item => item.DocenteClave != null && tutors.Contains(item.DocenteClave))
+            .Select(item => new { Key = item.DocenteClave!, item.Name })
             .ToDictionaryAsync(item => item.Key, item => item.Name, cancellationToken);
 
         return records.Select(item =>

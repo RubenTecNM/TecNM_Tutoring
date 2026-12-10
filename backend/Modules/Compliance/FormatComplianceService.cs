@@ -14,7 +14,7 @@ public sealed record FormatComplianceOverview(string FormatKey, string Title, in
 public sealed record FormatTutorEntry(string DocenteClave, string DocenteName, DeliverableListItem? Task,
     bool HasUpdates, IReadOnlyList<string> UpdatedTabKeys);
 
-public sealed class FormatComplianceService(MainDbContext main, TecNMDbContext tutoring, DeliveryScheduleService schedule)
+public sealed class FormatComplianceService(TecNMDbContext tutoring, DeliveryScheduleService schedule)
 {
     private sealed record TeacherRow(string Key, string Name);
     private sealed record FormatAssignment(DeliverableListItem Task, bool HasUpdates, IReadOnlyList<string> UpdatedTabKeys);
@@ -68,9 +68,10 @@ public sealed class FormatComplianceService(MainDbContext main, TecNMDbContext t
         if (formats.Length == 0)
             return null;
 
-        var teachers = await main.Teachers.Where(teacher => teacher.IsActive)
-            .OrderBy(teacher => teacher.LastNames).ThenBy(teacher => teacher.FirstName).ThenBy(teacher => teacher.Key)
-            .Select(teacher => new TeacherRow(teacher.Key, teacher.FirstName + " " + teacher.LastNames))
+        var teachers = await tutoring.Users.AsNoTracking()
+            .Where(user => user.IsActive && user.DocenteClave != null)
+            .OrderBy(user => user.Name).ThenBy(user => user.DocenteClave)
+            .Select(user => new TeacherRow(user.DocenteClave!, user.Name))
             .ToListAsync(cancellationToken);
         if (teachers.Count == 0)
             return new(formats, teachers, Array.Empty<FormatAssignment>().ToLookup(item => item.Task.FormatKey));

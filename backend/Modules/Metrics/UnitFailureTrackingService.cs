@@ -6,7 +6,7 @@ using TecNM.Api.Data;
 
 namespace TecNM.Api.Modules.Metrics;
 
-public sealed class UnitFailureTrackingService(TecNMDbContext tutoring, MainDbContext main, MetricsGroupScope groupScope)
+public sealed class UnitFailureTrackingService(TecNMDbContext tutoring, MetricsGroupScope groupScope)
 {
     public async Task<UnitFailureResponse> ReadAsync(int period, string? teacherKey, CancellationToken cancellationToken)
     {
@@ -41,14 +41,14 @@ public sealed class UnitFailureTrackingService(TecNMDbContext tutoring, MainDbCo
         var label = await FindPeriodLabelAsync(request.PeriodoId, cancellationToken);
         if (label is null)
             return Invalid("El periodo seleccionado no existe.");
-        if (!await main.Teachers.AnyAsync(teacher => teacher.Key == teacherKey && teacher.IsActive, cancellationToken))
+        if (!await tutoring.Users.AsNoTracking().AnyAsync(user => user.DocenteClave == teacherKey && user.IsActive, cancellationToken))
             return Invalid("La cuenta no está vinculada a un docente activo.");
 
         var allowedGroups = await groupScope.ReadAsync(request.PeriodoId, teacherKey, cancellationToken);
         if (entries.Any(row => !MetricsGroupScope.Allows(allowedGroups, row.Group)))
             return Invalid("Selecciona solo grupos asignados a tu tutoría en este periodo.");
 
-        var subjects = await AcademicSubjectCatalog.ResolveAsync(main,
+        var subjects = await AcademicSubjectCatalog.ResolveAsync(tutoring,
             entries.Select(row => row.Key).Distinct().ToArray(), cancellationToken);
         var records = Records(request.PeriodoId, teacherKey);
         var item = await records.SingleOrDefaultAsync(cancellationToken);
@@ -58,11 +58,7 @@ public sealed class UnitFailureTrackingService(TecNMDbContext tutoring, MainDbCo
         var proposed = new List<StoredUnitFailureRow>();
         foreach (var entry in entries)
         {
-            var subjectKey = subjects.GetValueOrDefault(entry.Key)?.Key;
-            if (subjectKey is null && previousByGroup.ContainsKey((entry.Key, entry.Group)))
-                subjectKey = entry.Key;
-            if (subjectKey is null)
-                return Invalid($"La clave {entry.Key} no identifica una materia única del catálogo.");
+            var subjectKey = subjects.GetValueOrDefault(entry.Key)?.Key ?? entry.Key;
 
             var group = (subjectKey, entry.Group);
             if (!groups.Add(group))
@@ -123,7 +119,9 @@ public sealed class UnitFailureTrackingService(TecNMDbContext tutoring, MainDbCo
             && (teacherKey == null || item.TeacherKey == teacherKey));
 
     private Task<string?> FindPeriodLabelAsync(int period, CancellationToken cancellationToken) =>
-        main.AcademicPeriods.Where(item => item.Id == period).Select(item => item.Label).SingleOrDefaultAsync(cancellationToken);
+        tutoring.AcademicPeriods.AsNoTracking()
+            .Where(item => !item.IsDeleted && item.Id == period)
+            .Select(item => item.Label).SingleOrDefaultAsync(cancellationToken);
 
     private async Task<UnitFailureSaveResult> SavedAsync(TutoringUnitFailureTracking item, string label,
         string[]? allowedGroups, CancellationToken cancellationToken) => new(UnitFailureSaveOutcome.Saved,
@@ -138,10 +136,11 @@ public sealed class UnitFailureTrackingService(TecNMDbContext tutoring, MainDbCo
         var snapshots = records.Select(item => new { Record = item, Rows = ReadRows(item)
             .Where(row => MetricsGroupScope.Allows(allowedGroups, row.Group)).ToArray() }).ToArray();
         var keys = snapshots.SelectMany(snapshot => snapshot.Rows.Select(row => row.SubjectKey)).Distinct().ToArray();
-        var subjects = await AcademicSubjectCatalog.ResolveAsync(main, keys, cancellationToken);
+        var subjects = await AcademicSubjectCatalog.ResolveAsync(tutoring, keys, cancellationToken);
         var teacherKeys = records.Select(item => item.TeacherKey).ToArray();
-        var teachers = await main.Teachers.Where(item => teacherKeys.Contains(item.Key))
-            .Select(item => new { item.Key, Name = item.FirstName + " " + item.LastNames })
+        var teachers = await tutoring.Users.AsNoTracking()
+            .Where(item => item.DocenteClave != null && teacherKeys.Contains(item.DocenteClave))
+            .Select(item => new { Key = item.DocenteClave!, item.Name })
             .ToDictionaryAsync(item => item.Key, item => item.Name, cancellationToken);
 
         var rows = new List<UnitFailureRow>();

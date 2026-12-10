@@ -6,4 +6,5 @@ public sealed class AcademicCareer
     public required string Name { get; init; }
     public string? ShortName { get; init; }
     public bool IsActive { get; init; }
+    public bool IsDeleted { get; init; }
 }

@@ -150,25 +150,7 @@ POSTGRES_USER_VAL="$(prompt_val "Usuario PostgreSQL" "$PG_USER_DEF")"
 POSTGRES_PASSWORD_VAL="$(prompt_secret "Contraseña PostgreSQL ($POSTGRES_USER_VAL)" "${POSTGRES_PASSWORD:-}" "$(gen_password_hex)")"
 POSTGRES_SSL_MODE_VAL="$(prompt_val "Modo SSL PostgreSQL (Disable|Prefer|Require)" "$PG_SSL_DEF")"
 
-# 2. BD institucional de lectura (tecnm_main)
-MAIN_HOST_DEF="${MAIN_DB_HOST:-$POSTGRES_HOST_VAL}"
-MAIN_PORT_DEF="${MAIN_DB_PORT:-$POSTGRES_PORT_VAL}"
-MAIN_DB_DEF="${MAIN_DB:-tecnm_main}"
-MAIN_USER_DEF="${MAIN_DB_USER:-$POSTGRES_USER_VAL}"
-MAIN_SSL_DEF="${MAIN_DB_SSL_MODE:-$POSTGRES_SSL_MODE_VAL}"
-MAIN_PASS_CURRENT="${MAIN_DB_PASSWORD:-}"
-if is_placeholder "$MAIN_PASS_CURRENT"; then
-  MAIN_PASS_CURRENT="$POSTGRES_PASSWORD_VAL"
-fi
-
-MAIN_DB_HOST_VAL="$(prompt_val "Host BD Escolar (tecnm_main)" "$MAIN_HOST_DEF")"
-MAIN_DB_PORT_VAL="$(prompt_val "Puerto BD Escolar" "$MAIN_PORT_DEF")"
-MAIN_DB_VAL="$(prompt_val "Nombre BD Escolar" "$MAIN_DB_DEF")"
-MAIN_DB_USER_VAL="$(prompt_val "Usuario BD Escolar (solo lectura)" "$MAIN_USER_DEF")"
-MAIN_DB_PASSWORD_VAL="$(prompt_secret "Contraseña BD Escolar" "$MAIN_PASS_CURRENT" "$POSTGRES_PASSWORD_VAL")"
-MAIN_DB_SSL_MODE_VAL="$MAIN_SSL_DEF"
-
-# 3. Puertos y JWT
+# 2. Puertos y JWT
 BACKEND_PORT_VAL="$(prompt_val "Puerto Backend (.NET)" "${BACKEND_PORT:-6090}")"
 FRONTEND_PORT_VAL="$(prompt_val "Puerto Frontend (Nginx)" "${FRONTEND_PORT:-6100}")"
 DB_PORT_VAL="${DB_PORT:-5439}"
@@ -245,16 +227,6 @@ POSTGRES_USER=$POSTGRES_USER_VAL
 POSTGRES_PASSWORD=$POSTGRES_PASSWORD_VAL
 POSTGRES_SSL_MODE=$POSTGRES_SSL_MODE_VAL
 POSTGRES_MAINTENANCE_DB=$PG_MAINT_DEF
-
-# ==========================================
-# BD Institucional de Lectura (tecnm_main)
-# ==========================================
-MAIN_DB_HOST=$MAIN_DB_HOST_VAL
-MAIN_DB_PORT=$MAIN_DB_PORT_VAL
-MAIN_DB=$MAIN_DB_VAL
-MAIN_DB_USER=$MAIN_DB_USER_VAL
-MAIN_DB_PASSWORD=$MAIN_DB_PASSWORD_VAL
-MAIN_DB_SSL_MODE=$MAIN_DB_SSL_MODE_VAL
 
 # Réplica de lectura opcional (vacío si instancia única)
 DB_READONLY_CONNECTION_STRING=${DB_READONLY_CONNECTION_STRING:-}

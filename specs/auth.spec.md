@@ -53,7 +53,7 @@ Respuesta `401` de login usa mensaje genérico. No confirma si cuenta existe, es
 - Firma: HMAC-SHA256.
 - Claims requeridos: `sub`, `username`, `email`, `name`, `role`, `exp`, `iss`, `aud`.
 - Claim opcional: `docente_clave` (string, ≤5). Solo se emite si `users.docente_clave` no es `NULL`; si es `NULL`, el claim se omite.
-- `docente_clave` es llave lógica a `tecnm_main.docentes.clave`. Backend no valida su existencia al login; los services que lo usan resuelven el docente en `MainDbContext`.
+- `docente_clave` identifica internamente al tutor dentro de `tecnm_tutoring` (`users.docente_clave`), vinculándolo con sus asignaciones de grupo, entregables, canalizaciones y métricas.
 - `docente_clave` no forma parte de `UserResponse`. Frontend no lo recibe ni lo infiere.
 - Service que exige docente y no encuentra el claim: `403`, nunca datos vacíos ambiguos.
 - `sub` contiene `UserResponse.id`.

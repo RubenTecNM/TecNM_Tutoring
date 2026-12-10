@@ -27,7 +27,7 @@ public enum TutorGroupDeleteOutcome { Deleted, NotFound }
 public sealed record TutorGroupSaveResult(
     TutorGroupSaveOutcome Outcome, TutorGroupAssignmentResponse? Assignment = null, string? Message = null);
 
-public sealed class TutorGroupAssignmentService(MainDbContext main, TecNMDbContext tutoring)
+public sealed class TutorGroupAssignmentService(TecNMDbContext tutoring)
 {
     internal const string GroupConflictMessage = "El tutor ya tiene otro grupo asignado en este periodo. Revisa la asignación en el padrón.";
 
@@ -49,12 +49,13 @@ public sealed class TutorGroupAssignmentService(MainDbContext main, TecNMDbConte
         var keys = items.Select(item => item.TeacherKey).Distinct().ToArray();
         var teachers = keys.Length == 0
             ? []
-            : await main.Teachers.Where(teacher => keys.Contains(teacher.Key))
-                .Select(teacher => new { teacher.Key, Name = teacher.FirstName + " " + teacher.LastNames })
-                .ToDictionaryAsync(teacher => teacher.Key, teacher => teacher.Name, cancellationToken);
+            : await tutoring.Users.AsNoTracking()
+                .Where(user => user.DocenteClave != null && keys.Contains(user.DocenteClave))
+                .Select(user => new { Key = user.DocenteClave!, user.Name })
+                .ToDictionaryAsync(user => user.Key, user => user.Name, cancellationToken);
 
         var careers = includeCatalog
-            ? await main.Careers.Where(career => career.IsActive)
+            ? await tutoring.Careers.AsNoTracking().Where(career => !career.IsDeleted && career.IsActive)
                 .OrderBy(career => career.Name)
                 .Select(career => new CareerOptionResponse(career.Id, career.Name, career.ShortName))
                 .ToListAsync(cancellationToken)
@@ -78,15 +79,15 @@ public sealed class TutorGroupAssignmentService(MainDbContext main, TecNMDbConte
                 Message: "Revisa el periodo, la clave docente, el semestre (1–12), el grupo y el turno.");
         }
 
-        if (!await main.AcademicPeriods.AnyAsync(period => period.Id == request.PeriodoId, cancellationToken))
+        if (!await tutoring.AcademicPeriods.AsNoTracking().AnyAsync(period => !period.IsDeleted && period.Id == request.PeriodoId, cancellationToken))
             return new(TutorGroupSaveOutcome.Invalid, Message: "El periodo seleccionado no existe.");
 
-        var teacher = await main.Teachers
-            .Where(item => item.Key == teacherKey && item.IsActive)
-            .Select(item => new { item.Key, Name = item.FirstName + " " + item.LastNames })
+        var teacher = await tutoring.Users.AsNoTracking()
+            .Where(item => item.DocenteClave == teacherKey && item.IsActive)
+            .Select(item => new { Key = item.DocenteClave!, item.Name })
             .SingleOrDefaultAsync(cancellationToken);
         if (teacher is null)
-            return new(TutorGroupSaveOutcome.Invalid, Message: "Selecciona un docente activo del catálogo institucional.");
+            return new(TutorGroupSaveOutcome.Invalid, Message: "Selecciona un docente activo registrado en el sistema.");
 
         var (careerId, careerName) = await ResolveCareerAsync(request.CarreraId, request.CareerName, cancellationToken);
         if (careerName is null)
@@ -211,12 +212,11 @@ public sealed class TutorGroupAssignmentService(MainDbContext main, TecNMDbConte
             .Select(s => new { s.ListNumber, s.Matricula, s.FullName, s.Sex })
             .ToListAsync(cancellationToken);
 
-        IReadOnlyList<GroupStudentItem> roster;
+        IReadOnlyList<GroupStudentItem> roster = uploadedStudents
+            .Select(s => new GroupStudentItem(s.ListNumber, s.Matricula, s.FullName))
+            .ToArray();
         if (uploadedStudents.Count > 0)
         {
-            roster = uploadedStudents
-                .Select(s => new GroupStudentItem(s.ListNumber, s.Matricula, s.FullName))
-                .ToArray();
             var men = uploadedStudents.Count(s => string.Equals(s.Sex, "H", StringComparison.OrdinalIgnoreCase));
             var women = uploadedStudents.Count(s => string.Equals(s.Sex, "M", StringComparison.OrdinalIgnoreCase));
             if (men > 0 || women > 0)
@@ -225,60 +225,10 @@ public sealed class TutorGroupAssignmentService(MainDbContext main, TecNMDbConte
                 prefilledData["mujeres"] = women.ToString(CultureInfo.InvariantCulture);
             }
         }
-        else
-        {
-            roster = await ResolveGroupStudentsAsync(assignment, cancellationToken);
-        }
 
         if (roster.Count > 0)
             prefilledData["total_alumnos"] = roster.Count.ToString(CultureInfo.InvariantCulture);
         return roster;
-    }
-
-    private async Task<IReadOnlyList<GroupStudentItem>> ResolveGroupStudentsAsync(TutoringGroupAssignment group,
-        CancellationToken cancellationToken)
-    {
-        var careerId = group.CareerId;
-        if (careerId is null)
-        {
-            var careers = await main.Careers.ToListAsync(cancellationToken);
-            careerId = MatchCareer(careers, group.CareerName)?.Id;
-        }
-        if (careerId is null)
-            return [];
-
-        var candidates = await main.Students
-            .Where(student => (student.IsEnrolled || student.StatusId == "ACT")
-                && student.CareerId == careerId.Value
-                && student.Semester == group.Semester)
-            .OrderBy(student => student.LastNames)
-            .ThenBy(student => student.FirstName)
-            .ThenBy(student => student.EnrollmentNumber)
-            .Select(student => new
-            {
-                student.EnrollmentNumber,
-                student.FirstName,
-                student.LastNames,
-                student.Section
-            })
-            .ToListAsync(cancellationToken);
-        var section = ExtractSection(group.Group);
-        if (section.Length == 0)
-            return [];
-
-        return candidates
-            .Where(student => string.Equals(student.Section?.Trim(), section, StringComparison.OrdinalIgnoreCase))
-            .Select((student, index) => new GroupStudentItem(
-                index + 1,
-                student.EnrollmentNumber,
-                $"{student.FirstName} {student.LastNames}".Trim()))
-            .ToArray();
-    }
-
-    private static string ExtractSection(string groupName)
-    {
-        var letters = new string(groupName.Trim().Reverse().TakeWhile(char.IsLetter).Reverse().ToArray());
-        return letters.ToUpperInvariant();
     }
 
     public async Task<bool> SyncFromMatrixPayloadAsync(int periodId, JsonElement payload, string email, string ip,
@@ -288,8 +238,9 @@ public sealed class TutorGroupAssignmentService(MainDbContext main, TecNMDbConte
             || !payload.TryGetProperty("rows", out var rows) || rows.ValueKind != JsonValueKind.Array)
             return true;
 
-        var teachers = await main.Teachers.Where(teacher => teacher.IsActive)
-            .Select(teacher => new { teacher.Key, FullName = teacher.FirstName + " " + teacher.LastNames })
+        var teachers = await tutoring.Users.AsNoTracking()
+            .Where(user => user.IsActive && user.DocenteClave != null)
+            .Select(user => new { Key = user.DocenteClave!, FullName = user.Name })
             .ToListAsync(cancellationToken);
         if (teachers.Count == 0)
             return true;
@@ -299,7 +250,8 @@ public sealed class TutorGroupAssignmentService(MainDbContext main, TecNMDbConte
             .Where(group => group.Key.Length > 0 && group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.Single().Key);
 
-        var careers = await main.Careers.ToListAsync(cancellationToken);
+        var careers = await tutoring.Careers.AsNoTracking()
+            .Where(career => !career.IsDeleted).ToListAsync(cancellationToken);
         var existing = await tutoring.GroupAssignments
             .Where(item => !item.IsDeleted && item.PeriodId == periodId)
             .ToListAsync(cancellationToken);
@@ -396,7 +348,8 @@ public sealed class TutorGroupAssignmentService(MainDbContext main, TecNMDbConte
     {
         if (careerId is > 0)
         {
-            var career = await main.Careers.SingleOrDefaultAsync(item => item.Id == careerId.Value, cancellationToken);
+            var career = await tutoring.Careers.AsNoTracking()
+                .SingleOrDefaultAsync(item => !item.IsDeleted && item.Id == careerId.Value, cancellationToken);
             return career is null ? (null, null) : (career.Id, career.Name);
         }
 
@@ -404,7 +357,8 @@ public sealed class TutorGroupAssignmentService(MainDbContext main, TecNMDbConte
         if (string.IsNullOrWhiteSpace(trimmed) || trimmed.Length > 90)
             return (null, null);
 
-        var careers = await main.Careers.ToListAsync(cancellationToken);
+        var careers = await tutoring.Careers.AsNoTracking()
+            .Where(item => !item.IsDeleted).ToListAsync(cancellationToken);
         var matched = MatchCareer(careers, trimmed);
         return matched is not null ? (matched.Id, matched.Name) : (null, trimmed);
     }

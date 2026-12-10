@@ -18,7 +18,7 @@
 
 | Severidad | Escenario | Estrategia de respuesta |
 | :--- | :--- | :--- |
-| **SEV-1 (Crítico)** | Pérdida total del contenedor/volumen `tecnm_postgres_data` o fallo de disco del host. | Reconstruir contenedor + restaurar último respaldo completo (`tecnm_tutoring` y `tecnm_main`) o base física + WAL. |
+| **SEV-1 (Crítico)** | Pérdida total del contenedor/volumen `tecnm_postgres_data` o fallo de disco del host. | Reconstruir contenedor + restaurar último respaldo completo (`tecnm_tutoring`) o base física + WAL. |
 | **SEV-2 (Alto)** | Corrupción lógica o borrado/modificación masiva errónea en una o más tablas. | Aislar acceso (`docker-compose stop backend`), inspeccionar `tutoring_audit_log`, restaurar en BD temporal y reinyectar filas afectadas o hacer switch completo. |
 | **SEV-3 (Medio)** | Fallo de migración o inconsistencia puntual en un registro. | Consultar `old_data` / `changed_fields` en `tutoring_audit_log` y revertir transaccionalmente. |
 
@@ -59,10 +59,9 @@
    docker-compose up -d db
    ```
 2. Esperar estado `healthy` en `tecnm-db` (`docker-compose ps`).
-3. Restaurar último respaldo completo verificado de `tecnm_tutoring` y `tecnm_main`:
+3. Restaurar último respaldo completo verificado de `tecnm_tutoring`:
    ```powershell
    .\docs\database\scripts\restore_backup.ps1 -DumpFile .\backups\full\tecnm_tutoring_YYYYMMDD_HHMMSS.dump -TargetDb tecnm_tutoring -Confirm
-   .\docs\database\scripts\restore_backup.ps1 -DumpFile .\backups\full\tecnm_main_YYYYMMDD_HHMMSS.dump -TargetDb tecnm_main -Confirm
    ```
 4. Levantar `backend` y `frontend`: `docker-compose up -d backend frontend`.
 5. Validar `GET http://localhost:6100/api/health` (`HTTP 200`), login y conteos en `tecnm_tutoring`.

@@ -7,11 +7,13 @@ namespace TecNM.Api.Modules.AcademicPeriods;
 
 public sealed record AcademicPeriodItem(int Id, string Label, IReadOnlyList<DateOnly> ReportMonths);
 
-public sealed class AcademicPeriodService(MainDbContext main)
+public sealed class AcademicPeriodService(TecNMDbContext tutoring)
 {
     public async Task<IReadOnlyList<AcademicPeriodItem>> ListAsync(CancellationToken cancellationToken)
     {
-        var periods = await main.AcademicPeriods.Where(period => period.Id > 0).ToListAsync(cancellationToken);
+        var periods = await tutoring.AcademicPeriods.AsNoTracking()
+            .Where(period => !period.IsDeleted && period.IsActive && period.Id > 0)
+            .ToListAsync(cancellationToken);
         return periods.Select(period => new AcademicPeriodItem(period.Id, period.Label, GetReportMonths(period.Id, period.Label)))
             .OrderByDescending(period => period.ReportMonths.FirstOrDefault())
             .ThenByDescending(period => period.Id)

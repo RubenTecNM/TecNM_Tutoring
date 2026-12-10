@@ -7,9 +7,8 @@
 
 ## 1. Arquitectura en Servidor Debian
 
-- **PostgreSQL nativo en host Debian** (versión recomendada **18**, mínima **16+**):
-  - `tecnm_tutoring` (**Read/Write**): base de datos exclusiva del Sistema de Tutorías (11 tablas de dominio + `schema_migrations`).
-  - `tecnm_main` (**Read-Only**): base de datos escolar institucional existente. **Nunca** es creada ni modificada por estos scripts.
+- **PostgreSQL nativo en host Debian** (versión recomendada **19**, mínima **16+**):
+  - `tecnm_tutoring` (**Read/Write**, 100% autónoma): base de datos exclusiva del Sistema de Tutorías (15 tablas de dominio + `schema_migrations`, sin dependencias externas).
 - **Contenedores Docker (`docker-compose.yml`)**:
   - `backend` (.NET 10) y `frontend` (Vue 3 / Nginx) se conectan al PostgreSQL del host vía `host.docker.internal:host-gateway`.
 
@@ -43,7 +42,6 @@ Variables mínimas obligatorias en `.env` (sin placeholders `CHANGE_ME`/`REPLACE
 | `POSTGRES_USER` | `tecnm_app` | Rol de aplicación en PostgreSQL |
 | `POSTGRES_PASSWORD` | `<contraseña-segura>` | Contraseña del rol `tecnm_app` |
 | `POSTGRES_SSL_MODE` | `prefer` | `disable`, `prefer`, `require` o `verify-full` |
-| `MAIN_DB_NAME` | `tecnm_main` | Base escolar institucional (solo lectura) |
 | `JWT_SECRET_KEY` | `<mínimo 32 bytes UTF-8>` | Clave HMAC-SHA256 para cookies `HttpOnly` |
 | `FRONTEND_PORT` | `6100` | Puerto expuesto en el servidor |
 
@@ -51,7 +49,7 @@ Variables mínimas obligatorias en `.env` (sin placeholders `CHANGE_ME`/`REPLACE
 
 ## 3. Preparación Inicial por el DBA (Una Sola Vez)
 
-El script `init-host-db.sh` soporta dos escenarios y **nunca** modifica `postgresql.conf`, `pg_hba.conf`, reglas de firewall ni la BD `tecnm_main`.
+El script `init-host-db.sh` soporta dos escenarios y **nunca** modifica `postgresql.conf`, `pg_hba.conf`, reglas de firewall ni otras bases de datos del servidor.
 
 ### Escenario A — Mínimo privilegio (Recomendado en producción)
 
@@ -72,20 +70,9 @@ GRANT USAGE, CREATE ON SCHEMA public TO tecnm_app;
 
 Si el rol `tecnm_app` ya existe con atributo `CREATEDB`, `init-host-db.sh` detecta que `tecnm_tutoring` no existe y la crea automáticamente en `UTF8`.
 
-### Permiso de lectura en `tecnm_main`
-
-Para que el backend resuelva catálogos institucionales (docentes, alumnos, periodos, materias):
-
-```sql
-\c tecnm_main
-GRANT CONNECT ON DATABASE tecnm_main TO tecnm_app;
-GRANT USAGE ON SCHEMA public TO tecnm_app;
-GRANT SELECT ON ALL TABLES IN SCHEMA public TO tecnm_app;
-```
-
 ### Acceso desde contenedores Docker (si aplica)
 
-Asegurar con el DBA que PostgreSQL en Debian escuche en la interfaz de red de Docker (`listen_addresses`) y que `pg_hba.conf` permita autenticación `scram-sha-256` desde la subred de Docker para `tecnm_app` sobre `tecnm_tutoring` y `tecnm_main`.
+Asegurar con el DBA que PostgreSQL en Debian escuche en la interfaz de red de Docker (`listen_addresses`) y que `pg_hba.conf` permita autenticación `scram-sha-256` desde la subred de Docker para `tecnm_app` sobre `tecnm_tutoring`.
 
 ---
 

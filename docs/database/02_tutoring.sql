@@ -1,8 +1,9 @@
 -- =============================================================================
--- BASE DE DATOS INDEPENDIENTE: TUTORÍAS TecNM
--- Motor: PostgreSQL 16+
--- Propósito: Almacenar datos exclusivos de Tutorías (Cumplimiento, Canalizaciones
---            y Métricas), enlazando llaves lógicas con la BD Principal.
+-- BASE DE DATOS AUTÓNOMA: TUTORÍAS TecNM (`tecnm_tutoring`)
+-- Motor: PostgreSQL 19 (compatible 16+)
+-- Propósito: Almacenar el dominio completo de Tutorías (Cumplimiento,
+--            Canalizaciones, Métricas, Padrón y Catálogos propios) de forma
+--            100% independiente.
 -- =============================================================================
 
 BEGIN;
@@ -428,6 +429,99 @@ CREATE TRIGGER trg_tutoring_group_students_updated_at
     EXECUTE FUNCTION update_updated_at_column();
 
 -- =============================================================================
+-- CATÁLOGOS NATIVOS (Base de Datos Autónoma — Migración 24)
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS tutoring_academic_periods (
+    periodo_id      integer      PRIMARY KEY CHECK (periodo_id > 0),
+    periodo         varchar(40)  NOT NULL,
+    nombre_corto    varchar(20)  NOT NULL,
+    is_active       boolean      NOT NULL DEFAULT true,
+    created_at      timestamptz  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_by      varchar(254) NOT NULL,
+    created_ip      varchar(45)  NOT NULL,
+    updated_at      timestamptz  NULL,
+    updated_by      varchar(254) NULL,
+    updated_ip      varchar(45)  NULL,
+    is_deleted      boolean      NOT NULL DEFAULT false,
+    deleted_at      timestamptz  NULL,
+    deleted_by      varchar(254) NULL,
+    deleted_ip      varchar(45)  NULL
+);
+
+DROP TRIGGER IF EXISTS trg_tutoring_academic_periods_updated_at ON tutoring_academic_periods;
+CREATE TRIGGER trg_tutoring_academic_periods_updated_at
+    BEFORE UPDATE ON tutoring_academic_periods
+    FOR EACH ROW
+    EXECUTE FUNCTION update_updated_at_column();
+
+CREATE TABLE IF NOT EXISTS tutoring_careers (
+    carrera_id      integer      PRIMARY KEY CHECK (carrera_id > 0),
+    carrera         varchar(90)  NOT NULL,
+    nombre_corto    varchar(50)  NOT NULL,
+    vigente         boolean      NOT NULL DEFAULT true,
+    created_at      timestamptz  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_by      varchar(254) NOT NULL,
+    created_ip      varchar(45)  NOT NULL,
+    updated_at      timestamptz  NULL,
+    updated_by      varchar(254) NULL,
+    updated_ip      varchar(45)  NULL,
+    is_deleted      boolean      NOT NULL DEFAULT false,
+    deleted_at      timestamptz  NULL,
+    deleted_by      varchar(254) NULL,
+    deleted_ip      varchar(45)  NULL
+);
+
+DROP TRIGGER IF EXISTS trg_tutoring_careers_updated_at ON tutoring_careers;
+CREATE TRIGGER trg_tutoring_careers_updated_at
+    BEFORE UPDATE ON tutoring_careers
+    FOR EACH ROW
+    EXECUTE FUNCTION update_updated_at_column();
+
+CREATE TABLE IF NOT EXISTS tutoring_subjects (
+    clave_materia   varchar(32)  PRIMARY KEY,
+    clave_oficial   varchar(32)  NOT NULL,
+    asignatura      varchar(120) NOT NULL,
+    created_at      timestamptz  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_by      varchar(254) NOT NULL,
+    created_ip      varchar(45)  NOT NULL,
+    updated_at      timestamptz  NULL,
+    updated_by      varchar(254) NULL,
+    updated_ip      varchar(45)  NULL,
+    is_deleted      boolean      NOT NULL DEFAULT false,
+    deleted_at      timestamptz  NULL,
+    deleted_by      varchar(254) NULL,
+    deleted_ip      varchar(45)  NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tutoring_subjects_official_code
+    ON tutoring_subjects (clave_oficial)
+    WHERE is_deleted = false;
+
+DROP TRIGGER IF EXISTS trg_tutoring_subjects_updated_at ON tutoring_subjects;
+CREATE TRIGGER trg_tutoring_subjects_updated_at
+    BEFORE UPDATE ON tutoring_subjects
+    FOR EACH ROW
+    EXECUTE FUNCTION update_updated_at_column();
+
+INSERT INTO tutoring_academic_periods (periodo_id, periodo, nombre_corto, is_active, created_by, created_ip)
+VALUES
+    (1, 'Ene-Jun 2026', 'EJ26', true, 'system@tecnm.local', '127.0.0.1'),
+    (2, 'Ago-Dic 2026', 'AD26', true, 'system@tecnm.local', '127.0.0.1')
+ON CONFLICT (periodo_id) DO NOTHING;
+
+INSERT INTO tutoring_careers (carrera_id, carrera, nombre_corto, vigente, created_by, created_ip)
+VALUES
+    (1, 'Ingeniería en Sistemas Computacionales', 'ISC', true, 'system@tecnm.local', '127.0.0.1'),
+    (2, 'Ingeniería Industrial', 'II', true, 'system@tecnm.local', '127.0.0.1'),
+    (3, 'Ingeniería Mecánica', 'IM', true, 'system@tecnm.local', '127.0.0.1'),
+    (4, 'Ingeniería Electrónica', 'IE', true, 'system@tecnm.local', '127.0.0.1'),
+    (5, 'Ingeniería en Gestión Empresarial', 'IGE', true, 'system@tecnm.local', '127.0.0.1'),
+    (6, 'Ingeniería en Energías Renovables', 'IER', true, 'system@tecnm.local', '127.0.0.1'),
+    (7, 'Ingeniería Informática', 'IINF', true, 'system@tecnm.local', '127.0.0.1'),
+    (8, 'Ingeniería Mecatrónica', 'IMCT', true, 'system@tecnm.local', '127.0.0.1')
+ON CONFLICT (carrera_id) DO NOTHING;
+
+-- =============================================================================
 -- Bitácora Activa de Auditoría (Migración 21 — IFF-1026)
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS tutoring_audit_log (
@@ -514,6 +608,8 @@ BEGIN
             ELSE NULL
         END,
         v_ref->>'periodo_id',
+        v_ref->>'carrera_id',
+        v_ref->>'clave_materia',
         'unknown'
     );
 
@@ -557,6 +653,9 @@ DECLARE
         'tutoring_coordinator_matrix_tabs',
         'tutoring_group_assignments',
         'tutoring_group_students',
+        'tutoring_academic_periods',
+        'tutoring_careers',
+        'tutoring_subjects',
         'users'
     ];
 BEGIN

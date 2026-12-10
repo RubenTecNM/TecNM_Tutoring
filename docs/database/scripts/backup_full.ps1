@@ -1,6 +1,6 @@
-<#
+﻿<#
 .SYNOPSIS
-  Respaldo lógico completo (pg_dump -Fc) de tecnm_tutoring y tecnm_main con verificación y rotación.
+  Respaldo lógico completo (pg_dump -Fc) de tecnm_tutoring con verificación y rotación.
 #>
 param(
   [string]$EnvFile,
@@ -24,13 +24,12 @@ if (Test-Path $EnvFile) {
 $DbContainer = if ($env:DB_CONTAINER) { $env:DB_CONTAINER } elseif ($envMap['DB_CONTAINER']) { $envMap['DB_CONTAINER'] } else { 'tecnm-db' }
 $PgUser      = if ($env:POSTGRES_USER) { $env:POSTGRES_USER } elseif ($envMap['POSTGRES_USER']) { $envMap['POSTGRES_USER'] } else { 'tecnm_app' }
 $TutoringDb  = if ($env:POSTGRES_DB) { $env:POSTGRES_DB } elseif ($envMap['POSTGRES_DB']) { $envMap['POSTGRES_DB'] } else { 'tecnm_tutoring' }
-$MainDb      = if ($env:MAIN_DB) { $env:MAIN_DB } elseif ($envMap['MAIN_DB']) { $envMap['MAIN_DB'] } else { 'tecnm_main' }
 if (-not $BackupDir) { $BackupDir = Join-Path $RepoRoot 'backups\full' }
 
 New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
 $Timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 
-foreach ($dbName in @($TutoringDb, $MainDb)) {
+foreach ($dbName in @($TutoringDb)) {
   $outFile = Join-Path $BackupDir "${dbName}_${Timestamp}.dump"
   $tmpInContainer = "/tmp/${dbName}_${Timestamp}.dump"
 

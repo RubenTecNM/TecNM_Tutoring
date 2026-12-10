@@ -1,21 +1,20 @@
-# Diagrama Entidad-Relación — Base de Datos de Tutorías (`tecnm_tutoring`)
+# Diagrama Entidad-Relación — Base de Datos Autónoma de Tutorías (`tecnm_tutoring`)
 
-> Esquema real vigente en PostgreSQL 19 (`02_tutoring.sql` + `21_audit_log_triggers.sql` + `22_external_identity_users.sql`).
-> **11 tablas de dominio** en `tecnm_tutoring` (9 operativas de tutoría + `users` + `tutoring_audit_log`) + `schema_migrations` (control de despliegues en servidor). Sin relaciones físicas con `tecnm_main`.
+> Esquema real vigente en PostgreSQL 19 (`02_tutoring.sql` + `21_audit_log_triggers.sql` + `22_external_identity_users.sql` + `23_tutor_group_students.sql` + `24_standalone_tutoring_db.sql`).
+> **15 tablas de dominio** en `tecnm_tutoring` (10 operativas de tutoría + 3 catálogos nativos + `users` + `tutoring_audit_log`) + `schema_migrations` (control de despliegues en servidor). **100% independiente**, sin dependencias de bases de datos externas.
 
 ---
 
-## 1. Arquitectura Dual, Conexiones y Réplica
+## 1. Arquitectura Autónoma, Conexiones y Réplica
 
 ```mermaid
 flowchart LR
     LC[TecNM_LoginControl] -->|Identidad externa / SSO| API[Backend .NET 10 Web API]
     API -->|DefaultConnection · TecNMDbContext R/W| MASTER[(tecnm_tutoring · PostgreSQL 19 Maestro)]
-    API -->|MainConnection · MainDbContext Read-Only| MAIN[(tecnm_main · Catálogos Escolares)]
     API -.->|ReadReplicaConnection · Opcional Reportes| REPLICA[(tecnm-db-replica · Hot Standby RO)]
     MASTER -->|Streaming WAL + summarize_wal=on| REPLICA
-    MASTER -->|9 triggers BEFORE UPDATE| TS[update_updated_at_column]
-    MASTER -->|10 triggers AFTER I/U/D| AUDIT[(tutoring_audit_log)]
+    MASTER -->|13 triggers BEFORE UPDATE| TS[update_updated_at_column]
+    MASTER -->|14 triggers AFTER I/U/D| AUDIT[(tutoring_audit_log)]
 ```
 
 ---
@@ -25,7 +24,33 @@ flowchart LR
 ```mermaid
 erDiagram
     %% ======================================================
-    %% BD TUTORÍAS (tecnm_tutoring — Read/Write)
+    %% CATÁLOGOS NATIVOS (tecnm_tutoring)
+    %% ======================================================
+    tutoring_academic_periods {
+        int periodo_id PK
+        varchar periodo
+        varchar nombre_corto
+        boolean is_active
+        boolean is_deleted "10 campos auditoría + soft delete"
+    }
+
+    tutoring_careers {
+        int carrera_id PK
+        varchar carrera
+        varchar nombre_corto
+        boolean vigente
+        boolean is_deleted "10 campos auditoría + soft delete"
+    }
+
+    tutoring_subjects {
+        varchar clave_materia PK
+        varchar clave_oficial
+        varchar asignatura
+        boolean is_deleted "10 campos auditoría + soft delete"
+    }
+
+    %% ======================================================
+    %% IDENTIDAD Y OPERACIÓN DE TUTORÍAS (tecnm_tutoring)
     %% ======================================================
     users {
         uuid id PK
@@ -34,8 +59,8 @@ erDiagram
         varchar email UK "max 254"
         varchar password "Nullable · Excluido de audit_log"
         varchar name
-        varchar role "Admin | User"
-        varchar docente_clave UK "Clave docente (referencia externa)"
+        varchar role "Admin | User | Pending"
+        varchar docente_clave UK "Clave interna de tutor"
         boolean is_active
         timestamptz created_at
     }
@@ -80,7 +105,7 @@ erDiagram
         varchar tutor_clave "Clave tutor"
         varchar detection_source "Tutor | Docente"
         varchar detected_by_teacher_name
-        varchar support_area "Psychology | SocialWork | Nursing | Tutoring | Performance | Academic | Sports | MaintenanceScholarship | TransportScholarship | FoodScholarship"
+        varchar support_area "10 áreas institucionales"
         varchar referral_reason "Academic | Emotional | Personal | Discipline | Health | Socioeconomic"
         text observations
         varchar contact_phone
@@ -144,10 +169,20 @@ erDiagram
         boolean is_deleted "10 campos auditoría + soft delete"
     }
 
+    tutoring_group_students {
+        uuid id PK
+        uuid assignment_id FK "FK física -> tutoring_group_assignments.id"
+        int list_number
+        varchar matricula
+        varchar full_name
+        varchar sex "H | M"
+        boolean is_deleted "10 campos auditoría + soft delete"
+    }
+
     tutoring_audit_log {
         bigserial id PK
         varchar table_name "Entidad auditada"
-        varchar record_id "id | periodo_id | periodo_id:tab_key"
+        varchar record_id "id | periodo_id | periodo_id:tab_key | carrera_id | clave_materia"
         varchar action "INSERT | UPDATE | DELETE"
         varchar actor "app.current_user -> JWT -> current_user"
         timestamptz changed_at
@@ -163,12 +198,13 @@ erDiagram
     }
 
     %% ======================================================
-    %% RELACIÓN FÍSICA (dentro de tecnm_tutoring)
+    %% RELACIONES FÍSICAS (dentro de tecnm_tutoring)
     %% ======================================================
     tutoring_deliverables ||--o{ tutoring_deliverable_photo_evidence : "FK física (deliverable_id)"
+    tutoring_group_assignments ||--o{ tutoring_group_students : "FK física (assignment_id)"
 
     %% ======================================================
-    %% AUDITORÍA ACTIVA (10 triggers AFTER INSERT/UPDATE/DELETE)
+    %% AUDITORÍA ACTIVA (14 triggers AFTER INSERT/UPDATE/DELETE)
     %% ======================================================
     users ||..o{ tutoring_audit_log : "trg_audit_users"
     tutoring_deliverables ||..o{ tutoring_audit_log : "trg_audit_tutoring_deliverables"
@@ -180,13 +216,17 @@ erDiagram
     tutoring_semester_reports ||..o{ tutoring_audit_log : "trg_audit_tutoring_semester_reports"
     tutoring_coordinator_matrix_tabs ||..o{ tutoring_audit_log : "trg_audit_tutoring_coordinator_matrix_tabs"
     tutoring_group_assignments ||..o{ tutoring_audit_log : "trg_audit_tutoring_group_assignments"
+    tutoring_group_students ||..o{ tutoring_audit_log : "trg_audit_tutoring_group_students"
+    tutoring_academic_periods ||..o{ tutoring_audit_log : "trg_audit_tutoring_academic_periods"
+    tutoring_careers ||..o{ tutoring_audit_log : "trg_audit_tutoring_careers"
+    tutoring_subjects ||..o{ tutoring_audit_log : "trg_audit_tutoring_subjects"
 ```
 
 ---
 
-## 3. Resumen de Triggers Activos en `tecnm_tutoring` (19 en total)
+## 3. Resumen de Triggers Activos en `tecnm_tutoring` (27 en total)
 
 | Grupo | Cantidad | Función PL/pgSQL | Momento / Eventos | Propósito |
 | :--- | :---: | :--- | :--- | :--- |
-| **Timestamp automático** | **9** | `update_updated_at_column()` | `BEFORE UPDATE` | Asigna `NEW.updated_at = CURRENT_TIMESTAMP` en las 9 tablas operativas de tutorías (`tutoring_*`, excluyendo `users` y `tutoring_audit_log`). |
-| **Bitácora de auditoría** | **10** | `fn_audit_trigger()` | `AFTER INSERT OR UPDATE OR DELETE` | Registra cambios reales (`old_data`, `new_data`, `changed_fields`, `actor`) en `tutoring_audit_log` para las 9 tablas `tutoring_*` + `users`. Ignora updates sin cambios reales y redacta `users.password` y `photo_evidence.content`. |
+| **Timestamp automático** | **13** | `update_updated_at_column()` | `BEFORE UPDATE` | Asigna `NEW.updated_at = CURRENT_TIMESTAMP` en las 13 tablas `tutoring_*` operativas y de catálogo (excluyendo `users` y `tutoring_audit_log`). |
+| **Bitácora de auditoría** | **14** | `fn_audit_trigger()` | `AFTER INSERT OR UPDATE OR DELETE` | Registra cambios reales (`old_data`, `new_data`, `changed_fields`, `actor`) en `tutoring_audit_log` para las 13 tablas `tutoring_*` + `users`. Ignora updates sin cambios reales y redacta `users.password` y `photo_evidence.content`. |

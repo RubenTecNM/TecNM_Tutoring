@@ -9,8 +9,8 @@
 # Garantías de seguridad:
 #   - Escenario A (mínimo privilegio): conecta directo a POSTGRES_DB pre-creada.
 #   - Escenario B (CREATEDB): crea únicamente POSTGRES_DB (UTF-8) si no existe.
-#   - NUNCA modifica postgresql.conf, pg_hba.conf, firewall ni la BD principal
-#     del colegio (tecnm_main).
+#   - NUNCA modifica postgresql.conf, pg_hba.conf, firewall ni otras bases
+#     de datos del servidor.
 #   - Guardia anti-destrucción: solo aplica el esquema base si la BD está vacía.
 #   - Control de migraciones idempotentes mediante tabla schema_migrations.
 # ==============================================================================
@@ -35,7 +35,7 @@ Opciones:
   --env-file <ruta>     Archivo .env a cargar (por defecto: .env en la raíz).
   --host <host>         Sobrescribe host PostgreSQL para la conexión CLI.
   --port <puerto>       Sobrescribe puerto PostgreSQL para la conexión CLI.
-  --apply-migrations    Aplica migraciones incrementales pendientes (20, 21, 22).
+  --apply-migrations    Aplica migraciones incrementales pendientes (20..24).
   --verify-triggers     Ejecuta prueba funcional de triggers en transacción con ROLLBACK.
   --check-docker-net    Verifica conectividad Docker -> PostgreSQL del host.
   -h, --help            Muestra esta ayuda.
@@ -249,6 +249,7 @@ MIGRATION_FILES=(
   "$DB_DIR/21_audit_log_triggers.sql"
   "$DB_DIR/22_external_identity_users.sql"
   "$DB_DIR/23_tutor_group_students.sql"
+  "$DB_DIR/24_standalone_tutoring_db.sql"
 )
 
 if [[ "$CORE_COUNT" == "0" ]]; then
@@ -262,6 +263,7 @@ if [[ "$CORE_COUNT" == "0" ]]; then
   record_migration "$DB_DIR/20_single_tutor_group_per_period.sql"
   record_migration "$DB_DIR/21_audit_log_triggers.sql"
   record_migration "$DB_DIR/23_tutor_group_students.sql"
+  record_migration "$DB_DIR/24_standalone_tutoring_db.sql"
   echo "  [OK] Esquema base aplicado y registrado en schema_migrations."
 else
   echo "  [OK] Esquema existente detectado (guardia anti-destrucción activa; no se re-aplica 02_tutoring.sql)."
@@ -301,12 +303,12 @@ AUDIT_TRIGGERS="$(psql_exec "$POSTGRES_DB" -tAc \
 FUNC_COUNT="$(psql_exec "$POSTGRES_DB" -tAc \
   "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname='public' AND p.proname IN ('update_updated_at_column', 'fn_audit_trigger');" | tr -d '[:space:]')"
 
-echo "  - Tablas de dominio:        $TABLE_COUNT (esperadas: 12)"
+echo "  - Tablas de dominio:        $TABLE_COUNT (esperadas: 15)"
 echo "  - Funciones de trigger:     $FUNC_COUNT (esperadas: 2)"
-echo "  - Triggers updated_at:      $UPDATED_AT_TRIGGERS (esperados: 10)"
-echo "  - Triggers de auditoría:    $AUDIT_TRIGGERS (esperados: 11)"
+echo "  - Triggers updated_at:      $UPDATED_AT_TRIGGERS (esperados: 13)"
+echo "  - Triggers de auditoría:    $AUDIT_TRIGGERS (esperados: 14)"
 
-if [[ "$TABLE_COUNT" -lt 12 || "$FUNC_COUNT" -lt 2 || "$UPDATED_AT_TRIGGERS" -lt 10 || "$AUDIT_TRIGGERS" -lt 11 ]]; then
+if [[ "$TABLE_COUNT" -lt 15 || "$FUNC_COUNT" -lt 2 || "$UPDATED_AT_TRIGGERS" -lt 13 || "$AUDIT_TRIGGERS" -lt 14 ]]; then
   echo "[ERROR] Integridad estructural incompleta en '$POSTGRES_DB'. Ejecuta con --apply-migrations o revisa los logs." >&2
   exit 1
 fi

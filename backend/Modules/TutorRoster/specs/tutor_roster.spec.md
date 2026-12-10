@@ -9,7 +9,7 @@
    - Por cada fila válida:
      - Normaliza correo en minúsculas y valida formato de correo institucional.
      - Busca usuario en `users` por correo; si no existe lo crea con `role = 'User'` y `password = NULL`; si existe con `role = 'Pending'` lo promueve a `role = 'User'` (nunca degrada un `Admin`).
-     - **Clave docente automática (Opción B):** conserva `users.docente_clave` si ya tiene; si no, busca coincidencia en `tecnm_main.docentes` por correo o nombre; si no existe, genera clave única `T0001..T9999` (≤5 caracteres).
+     - **Clave docente automática (Opción B):** conserva `users.docente_clave` si ya tiene; si no, genera una clave interna única `T0001..T9999` (≤5 caracteres) dentro de `tecnm_tutoring.users`.
      - Hace upsert en `tutoring_group_assignments` para `(periodo_id, docente_clave)`.
    - Permite alta/edición/eliminación manual de filas durante la ventana de edición.
    - **Baja/Reasignación:** al eliminar un tutor del periodo (soft delete de `tutoring_group_assignments`), si su usuario tiene `role = 'User'` y no posee otra asignación activa en ese periodo, cambia automáticamente a `role = 'Pending'`.
@@ -19,7 +19,7 @@
    - Importa `Lista de alumnos del tutor.xlsx` (encabezado fila 3, datos desde fila 4: `No.`, `Matricula`, `Nombre del Alumno`, `Turno`, `Carrera`, `Semestre`, `Grupo`, `Sexo(H/M)`).
    - Al importar, reemplaza idempotente (soft delete previo + inserción) la lista activa en `tutoring_group_students` vinculada a su `tutoring_group_assignments.id`.
    - Permite alta, edición y eliminación manual de alumnos durante el primer mes.
-   - **Prellenado de formatos:** `TutorGroupAssignmentService.ApplyPrefillAsync` prioriza los alumnos activos de `tutoring_group_students` para `GroupStudents` (`ListNumber`, `ControlNumber`, `FullName`) y rellena `total_alumnos`, `hombres` y `mujeres` en `PrefilledData` (fallback a `tecnm_main` si la lista está vacía).
+   - **Prellenado de formatos:** `TutorGroupAssignmentService.ApplyPrefillAsync` carga los alumnos activos de `tutoring_group_students` para `GroupStudents` (`ListNumber`, `ControlNumber`, `FullName`) y rellena `total_alumnos`, `hombres` y `mujeres` en `PrefilledData`.
 
 3. **Ventana de Edición (Primer Mes del Periodo):**
    - Calculada a partir de `AcademicPeriodService.GetReportMonths(periodoId, label)[0]`:

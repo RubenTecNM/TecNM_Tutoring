@@ -11,7 +11,7 @@ namespace TecNM.Api.Modules.Metrics;
 public enum MatrixSaveOutcome { Saved, Invalid, Conflict }
 public sealed record MatrixSaveResult(MatrixSaveOutcome Outcome, CoordinatorWorkbook? Workbook = null, string? Message = null);
 
-public sealed class CoordinatorMatrixService(TecNMDbContext tutoring, MainDbContext main,
+public sealed class CoordinatorMatrixService(TecNMDbContext tutoring,
     TutorGroupAssignmentService groupAssignments)
 {
     private static readonly JsonElement EmptyObject = JsonSerializer.SerializeToElement(new Dictionary<string, string>());
@@ -101,7 +101,8 @@ public sealed class CoordinatorMatrixService(TecNMDbContext tutoring, MainDbCont
     }
 
     private Task<string?> FindPeriodLabelAsync(int periodId, CancellationToken cancellationToken) =>
-        main.AcademicPeriods.Where(period => period.Id == periodId && period.Id > 0)
+        tutoring.AcademicPeriods.AsNoTracking()
+            .Where(period => !period.IsDeleted && period.Id == periodId && period.Id > 0)
             .Select(period => period.Label).SingleOrDefaultAsync(cancellationToken);
 
     private IQueryable<TutoringCoordinatorMatrixTab> Tabs(int periodId) =>

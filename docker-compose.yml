@@ -33,7 +33,6 @@ services:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:6090
       - ConnectionStrings__DefaultConnection=Host=${POSTGRES_HOST:-host.docker.internal};Port=${POSTGRES_PORT:-5432};Database=${POSTGRES_DB:-tecnm_tutoring};Username=${POSTGRES_USER:-tecnm_app};Password=${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida};Ssl Mode=${POSTGRES_SSL_MODE:-Prefer}
-      - ConnectionStrings__MainConnection=Host=${MAIN_DB_HOST:-${POSTGRES_HOST:-host.docker.internal}};Port=${MAIN_DB_PORT:-${POSTGRES_PORT:-5432}};Database=${MAIN_DB:-tecnm_main};Username=${MAIN_DB_USER:-${POSTGRES_USER:-tecnm_app}};Password=${MAIN_DB_PASSWORD:-${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}};Ssl Mode=${MAIN_DB_SSL_MODE:-${POSTGRES_SSL_MODE:-Prefer}}
       - ConnectionStrings__ReadReplicaConnection=${DB_READONLY_CONNECTION_STRING:-}
       - Jwt__SecretKey=${JWT_SECRET_KEY:?Variable JWT_SECRET_KEY requerida}
       - Cors__AllowedOrigin=${CORS_ALLOWED_ORIGIN:-https://tutorias.tecnm-monclova.local}
