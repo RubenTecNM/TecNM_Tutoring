@@ -21,6 +21,21 @@ public sealed partial class ReferralDirectory(TecNMDbContext tutoring)
         if (enrollment is null)
             return null;
 
+        var master = await (
+            from student in tutoring.Students.AsNoTracking()
+            join career in tutoring.Careers.AsNoTracking() on student.CareerId equals career.Id into careers
+            from career in careers.DefaultIfEmpty()
+            where !student.IsDeleted && student.Matricula == enrollment
+            select new StudentPreview(
+                student.Matricula,
+                string.IsNullOrWhiteSpace(student.LastNames) ? student.FirstName : (student.FirstName + " " + student.LastNames).Trim(),
+                career != null ? career.Name : "",
+                student.Semester ?? 0)
+        ).SingleOrDefaultAsync(cancellationToken);
+
+        if (master is not null)
+            return master;
+
         return await (
             from student in tutoring.GroupStudents.AsNoTracking()
             join assignment in tutoring.GroupAssignments.AsNoTracking() on student.AssignmentId equals assignment.Id
@@ -36,17 +51,34 @@ public sealed partial class ReferralDirectory(TecNMDbContext tutoring)
         if (enrollments.Length == 0)
             return [];
 
-        var matches = await (
-            from student in tutoring.GroupStudents.AsNoTracking()
-            join assignment in tutoring.GroupAssignments.AsNoTracking() on student.AssignmentId equals assignment.Id
-            where !student.IsDeleted && !assignment.IsDeleted && enrollments.Contains(student.Matricula)
-            orderby assignment.PeriodId descending, student.UpdatedAt descending
-            select new StudentPreview(student.Matricula, student.FullName, assignment.CareerName, assignment.Semester)
-        ).ToListAsync(cancellationToken);
+        var result = await (
+            from student in tutoring.Students.AsNoTracking()
+            join career in tutoring.Careers.AsNoTracking() on student.CareerId equals career.Id into careers
+            from career in careers.DefaultIfEmpty()
+            where !student.IsDeleted && enrollments.Contains(student.Matricula)
+            select new StudentPreview(
+                student.Matricula,
+                string.IsNullOrWhiteSpace(student.LastNames) ? student.FirstName : (student.FirstName + " " + student.LastNames).Trim(),
+                career != null ? career.Name : "",
+                student.Semester ?? 0)
+        ).ToDictionaryAsync(item => item.Matricula, StringComparer.OrdinalIgnoreCase, cancellationToken);
 
-        return matches
-            .GroupBy(item => item.Matricula, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
+        var missing = enrollments.Where(code => !result.ContainsKey(code)).ToArray();
+        if (missing.Length > 0)
+        {
+            var fallback = await (
+                from student in tutoring.GroupStudents.AsNoTracking()
+                join assignment in tutoring.GroupAssignments.AsNoTracking() on student.AssignmentId equals assignment.Id
+                where !student.IsDeleted && !assignment.IsDeleted && missing.Contains(student.Matricula)
+                orderby assignment.PeriodId descending, student.UpdatedAt descending
+                select new StudentPreview(student.Matricula, student.FullName, assignment.CareerName, assignment.Semester)
+            ).ToListAsync(cancellationToken);
+
+            foreach (var group in fallback.GroupBy(item => item.Matricula, StringComparer.OrdinalIgnoreCase))
+                result.TryAdd(group.Key, group.First());
+        }
+
+        return result;
     }
 
     public async Task<IReadOnlyList<TeacherDirectoryItem>> SearchTeachersAsync(

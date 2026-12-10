@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Respaldo lógico completo (pg_dump -Fc) de tecnm_tutoring con verificación y rotación.
 #>

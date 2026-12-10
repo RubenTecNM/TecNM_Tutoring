@@ -425,6 +425,7 @@ public sealed class TutorRosterService(
         var created = 0;
         var skipped = errors.Count;
         var seenMatriculas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var masterBatch = new List<(string Matricula, string FullName, string? Sex)>();
 
         foreach (var row in rows)
         {
@@ -445,9 +446,11 @@ public sealed class TutorRosterService(
                 CreatedBy = actorEmail,
                 CreatedIp = actorIp
             });
+            masterBatch.Add((row.Matricula, row.FullName, row.Sex));
             created++;
         }
 
+        await UpsertMasterStudentsAsync(assignment, masterBatch, actorEmail, actorIp, cancellationToken);
         await tutoring.SaveChangesAsync(cancellationToken);
         return new(RosterOperationStatus.Ok, new RosterImportResponse(created, 0, skipped, errors));
     }
@@ -520,6 +523,7 @@ public sealed class TutorRosterService(
             entity.UpdatedIp = actorIp;
         }
 
+        await UpsertMasterStudentsAsync(assignment, [(matricula, fullName, sex)], actorEmail, actorIp, cancellationToken);
         await tutoring.SaveChangesAsync(cancellationToken);
         return new(RosterOperationStatus.Ok, new GroupStudentRowResponse(
             entity.Id, entity.ListNumber, entity.Matricula, entity.FullName, entity.Sex));
@@ -707,6 +711,115 @@ public sealed class TutorRosterService(
 
         throw new InvalidOperationException("No hay claves de docente disponibles.");
     }
+
+    private async Task UpsertMasterStudentsAsync(
+        TutoringGroupAssignment assignment,
+        IReadOnlyList<(string Matricula, string FullName, string? Sex)> students,
+        string actorEmail,
+        string actorIp,
+        CancellationToken cancellationToken)
+    {
+        if (students.Count == 0)
+            return;
+
+        var normalized = students
+            .Select(s => (Matricula: s.Matricula.Trim().ToUpperInvariant(), FullName: s.FullName.Trim(), s.Sex))
+            .Where(s => s.Matricula.Length > 0 && s.Matricula.Length <= 32)
+            .GroupBy(s => s.Matricula, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.Last())
+            .ToArray();
+        if (normalized.Length == 0)
+            return;
+
+        var keys = normalized.Select(s => s.Matricula).ToArray();
+        var existing = await tutoring.Students
+            .Where(s => keys.Contains(s.Matricula))
+            .ToDictionaryAsync(s => s.Matricula, StringComparer.OrdinalIgnoreCase, cancellationToken);
+
+        int? validCareerId = null;
+        if (assignment.CareerId is > 0
+            && await tutoring.Careers.AsNoTracking().AnyAsync(c => !c.IsDeleted && c.Id == assignment.CareerId.Value, cancellationToken))
+        {
+            validCareerId = assignment.CareerId.Value;
+        }
+
+        foreach (var entry in normalized)
+        {
+            var (firstName, lastNames) = SplitFullName(entry.FullName);
+            if (existing.TryGetValue(entry.Matricula, out var master))
+            {
+                var changed = false;
+                if (!string.IsNullOrWhiteSpace(firstName) && (master.FirstName != firstName || master.LastNames != lastNames))
+                {
+                    master.FirstName = firstName;
+                    master.LastNames = lastNames;
+                    changed = true;
+                }
+                if (!string.IsNullOrWhiteSpace(entry.Sex) && master.Sex != entry.Sex)
+                {
+                    master.Sex = entry.Sex;
+                    changed = true;
+                }
+                if (validCareerId.HasValue && master.CareerId != validCareerId)
+                {
+                    master.CareerId = validCareerId;
+                    changed = true;
+                }
+                if (assignment.Semester > 0 && master.Semester != assignment.Semester)
+                {
+                    master.Semester = assignment.Semester;
+                    changed = true;
+                }
+                if (master.IsDeleted)
+                {
+                    master.IsDeleted = false;
+                    master.DeletedAt = null;
+                    master.DeletedBy = null;
+                    master.DeletedIp = null;
+                    master.Status = "Activo";
+                    changed = true;
+                }
+                if (changed)
+                {
+                    master.UpdatedBy = actorEmail;
+                    master.UpdatedIp = actorIp;
+                }
+            }
+            else
+            {
+                tutoring.Students.Add(new TutoringStudent
+                {
+                    Matricula = entry.Matricula,
+                    FirstName = firstName.Length > 0 ? firstName : entry.Matricula,
+                    LastNames = lastNames,
+                    Sex = entry.Sex,
+                    CareerId = validCareerId,
+                    Semester = assignment.Semester > 0 ? assignment.Semester : null,
+                    Status = "Activo",
+                    CreatedBy = actorEmail,
+                    CreatedIp = actorIp
+                });
+            }
+        }
+    }
+
+    private static (string FirstName, string LastNames) SplitFullName(string fullName)
+    {
+        var parts = fullName.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length == 0)
+            return ("", "");
+        if (parts.Length == 1)
+            return (Truncate(parts[0], 120), "");
+        if (parts.Length == 2)
+            return (Truncate(parts[0], 120), Truncate(parts[1], 120));
+
+        var firstName = string.Join(' ', parts[..^2]);
+        var lastNames = string.Join(' ', parts[^2..]);
+        return (Truncate(firstName, 120), Truncate(lastNames, 120));
+    }
+
+    private static string Truncate(string value, int maxLength) =>
+        value.Length <= maxLength ? value : value[..maxLength];
 
     private Task<AcademicPeriod?> FindPeriodAsync(int periodId, CancellationToken cancellationToken) =>
         tutoring.AcademicPeriods.AsNoTracking().FirstOrDefaultAsync(p => !p.IsDeleted && p.Id == periodId, cancellationToken);

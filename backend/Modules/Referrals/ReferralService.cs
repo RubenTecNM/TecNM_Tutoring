@@ -175,14 +175,19 @@ public sealed class ReferralService(TecNMDbContext tutoring, ReferralDirectory d
         if (request.DetectionSource == "Docente" && (detected is null || detected.Length > 160))
             return "Ingresa el nombre del docente que detectó el caso.";
 
-        var hasRoster = await tutoring.GroupStudents.AsNoTracking().AnyAsync(student => !student.IsDeleted, cancellationToken);
-        if (!hasRoster)
+        var hasStudents = await tutoring.Students.AsNoTracking().AnyAsync(student => !student.IsDeleted, cancellationToken)
+            || await tutoring.GroupStudents.AsNoTracking().AnyAsync(student => !student.IsDeleted, cancellationToken);
+        if (!hasStudents)
             return null;
 
-        return await tutoring.GroupStudents.AsNoTracking()
-            .AnyAsync(student => !student.IsDeleted && student.Matricula == enrollment, cancellationToken)
+        var exists = await tutoring.Students.AsNoTracking()
+                .AnyAsync(student => !student.IsDeleted && student.Matricula == enrollment, cancellationToken)
+            || await tutoring.GroupStudents.AsNoTracking()
+                .AnyAsync(student => !student.IsDeleted && student.Matricula == enrollment, cancellationToken);
+
+        return exists
             ? null
-            : "No se encontró un alumno registrado con esa matrícula en el padrón de grupos.";
+            : "No se encontró un alumno registrado con esa matrícula en el padrón.";
     }
 
     private async Task<ReferralResult?> SaveAsync(CancellationToken cancellationToken)

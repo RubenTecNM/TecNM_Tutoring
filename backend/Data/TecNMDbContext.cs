@@ -21,6 +21,7 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
     public DbSet<TutoringSemesterReport> SemesterReports => Set<TutoringSemesterReport>();
     public DbSet<TutoringGroupAssignment> GroupAssignments => Set<TutoringGroupAssignment>();
     public DbSet<TutoringGroupStudent> GroupStudents => Set<TutoringGroupStudent>();
+    public DbSet<TutoringStudent> Students => Set<TutoringStudent>();
     public DbSet<AcademicPeriod> AcademicPeriods => Set<AcademicPeriod>();
     public DbSet<AcademicCareer> Careers => Set<AcademicCareer>();
     public DbSet<AcademicSubject> Subjects => Set<AcademicSubject>();
@@ -258,5 +259,29 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
         subject.Property(item => item.OfficialCode).HasColumnName("clave_oficial").HasMaxLength(32).IsRequired();
         subject.Property(item => item.Name).HasColumnName("asignatura").HasMaxLength(120).IsRequired();
         subject.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+
+        var student = modelBuilder.Entity<TutoringStudent>();
+        student.ToTable("tutoring_students");
+        student.HasKey(item => item.Matricula);
+        student.Property(item => item.Matricula).HasColumnName("matricula").HasMaxLength(32);
+        student.Property(item => item.FirstName).HasColumnName("nombre").HasMaxLength(120).IsRequired();
+        student.Property(item => item.LastNames).HasColumnName("apellidos").HasMaxLength(120).IsRequired();
+        student.Property(item => item.Sex).HasColumnName("sexo").HasMaxLength(1);
+        student.Property(item => item.Email).HasColumnName("correo").HasMaxLength(254);
+        student.Property(item => item.CareerId).HasColumnName("carrera_id");
+        student.Property(item => item.Semester).HasColumnName("semestre");
+        student.Property(item => item.Status).HasColumnName("estatus").HasMaxLength(20).IsRequired();
+        student.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
+        student.Property(item => item.CreatedBy).HasColumnName("created_by");
+        student.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        student.Property(item => item.UpdatedAt).HasColumnName("updated_at").ValueGeneratedOnAddOrUpdate();
+        student.Property(item => item.UpdatedBy).HasColumnName("updated_by");
+        student.Property(item => item.UpdatedIp).HasColumnName("updated_ip");
+        student.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        student.Property(item => item.DeletedAt).HasColumnName("deleted_at");
+        student.Property(item => item.DeletedBy).HasColumnName("deleted_by");
+        student.Property(item => item.DeletedIp).HasColumnName("deleted_ip");
+        student.Ignore(item => item.FullName);
+        student.HasOne<AcademicCareer>().WithMany().HasForeignKey(item => item.CareerId);
     }
 }

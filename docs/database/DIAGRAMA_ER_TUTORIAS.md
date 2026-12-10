@@ -1,7 +1,7 @@
 # Diagrama Entidad-Relación — Base de Datos Autónoma de Tutorías (`tecnm_tutoring`)
 
-> Esquema real vigente en PostgreSQL 19 (`02_tutoring.sql` + `21_audit_log_triggers.sql` + `22_external_identity_users.sql` + `23_tutor_group_students.sql` + `24_standalone_tutoring_db.sql`).
-> **15 tablas de dominio** en `tecnm_tutoring` (10 operativas de tutoría + 3 catálogos nativos + `users` + `tutoring_audit_log`) + `schema_migrations` (control de despliegues en servidor). **100% independiente**, sin dependencias de bases de datos externas.
+> Esquema real vigente en PostgreSQL 19 (`02_tutoring.sql` + `21_audit_log_triggers.sql` + `22_external_identity_users.sql` + `23_tutor_group_students.sql` + `24_standalone_tutoring_db.sql` + `25_tutoring_students_master.sql`).
+> **16 tablas de dominio** en `tecnm_tutoring` (10 operativas de tutoría + `tutoring_students` + 3 catálogos nativos + `users` + `tutoring_audit_log`) + `schema_migrations` (control de despliegues en servidor). **100% independiente**, sin dependencias de bases de datos externas.
 
 ---
 
@@ -13,8 +13,8 @@ flowchart LR
     API -->|DefaultConnection · TecNMDbContext R/W| MASTER[(tecnm_tutoring · PostgreSQL 19 Maestro)]
     API -.->|ReadReplicaConnection · Opcional Reportes| REPLICA[(tecnm-db-replica · Hot Standby RO)]
     MASTER -->|Streaming WAL + summarize_wal=on| REPLICA
-    MASTER -->|13 triggers BEFORE UPDATE| TS[update_updated_at_column]
-    MASTER -->|14 triggers AFTER I/U/D| AUDIT[(tutoring_audit_log)]
+    MASTER -->|14 triggers BEFORE UPDATE| TS[update_updated_at_column]
+    MASTER -->|15 triggers AFTER I/U/D| AUDIT[(tutoring_audit_log)]
 ```
 
 ---
@@ -46,6 +46,18 @@ erDiagram
         varchar clave_materia PK
         varchar clave_oficial
         varchar asignatura
+        boolean is_deleted "10 campos auditoría + soft delete"
+    }
+
+    tutoring_students {
+        varchar matricula PK
+        varchar nombre
+        varchar apellidos
+        varchar sexo "H | M"
+        varchar correo
+        int carrera_id FK "FK física -> tutoring_careers.carrera_id"
+        smallint semestre "1..12"
+        varchar estatus "Activo | BajaTemporal | BajaDefinitiva | Egresado"
         boolean is_deleted "10 campos auditoría + soft delete"
     }
 
@@ -182,7 +194,7 @@ erDiagram
     tutoring_audit_log {
         bigserial id PK
         varchar table_name "Entidad auditada"
-        varchar record_id "id | periodo_id | periodo_id:tab_key | carrera_id | clave_materia"
+        varchar record_id "id | periodo_id | periodo_id:tab_key | carrera_id | clave_materia | matricula"
         varchar action "INSERT | UPDATE | DELETE"
         varchar actor "app.current_user -> JWT -> current_user"
         timestamptz changed_at
@@ -202,9 +214,10 @@ erDiagram
     %% ======================================================
     tutoring_deliverables ||--o{ tutoring_deliverable_photo_evidence : "FK física (deliverable_id)"
     tutoring_group_assignments ||--o{ tutoring_group_students : "FK física (assignment_id)"
+    tutoring_careers |o--o{ tutoring_students : "FK física (carrera_id)"
 
     %% ======================================================
-    %% AUDITORÍA ACTIVA (14 triggers AFTER INSERT/UPDATE/DELETE)
+    %% AUDITORÍA ACTIVA (15 triggers AFTER INSERT/UPDATE/DELETE)
     %% ======================================================
     users ||..o{ tutoring_audit_log : "trg_audit_users"
     tutoring_deliverables ||..o{ tutoring_audit_log : "trg_audit_tutoring_deliverables"
@@ -220,13 +233,14 @@ erDiagram
     tutoring_academic_periods ||..o{ tutoring_audit_log : "trg_audit_tutoring_academic_periods"
     tutoring_careers ||..o{ tutoring_audit_log : "trg_audit_tutoring_careers"
     tutoring_subjects ||..o{ tutoring_audit_log : "trg_audit_tutoring_subjects"
+    tutoring_students ||..o{ tutoring_audit_log : "trg_audit_tutoring_students"
 ```
 
 ---
 
-## 3. Resumen de Triggers Activos en `tecnm_tutoring` (27 en total)
+## 3. Resumen de Triggers Activos en `tecnm_tutoring` (29 en total)
 
 | Grupo | Cantidad | Función PL/pgSQL | Momento / Eventos | Propósito |
 | :--- | :---: | :--- | :--- | :--- |
-| **Timestamp automático** | **13** | `update_updated_at_column()` | `BEFORE UPDATE` | Asigna `NEW.updated_at = CURRENT_TIMESTAMP` en las 13 tablas `tutoring_*` operativas y de catálogo (excluyendo `users` y `tutoring_audit_log`). |
-| **Bitácora de auditoría** | **14** | `fn_audit_trigger()` | `AFTER INSERT OR UPDATE OR DELETE` | Registra cambios reales (`old_data`, `new_data`, `changed_fields`, `actor`) en `tutoring_audit_log` para las 13 tablas `tutoring_*` + `users`. Ignora updates sin cambios reales y redacta `users.password` y `photo_evidence.content`. |
+| **Timestamp automático** | **14** | `update_updated_at_column()` | `BEFORE UPDATE` | Asigna `NEW.updated_at = CURRENT_TIMESTAMP` en las 14 tablas `tutoring_*` operativas, maestras y de catálogo (excluyendo `users` y `tutoring_audit_log`). |
+| **Bitácora de auditoría** | **15** | `fn_audit_trigger()` | `AFTER INSERT OR UPDATE OR DELETE` | Registra cambios reales (`old_data`, `new_data`, `changed_fields`, `actor`) en `tutoring_audit_log` para las 14 tablas `tutoring_*` + `users`. Ignora updates sin cambios reales y redacta `users.password` y `photo_evidence.content`. |

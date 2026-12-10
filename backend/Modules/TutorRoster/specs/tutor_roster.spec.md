@@ -19,6 +19,7 @@
    - Importa `Lista de alumnos del tutor.xlsx` (encabezado fila 3, datos desde fila 4: `No.`, `Matricula`, `Nombre del Alumno`, `Turno`, `Carrera`, `Semestre`, `Grupo`, `Sexo(H/M)`).
    - Al importar, reemplaza idempotente (soft delete previo + inserción) la lista activa en `tutoring_group_students` vinculada a su `tutoring_group_assignments.id`.
    - Permite alta, edición y eliminación manual de alumnos durante el primer mes.
+   - Al importar o editar un alumno, además se ejecuta un **upsert idempotente en el padrón maestro `tutoring_students`** (PK `matricula`, FK `tutoring_careers`), preservando historial y campos existentes al cambiar de semestre o tutor entre periodos.
    - **Prellenado de formatos:** `TutorGroupAssignmentService.ApplyPrefillAsync` carga los alumnos activos de `tutoring_group_students` para `GroupStudents` (`ListNumber`, `ControlNumber`, `FullName`) y rellena `total_alumnos`, `hombres` y `mujeres` en `PrefilledData`.
 
 3. **Ventana de Edición (Primer Mes del Periodo):**

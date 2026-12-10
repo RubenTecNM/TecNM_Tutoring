@@ -7,10 +7,11 @@ El **Sistema de Tutorías del TecNM Campus Monclova** opera de forma **100% aut�
 ```
 ┌──────────────────────────────────────────────────────────┐
 │     BASE DE DATOS AUTÓNOMA DE TUTORÍAS                   │
-│     (tecnm_tutoring · 15 Tablas + 27 Triggers)           │
+│     (tecnm_tutoring · 16 Tablas + 29 Triggers)           │
 ├──────────────────────────────────────────────────────────┤
 │ - Catálogos nativos: periods, careers, subjects          │
-│ - Padrón: tutoring_group_assignments + group_students    │
+│ - Padrón maestro: tutoring_students (PK matricula)       │
+│ - Padrón por periodo: group_assignments + group_students │
 │ - Cumplimiento: deliverables, photo_evidence, schedules  │
 │ - Canalizaciones: tutoring_referrals                     │
 │ - Métricas: failure_reports, unit_failure_tracking       │
@@ -31,7 +32,7 @@ El **Sistema de Tutorías del TecNM Campus Monclova** opera de forma **100% aut�
 ### Principios Fundamentales
 1. **Autonomía Total:** Todas las entidades operativas y de catálogo viven dentro de `tecnm_tutoring` (sin dependencias de bases escolares externas).
 2. **Conexión Única (con Réplica Opcional):** La API REST en .NET 10 opera vía `DefaultConnection` (`TecNMDbContext`) y soporta opcionalmente `ReadReplicaConnection` para consultas de reportes.
-3. **Auditoría Inmutable Estándar (10 Campos + Bitácora Activa):** Todas las tablas del dominio de tutorías implementan los 10 campos de auditoría/soft-delete, 13 triggers `BEFORE UPDATE` (`updated_at`) y 14 triggers `AFTER INSERT/UPDATE/DELETE` hacia `tutoring_audit_log`.
+3. **Auditoría Inmutable Estándar (10 Campos + Bitácora Activa):** Todas las tablas del dominio de tutorías implementan los 10 campos de auditoría/soft-delete, 14 triggers `BEFORE UPDATE` (`updated_at`) y 15 triggers `AFTER INSERT/UPDATE/DELETE` hacia `tutoring_audit_log`.
 
 ---
 
@@ -232,7 +233,7 @@ deleted_ip   varchar(45) NULL
 
 - Migración `docs/database/24_standalone_tutoring_db.sql` (consolidada en `02_tutoring.sql`) crea `tutoring_academic_periods`, `tutoring_careers` y `tutoring_subjects` dentro de `tecnm_tutoring`.
 - Los tutores se gestionan mediante `users` (`docente_clave`, `name`, `email`, `role`, `is_active`) vinculados con `TecNM_LoginControl` (`external_id`).
-- Los alumnos por grupo se gestionan mediante `tutoring_group_students` (FK física hacia `tutoring_group_assignments`).
+- Los alumnos se consolidan en el padrón maestro `tutoring_students` (PK `matricula`, FK a `tutoring_careers`) y se vinculan por periodo/grupo mediante `tutoring_group_students` (FK física hacia `tutoring_group_assignments`).
 
 ---
 

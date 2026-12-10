@@ -8,7 +8,7 @@
 ## 1. Arquitectura en Servidor Debian
 
 - **PostgreSQL nativo en host Debian** (versión recomendada **19**, mínima **16+**):
-  - `tecnm_tutoring` (**Read/Write**, 100% autónoma): base de datos exclusiva del Sistema de Tutorías (15 tablas de dominio + `schema_migrations`, sin dependencias externas).
+  - `tecnm_tutoring` (**Read/Write**, 100% autónoma): base de datos exclusiva del Sistema de Tutorías (16 tablas de dominio + `schema_migrations`, sin dependencias externas).
 - **Contenedores Docker (`docker-compose.yml`)**:
   - `backend` (.NET 10) y `frontend` (Vue 3 / Nginx) se conectan al PostgreSQL del host vía `host.docker.internal:host-gateway`.
 

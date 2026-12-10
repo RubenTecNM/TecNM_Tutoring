@@ -522,6 +522,45 @@ VALUES
 ON CONFLICT (carrera_id) DO NOTHING;
 
 -- =============================================================================
+-- PADRÓN MAESTRO DE ALUMNOS (Migración 25)
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS tutoring_students (
+    matricula       varchar(32)  PRIMARY KEY,
+    nombre          varchar(120) NOT NULL,
+    apellidos       varchar(120) NOT NULL DEFAULT '',
+    sexo            varchar(1)   NULL CHECK (sexo IS NULL OR sexo IN ('H', 'M')),
+    correo          varchar(254) NULL,
+    carrera_id      integer      NULL REFERENCES tutoring_careers (carrera_id),
+    semestre        smallint     NULL CHECK (semestre IS NULL OR semestre BETWEEN 1 AND 12),
+    estatus         varchar(20)  NOT NULL DEFAULT 'Activo'
+                                 CHECK (estatus IN ('Activo', 'BajaTemporal', 'BajaDefinitiva', 'Egresado')),
+    created_at      timestamptz  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_by      varchar(254) NOT NULL,
+    created_ip      varchar(45)  NOT NULL,
+    updated_at      timestamptz  NULL,
+    updated_by      varchar(254) NULL,
+    updated_ip      varchar(45)  NULL,
+    is_deleted      boolean      NOT NULL DEFAULT false,
+    deleted_at      timestamptz  NULL,
+    deleted_by      varchar(254) NULL,
+    deleted_ip      varchar(45)  NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tutoring_students_carrera_semestre
+    ON tutoring_students (carrera_id, semestre)
+    WHERE is_deleted = false;
+
+CREATE INDEX IF NOT EXISTS idx_tutoring_students_estatus
+    ON tutoring_students (estatus)
+    WHERE is_deleted = false;
+
+DROP TRIGGER IF EXISTS trg_tutoring_students_updated_at ON tutoring_students;
+CREATE TRIGGER trg_tutoring_students_updated_at
+    BEFORE UPDATE ON tutoring_students
+    FOR EACH ROW
+    EXECUTE FUNCTION update_updated_at_column();
+
+-- =============================================================================
 -- Bitácora Activa de Auditoría (Migración 21 — IFF-1026)
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS tutoring_audit_log (
@@ -610,6 +649,7 @@ BEGIN
         v_ref->>'periodo_id',
         v_ref->>'carrera_id',
         v_ref->>'clave_materia',
+        v_ref->>'matricula',
         'unknown'
     );
 
@@ -656,6 +696,7 @@ DECLARE
         'tutoring_academic_periods',
         'tutoring_careers',
         'tutoring_subjects',
+        'tutoring_students',
         'users'
     ];
 BEGIN

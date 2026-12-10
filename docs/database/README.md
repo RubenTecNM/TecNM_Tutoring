@@ -9,16 +9,17 @@
 ```text
 docs/database/
 ├── README.md                              ← Este índice
-├── DIAGRAMA_ER_TUTORIAS.md                ← Diagrama E-R vigente (15 tablas + 27 triggers)
+├── DIAGRAMA_ER_TUTORIAS.md                ← Diagrama E-R vigente (16 tablas + 29 triggers)
 ├── DEBIAN_DB_SETUP.md                     ← Guía de instalación en PostgreSQL nativo (Debian)
 ├── DR_PLAN.md                             ← Plan de Recuperación ante Desastres (RTO / RPO)
 │
-├── 02_tutoring.sql                        ← [PRODUCCIÓN] Esquema consolidado autónomo (15 tablas + 27 triggers)
+├── 02_tutoring.sql                        ← [PRODUCCIÓN] Esquema consolidado autónomo (16 tablas + 29 triggers)
 ├── 20_single_tutor_group_per_period.sql   ← [PRODUCCIÓN] Migración idempotente (1 grupo activo por tutor/periodo)
 ├── 21_audit_log_triggers.sql              ← [PRODUCCIÓN] Migración idempotente (tutoring_audit_log + triggers)
 ├── 22_external_identity_users.sql         ← [PRODUCCIÓN] Migración idempotente (users para TecNM_LoginControl)
 ├── 23_tutor_group_students.sql            ← [PRODUCCIÓN] Migración idempotente (lista de alumnos por grupo)
 ├── 24_standalone_tutoring_db.sql          ← [PRODUCCIÓN] Migración idempotente (catálogos nativos: periodos, carreras, materias)
+├── 25_tutoring_students_master.sql        ← [PRODUCCIÓN] Migración idempotente (padrón maestro de alumnos `tutoring_students`)
 │
 ├── 00_replication_hba.sh                  ← [DOCKER LOCAL] Habilita replicación streaming en pg_hba.conf
 ├── 01_users.sql                           ← [DOCKER LOCAL] Estructura limpia de tabla users (sin datos demo)
@@ -34,8 +35,9 @@ docs/database/
 
 | Archivo | Propósito | Usado por |
 | :--- | :--- | :--- |
-| `02_tutoring.sql` | Esquema consolidado de las **15 tablas de `tecnm_tutoring`** (10 operativas + 3 catálogos nativos + `tutoring_audit_log`, junto con `users`), índices, `update_updated_at_column()`, `fn_audit_trigger()`, 13 triggers `BEFORE UPDATE` y 14 triggers `AFTER INSERT/UPDATE/DELETE`. | `scripts/init-host-db.sh` · `docker-compose.local-db.yml` |
+| `02_tutoring.sql` | Esquema consolidado de las **16 tablas de `tecnm_tutoring`** (10 operativas + `tutoring_students` + 3 catálogos nativos + `tutoring_audit_log`, junto con `users`), índices, `update_updated_at_column()`, `fn_audit_trigger()`, 14 triggers `BEFORE UPDATE` y 15 triggers `AFTER INSERT/UPDATE/DELETE`. | `scripts/init-host-db.sh` · `docker-compose.local-db.yml` |
 | `22_external_identity_users.sql` | Crea/adapta `users` para identidad externa con `TecNM_LoginControl` (`external_id`, `password` nullable, `docente_clave`). | `scripts/init-host-db.sh` · `docker-compose.local-db.yml` |
+| `25_tutoring_students_master.sql` | Crea la tabla maestra `tutoring_students` (PK `matricula`, FK a `tutoring_careers`), sus triggers y backfill desde `tutoring_group_students` (ya integrada en `02_tutoring.sql`). | `scripts/init-host-db.sh --apply-migrations` |
 | `24_standalone_tutoring_db.sql` | Crea los catálogos nativos (`tutoring_academic_periods`, `tutoring_careers`, `tutoring_subjects`), catálogo base institucional y sus triggers (ya integrada en `02_tutoring.sql`). | `scripts/init-host-db.sh --apply-migrations` |
 | `23_tutor_group_students.sql` | Crea `tutoring_group_students` para listas de alumnos por grupo del tutor (ya integrada en `02_tutoring.sql`). | `scripts/init-host-db.sh --apply-migrations` |
 | `21_audit_log_triggers.sql` | Migración idempotente de `tutoring_audit_log` + `fn_audit_trigger()` + triggers de auditoría (ya integrada en `02_tutoring.sql`). | `scripts/init-host-db.sh --apply-migrations` |
@@ -81,7 +83,7 @@ Contiene las 15 migraciones incrementales previas (`04_plan_trabajo_capture.sql`
 
 | Archivo | Contenido |
 | :--- | :--- |
-| [`DIAGRAMA_ER_TUTORIAS.md`](./DIAGRAMA_ER_TUTORIAS.md) | **Diagrama E-R oficial vigente** (`tecnm_tutoring` autónoma · 15 tablas + 27 triggers). |
+| [`DIAGRAMA_ER_TUTORIAS.md`](./DIAGRAMA_ER_TUTORIAS.md) | **Diagrama E-R oficial vigente** (`tecnm_tutoring` autónoma · 16 tablas + 29 triggers). |
 | [`DEBIAN_DB_SETUP.md`](./DEBIAN_DB_SETUP.md) | Guía de instalación en servidor Debian con PostgreSQL nativo y despliegue con `scripts/deploy-server.sh`. |
 | [`DR_PLAN.md`](./DR_PLAN.md) | Plan de Recuperación ante Desastres (RTO, RPO, incidentes SEV-1/2/3, pasos de recuperación y matriz de roles). |
 | [`../specs/especificaciones_de_base_de_datos.md`](../specs/especificaciones_de_base_de_datos.md) | Especificación arquitectónica de la base de datos autónoma y reglas de auditoría. |
