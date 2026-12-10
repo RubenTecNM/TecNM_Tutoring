@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Respaldo físico base/incremental (pg_basebackup + WAL) para PostgreSQL 18 en tecnm-db.
+  Respaldo físico base/incremental (pg_basebackup + WAL) para PostgreSQL 19 en tecnm-db.
 #>
 param(
   [string]$EnvFile,
@@ -38,7 +38,7 @@ $lastManifest = Get-ChildItem -Path $BackupDir -Recurse -Filter 'backup_manifest
 
 try {
   if (-not $Base -and $summarizeWal -eq 'on' -and $lastManifest) {
-    Write-Host "[backup_incremental] Modo: INCREMENTAL NATIVO PG 18 (base: $($lastManifest.FullName))"
+    Write-Host "[backup_incremental] Modo: INCREMENTAL NATIVO PG 19 (base: $($lastManifest.FullName))"
     $prevInContainer = "/tmp/prev_manifest_${Timestamp}"
     docker cp $lastManifest.FullName "${DbContainer}:${prevInContainer}"
     docker exec $DbContainer pg_basebackup -U $PgUser -D $ContainerTmp -Ft -z -X stream --manifest-checksums=SHA256 --incremental=$prevInContainer
@@ -46,7 +46,7 @@ try {
   } else {
     Write-Host "[backup_incremental] Modo: BASE FÍSICO + WAL (-X stream, summarize_wal=$summarizeWal)"
     if ($summarizeWal -ne 'on') {
-      Write-Host '[backup_incremental] Nota: para incrementales por bloque en PG 18 habilita summarize_wal=on y wal_level=replica.'
+      Write-Host '[backup_incremental] Nota: para incrementales por bloque en PG 19 habilita summarize_wal=on y wal_level=replica.'
     }
     docker exec $DbContainer pg_basebackup -U $PgUser -D $ContainerTmp -Ft -z -X stream --manifest-checksums=SHA256
   }

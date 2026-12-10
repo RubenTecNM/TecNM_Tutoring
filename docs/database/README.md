@@ -1,6 +1,6 @@
 # Base de Datos (`docs/database/`) — Estructura Organizada
 
-> Índice técnico de scripts operativos, migraciones, automatización, diagramas y ejemplos de referencia (`tecnm_tutoring` + `tecnm_main`, PostgreSQL 18).
+> Índice técnico de scripts operativos, migraciones, automatización, diagramas y ejemplos de referencia (`tecnm_tutoring` + `tecnm_main`, PostgreSQL 19).
 
 ---
 
@@ -58,7 +58,7 @@ docs/database/
 | :--- | :--- |
 | `scripts/init-host-db.sh` · `init-host-db.ps1` | Inicialización segura de `tecnm_tutoring` en PostgreSQL nativo del host (Escenario A/B, guardia anti-destrucción, `schema_migrations`, `--verify-triggers`, `--check-docker-net`). Nunca toca BDs internas ni `pg_hba.conf`. |
 | `scripts/backup_full.sh` · `backup_full.ps1` | Respaldo lógico completo (`pg_dump -Fc -Z 6`) de `tecnm_tutoring` y `tecnm_main`, validación con `pg_restore --list` y rotación (`RETENTION_DAYS`, default 7). |
-| `scripts/backup_incremental.sh` · `backup_incremental.ps1` | Respaldo físico base/incremental PG 18 (`pg_basebackup -Ft -z -X stream` + `--incremental` cuando `summarize_wal=on`). |
+| `scripts/backup_incremental.sh` · `backup_incremental.ps1` | Respaldo físico base/incremental PG 19 (`pg_basebackup -Ft -z -X stream` + `--incremental` cuando `summarize_wal=on`). |
 | `scripts/restore_backup.sh` · `restore_backup.ps1` | Restauración controlada de archivos `.dump` con verificación previa y confirmación explícita. |
 
 ---

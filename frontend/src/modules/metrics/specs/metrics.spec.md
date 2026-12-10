@@ -24,7 +24,7 @@ Consolidar el seguimiento de coordinación, los insumos de resultados por unidad
 ## 3. Regla del Umbral del 90% y Reporte Semestral Final
 - **Condición de habilitación (9 de 10):** El cierre/elaboración oficial del **Reporte Semestral Final** (`ReporteSemestralCoordinador`) se habilita cuando los tutores cumplan al menos el **90% de entregas (9 de 10)** en el periodo activo (`vw_metrics_final_report_readiness`).
 - **Bloqueo en backend:** Si `< 90%`, `POST /api/metrics/final-report/finalize` responde `409 Conflict` (`code: "THRESHOLD_NOT_MET"`). La vista previa de borrador permanece disponible.
-- **Consolidación:** Integra datos maestros de PostgreSQL 18 (`snake_case`), avance de cumplimiento, evaluaciones, índices de `Resultados-por-unidad FINAL.xls` y evidencias fotográficas aplicables.
+- **Consolidación:** Integra datos maestros de PostgreSQL 19 (`snake_case`), avance de cumplimiento, evaluaciones, índices de `Resultados-por-unidad FINAL.xls` y evidencias fotográficas aplicables.
 - **Preservación de plantillas `.xlsx`:** Inyección de datos por `sheet_key` respetando hojas, celdas combinadas, estilos y fórmulas existentes (nunca sobrescribir celdas con fórmula salvo mapeo explícito).
 
 ---

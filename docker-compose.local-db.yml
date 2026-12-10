@@ -1,5 +1,5 @@
 # ==============================================================================
-# TecNM Tutorías — Override de Desarrollo Local (PostgreSQL 18 + Réplica en Docker)
+# TecNM Tutorías — Override de Desarrollo Local (PostgreSQL 19 + Réplica en Docker)
 # Uso: docker compose -f docker-compose.yml -f docker-compose.local-db.yml up -d --build
 # ==============================================================================
 
@@ -12,7 +12,7 @@ volumes:
 services:
 
   db:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     container_name: tecnm-db
     restart: unless-stopped
     cpus: 1.0
@@ -52,7 +52,7 @@ services:
       start_period: 15s
 
   db-replica:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     container_name: tecnm-db-replica
     restart: unless-stopped
     cpus: 0.5
@@ -61,7 +61,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-tecnm_tutoring}
       POSTGRES_USER: ${POSTGRES_USER:-tecnm_app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
-      PGDATA: /var/lib/postgresql/18/docker
+      PGDATA: /var/lib/postgresql/19/docker
     ports:
       - "${DB_REPLICA_PORT:-5440}:5432"
     volumes:

@@ -96,7 +96,7 @@ fi
 # ------------------------------------------------------------------------------
 PSQL_BIN="$(command -v psql || true)"
 if [[ -z "$PSQL_BIN" ]]; then
-  for ver in 18 19 17 16 15; do
+  for ver in 19 18 17 16 15; do
     if [[ -x "/usr/lib/postgresql/$ver/bin/psql" ]]; then
       PSQL_BIN="/usr/lib/postgresql/$ver/bin/psql"
       break
@@ -221,7 +221,7 @@ PG_VERSION="$(psql_exec "$POSTGRES_DB" -tAc "SHOW server_version;")"
 PG_VERSION_NUM="$(psql_exec "$POSTGRES_DB" -tAc "SHOW server_version_num;" | tr -d '[:space:]')"
 echo "  [OK] Conectado a PostgreSQL $PG_VERSION ($PG_HOST:$PG_PORT/$POSTGRES_DB)"
 if [[ "$PG_VERSION_NUM" -lt 160000 ]]; then
-  echo "  [WARN] Se recomienda PostgreSQL 16+ (versión objetivo: 18). Detectado: $PG_VERSION" >&2
+  echo "  [WARN] Se recomienda PostgreSQL 16+ (versión objetivo: 19). Detectado: $PG_VERSION" >&2
 fi
 
 # ------------------------------------------------------------------------------
@@ -385,7 +385,7 @@ if [[ "$CHECK_DOCKER_NET" == "1" ]]; then
     --add-host=host.docker.internal:host-gateway \
     -e PGPASSWORD="$POSTGRES_PASSWORD" \
     -e PGSSLMODE="$PG_SSL_MODE" \
-    postgres:18-alpine \
+    postgres:19-alpine \
     psql -h "$DOCKER_PG_HOST" -p "$PG_PORT" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT 'docker_net_ok';"
   echo "  [OK] Conectividad Docker -> PostgreSQL del host verificada."
 else

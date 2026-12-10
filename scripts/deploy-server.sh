@@ -7,7 +7,7 @@
 #   2. Valida variables obligatorias (sin imprimir secretos).
 #   3. Modo servidor: inicializa/migra tecnm_tutoring en PostgreSQL del host vía
 #      docs/database/scripts/init-host-db.sh (sin tocar BDs internas ni pg_hba).
-#      Modo --local-db: levanta PostgreSQL 18 + réplica en Docker.
+#      Modo --local-db: levanta PostgreSQL 19 + réplica en Docker.
 #   4. Construye y levanta contenedores con docker compose.
 #   5. Verifica respuesta HTTP 200 en /api/health.
 # ==============================================================================
@@ -33,7 +33,7 @@ Opciones:
   --env-file <ruta>     Archivo .env a usar (por defecto: .env en la raíz).
   --configure           Ejecuta el asistente scripts/setup-env.sh antes de desplegar.
   --auto-env            Si falta .env, lo genera automáticamente sin preguntas.
-  --local-db            Usa docker-compose.local-db.yml (PostgreSQL 18 + réplica en Docker).
+  --local-db            Usa docker-compose.local-db.yml (PostgreSQL 19 + réplica en Docker).
   --skip-db-init        Omite docs/database/scripts/init-host-db.sh (modo servidor).
   --verify-triggers     Pasa --verify-triggers a init-host-db.sh (smoke test con ROLLBACK).
   --check-docker-net    Pasa --check-docker-net a init-host-db.sh.
@@ -139,7 +139,7 @@ if (( ${#JWT_SECRET_KEY} < 32 )); then
 fi
 
 if [[ "$LOCAL_DB" -eq 1 ]]; then
-  echo "[1/3] Modo --local-db activo: PostgreSQL 18 + réplica se inicializarán dentro de Docker."
+  echo "[1/3] Modo --local-db activo: PostgreSQL 19 + réplica se inicializarán dentro de Docker."
 elif [[ "$SKIP_DB_INIT" -eq 0 ]]; then
   echo "[1/3] Inicializando/migrando esquema propio en PostgreSQL del host..."
   INIT_ARGS=(--env-file "$ENV_FILE" --apply-migrations)

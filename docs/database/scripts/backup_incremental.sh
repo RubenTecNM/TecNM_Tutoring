@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Respaldo físico base/incremental (pg_basebackup + WAL) para PostgreSQL 18 en tecnm-db.
-# Si summarize_wal=on y existe manifest previo, usa respaldo incremental nativo PG 18 (--incremental).
+# Respaldo físico base/incremental (pg_basebackup + WAL) para PostgreSQL 19 en tecnm-db.
+# Si summarize_wal=on y existe manifest previo, usa respaldo incremental nativo PG 19 (--incremental).
 # En otro caso realiza respaldo físico base con WAL embebido (-X stream) + manifest SHA256.
 set -euo pipefail
 
@@ -37,7 +37,7 @@ cleanup() {
 trap cleanup EXIT
 
 if [[ "$FORCE_BASE" != "--base" && "$SUMMARIZE_WAL" == "on" && -n "$LAST_MANIFEST" ]]; then
-  echo "[backup_incremental] Modo: INCREMENTAL NATIVO PG 18 (base: $LAST_MANIFEST)"
+  echo "[backup_incremental] Modo: INCREMENTAL NATIVO PG 19 (base: $LAST_MANIFEST)"
   docker cp "$LAST_MANIFEST" "$DB_CONTAINER:/tmp/prev_manifest_${TIMESTAMP}"
   docker exec "$DB_CONTAINER" pg_basebackup -U "$PG_USER" -D "$CONTAINER_TMP" \
     -Ft -z -X stream --manifest-checksums=SHA256 \
@@ -46,7 +46,7 @@ if [[ "$FORCE_BASE" != "--base" && "$SUMMARIZE_WAL" == "on" && -n "$LAST_MANIFES
 else
   echo "[backup_incremental] Modo: BASE FÍSICO + WAL (-X stream, summarize_wal=$SUMMARIZE_WAL)"
   if [[ "$SUMMARIZE_WAL" != "on" ]]; then
-    echo "[backup_incremental] Nota: para incrementales por bloque en PG 18 habilita summarize_wal=on y wal_level=replica."
+    echo "[backup_incremental] Nota: para incrementales por bloque en PG 19 habilita summarize_wal=on y wal_level=replica."
   fi
   docker exec "$DB_CONTAINER" pg_basebackup -U "$PG_USER" -D "$CONTAINER_TMP" \
     -Ft -z -X stream --manifest-checksums=SHA256

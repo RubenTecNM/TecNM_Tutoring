@@ -1,6 +1,6 @@
 -- =============================================================================
 -- BD PRINCIPAL (espejo de desarrollo, SOLO LECTURA desde la API)
--- Motor: PostgreSQL 18 · Base: tecnm_main (separada de la BD de Tutorías)
+-- Motor: PostgreSQL 19 · Base: tecnm_main (separada de la BD de Tutorías)
 -- Origen: estructura_tablas.sql / estructura_usuarios_alumnos.sql (SET_MX, SQL Server)
 -- Reglas:
 --   * snake_case. Sin FK desde/hacia la BD de Tutorías (solo llaves lógicas).

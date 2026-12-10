@@ -9,7 +9,7 @@ Este archivo añade responsabilidades exclusivas del frontend. No duplica contra
 
 ## 1. Dominio y Reglas de Captura
 
-Migra el flujo del tutor de subida de archivos arbitrarios a **tareas/formularios estructurados pre-rellenados** desde PostgreSQL 18 (`snake_case`), manteniendo el monitoreo de cumplimiento de los 54 docentes y el semáforo de mora para `Admin`[cite: 3, 4, 5, 6].
+Migra el flujo del tutor de subida de archivos arbitrarios a **tareas/formularios estructurados pre-rellenados** desde PostgreSQL 19 (`snake_case`), manteniendo el monitoreo de cumplimiento de los 54 docentes y el semáforo de mora para `Admin`[cite: 3, 4, 5, 6].
 
 **Reglas de negocio de captura y exportación:**
 - **Sin subida de archivos como flujo principal:** El tutor no sube archivos arbitrarios. El sistema pre-rellena datos existentes en BD (alumnos, matrículas, números de lista, carrera, semestre, grupo, turno, tutor) y el docente completa únicamente campos faltantes (checklists, calificaciones/incidencias, observaciones y datos requeridos).

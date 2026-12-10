@@ -1,6 +1,6 @@
 # Diagrama Entidad-Relación — Base de Datos de Tutorías (`tecnm_tutoring`)
 
-> Esquema real vigente en PostgreSQL 18 (`02_tutoring.sql` + `21_audit_log_triggers.sql` + `22_external_identity_users.sql`).
+> Esquema real vigente en PostgreSQL 19 (`02_tutoring.sql` + `21_audit_log_triggers.sql` + `22_external_identity_users.sql`).
 > **11 tablas de dominio** en `tecnm_tutoring` (9 operativas de tutoría + `users` + `tutoring_audit_log`) + `schema_migrations` (control de despliegues en servidor). Sin relaciones físicas con `tecnm_main`.
 
 ---
@@ -10,7 +10,7 @@
 ```mermaid
 flowchart LR
     LC[TecNM_LoginControl] -->|Identidad externa / SSO| API[Backend .NET 10 Web API]
-    API -->|DefaultConnection · TecNMDbContext R/W| MASTER[(tecnm_tutoring · PostgreSQL 18 Maestro)]
+    API -->|DefaultConnection · TecNMDbContext R/W| MASTER[(tecnm_tutoring · PostgreSQL 19 Maestro)]
     API -->|MainConnection · MainDbContext Read-Only| MAIN[(tecnm_main · Catálogos Escolares)]
     API -.->|ReadReplicaConnection · Opcional Reportes| REPLICA[(tecnm-db-replica · Hot Standby RO)]
     MASTER -->|Streaming WAL + summarize_wal=on| REPLICA

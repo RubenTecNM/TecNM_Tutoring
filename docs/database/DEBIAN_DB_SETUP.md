@@ -104,7 +104,7 @@ El script [`init-host-db.sh`](./scripts/init-host-db.sh) ejecuta 6 etapas secuen
    - **9 triggers `BEFORE UPDATE`** (`*_updated_at`) para actualización automática de `updated_at`.
    - **10 triggers `AFTER INSERT OR UPDATE OR DELETE`** (`trg_audit_*`) que alimentan `tutoring_audit_log` (redactando `users.password` y `tutoring_deliverable_photo_evidence.content`, omitiendo updates sin cambios reales).
 5. **Prueba funcional de triggers `[5/6]`** (`--verify-triggers`): ejecuta `INSERT`/`UPDATE`/no-op `UPDATE` dentro de una transacción con `ROLLBACK` final, validando en vivo `update_updated_at_column()` y `fn_audit_trigger()` sin dejar datos residuales.
-6. **Prueba de red Docker `[6/6]`** (`--check-docker-net`): lanza un contenedor efímero `postgres:18-alpine` con `--add-host=host.docker.internal:host-gateway` para comprobar que el backend podrá alcanzar el PostgreSQL del host.
+6. **Prueba de red Docker `[6/6]`** (`--check-docker-net`): lanza un contenedor efímero `postgres:19-alpine` con `--add-host=host.docker.internal:host-gateway` para comprobar que el backend podrá alcanzar el PostgreSQL del host.
 
 ### Opciones CLI disponibles
 
@@ -149,7 +149,7 @@ bash scripts/deploy-server.sh --verify-triggers --check-docker-net
 # 3. Reconfigurar .env interactivamente y reconstruir
 bash scripts/deploy-server.sh --configure
 
-# 4. Arranque rápido en desarrollo local con PostgreSQL 18 en Docker (sin preguntas si falta .env)
+# 4. Arranque rápido en desarrollo local con PostgreSQL 19 en Docker (sin preguntas si falta .env)
 bash scripts/deploy-server.sh --local-db --auto-env
 
 # 5. Consultar estado / salud o detener contenedores (sin borrar volúmenes)

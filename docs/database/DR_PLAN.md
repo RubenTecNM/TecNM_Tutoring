@@ -29,9 +29,9 @@
 | Tipo | Script | Frecuencia recomendada | Retención | Verificación |
 | :--- | :--- | :--- | :--- | :--- |
 | **Completo lógico (`pg_dump -Fc -Z 6`)** | `backup_full.sh` / `backup_full.ps1` | Diario `02:00` (cron / Task Scheduler) | `7 días` (`RETENTION_DAYS`) | `pg_restore --list` automático sobre cada `.dump`. |
-| **Físico base / Incremental PG 18 (`pg_basebackup`)** | `backup_incremental.sh` / `backup_incremental.ps1` | Base semanal (domingo) + incremental cada 6 h | `14 días` | `backup_manifest` con checksums `SHA256`. |
+| **Físico base / Incremental PG 19 (`pg_basebackup`)** | `backup_incremental.sh` / `backup_incremental.ps1` | Base semanal (domingo) + incremental cada 6 h | `14 días` | `backup_manifest` con checksums `SHA256`. |
 
-> **Nota PostgreSQL 18 (Incrementales nativos):** con `summarize_wal = on` y `wal_level = replica`, `backup_incremental` ejecuta `pg_basebackup --incremental=<manifest_previo>` (respaldo incremental por bloque nativo de PG 18). Sin `summarize_wal = on`, cae automáticamente a respaldo físico base con WAL embebido (`-X stream`).
+> **Nota PostgreSQL 19 (Incrementales nativos):** con `summarize_wal = on` y `wal_level = replica`, `backup_incremental` ejecuta `pg_basebackup --incremental=<manifest_previo>` (respaldo incremental por bloque nativo de PG 19). Sin `summarize_wal = on`, cae automáticamente a respaldo físico base con WAL embebido (`-X stream`).
 
 ---
 
