@@ -20,6 +20,7 @@ docs/database/
 ├── 23_tutor_group_students.sql            ← [PRODUCCIÓN] Migración idempotente (lista de alumnos por grupo)
 ├── 24_standalone_tutoring_db.sql          ← [PRODUCCIÓN] Migración idempotente (catálogos nativos: periodos, carreras, materias)
 ├── 25_tutoring_students_master.sql        ← [PRODUCCIÓN] Migración idempotente (padrón maestro de alumnos `tutoring_students`)
+├── 26_allow_pending_user_role.sql         ← [PRODUCCIÓN] Migración idempotente (permite rol `'Pending'` en `ck_users_role`)
 │
 ├── 00_replication_hba.sh                  ← [DOCKER LOCAL] Habilita replicación streaming en pg_hba.conf
 ├── 01_users.sql                           ← [DOCKER LOCAL] Estructura limpia de tabla users (sin datos demo)
@@ -37,6 +38,7 @@ docs/database/
 | :--- | :--- | :--- |
 | `02_tutoring.sql` | Esquema consolidado de las **16 tablas de `tecnm_tutoring`** (10 operativas + `tutoring_students` + 3 catálogos nativos + `tutoring_audit_log`, junto con `users`), índices, `update_updated_at_column()`, `fn_audit_trigger()`, 14 triggers `BEFORE UPDATE` y 15 triggers `AFTER INSERT/UPDATE/DELETE`. | `scripts/init-host-db.sh` · `docker-compose.local-db.yml` |
 | `22_external_identity_users.sql` | Crea/adapta `users` para identidad externa con `TecNM_LoginControl` (`external_id`, `password` nullable, `docente_clave`). | `scripts/init-host-db.sh` · `docker-compose.local-db.yml` |
+| `26_allow_pending_user_role.sql` | Actualiza `ck_users_role` en `users` para permitir `('Admin', 'User', 'Pending')` en altas automáticas por `TecNM_LoginControl`. | `scripts/init-host-db.sh --apply-migrations` |
 | `25_tutoring_students_master.sql` | Crea la tabla maestra `tutoring_students` (PK `matricula`, FK a `tutoring_careers`), sus triggers y backfill desde `tutoring_group_students` (ya integrada en `02_tutoring.sql`). | `scripts/init-host-db.sh --apply-migrations` |
 | `24_standalone_tutoring_db.sql` | Crea los catálogos nativos (`tutoring_academic_periods`, `tutoring_careers`, `tutoring_subjects`), catálogo base institucional y sus triggers (ya integrada en `02_tutoring.sql`). | `scripts/init-host-db.sh --apply-migrations` |
 | `23_tutor_group_students.sql` | Crea `tutoring_group_students` para listas de alumnos por grupo del tutor (ya integrada en `02_tutoring.sql`). | `scripts/init-host-db.sh --apply-migrations` |

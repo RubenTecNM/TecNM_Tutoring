@@ -19,12 +19,7 @@ export const http = axios.create({
 http.interceptors.response.use(
   (response) => response,
   async (error) => {
-    const isUnauthorized = error.response?.status === 401
-    const isLoginRequest = error.config?.url
-      ?.replace(/\?.*$/, '')
-      .endsWith('/auth/login')
-
-    if (isUnauthorized && !isLoginRequest) {
+    if (error.response?.status === 401) {
       clearAuthSession()
       clearSessionMarker()
 

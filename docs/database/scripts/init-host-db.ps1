@@ -59,6 +59,7 @@ try {
   $mig23 = Join-Path $RepoRoot 'docs\database\23_tutor_group_students.sql'
   $mig24 = Join-Path $RepoRoot 'docs\database\24_standalone_tutoring_db.sql'
   $mig25 = Join-Path $RepoRoot 'docs\database\25_tutoring_students_master.sql'
+  $mig26 = Join-Path $RepoRoot 'docs\database\26_allow_pending_user_role.sql'
 
   if ($coreCount -eq '0') {
     Write-Host '  [INFO] Base vacía detectada. Aplicando 22_external_identity_users.sql y 02_tutoring.sql...'
@@ -67,8 +68,8 @@ try {
     & psql -v ON_ERROR_STOP=1 -h $PgHost -p $PgPort -U $PgUser -d $PgDb -f $tut02
     if ($LASTEXITCODE -ne 0) { throw 'Error aplicando 02_tutoring.sql' }
   } else {
-    Write-Host '  [OK] Base ya inicializada. Aplicando migraciones idempotentes 22, 21, 23, 24 y 25...'
-    foreach ($m in @($mig22, $mig21, $mig23, $mig24, $mig25)) {
+    Write-Host '  [OK] Base ya inicializada. Aplicando migraciones idempotentes 22, 21, 23, 24, 25 y 26...'
+    foreach ($m in @($mig22, $mig21, $mig23, $mig24, $mig25, $mig26)) {
       & psql -v ON_ERROR_STOP=1 -h $PgHost -p $PgPort -U $PgUser -d $PgDb -f $m
       if ($LASTEXITCODE -ne 0) { throw "Error aplicando $m" }
     }

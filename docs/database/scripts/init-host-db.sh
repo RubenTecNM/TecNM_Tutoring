@@ -35,7 +35,7 @@ Opciones:
   --env-file <ruta>     Archivo .env a cargar (por defecto: .env en la raíz).
   --host <host>         Sobrescribe host PostgreSQL para la conexión CLI.
   --port <puerto>       Sobrescribe puerto PostgreSQL para la conexión CLI.
-  --apply-migrations    Aplica migraciones incrementales pendientes (20..25).
+  --apply-migrations    Aplica migraciones incrementales pendientes (20..26).
   --verify-triggers     Ejecuta prueba funcional de triggers en transacción con ROLLBACK.
   --check-docker-net    Verifica conectividad Docker -> PostgreSQL del host.
   -h, --help            Muestra esta ayuda.
@@ -251,6 +251,7 @@ MIGRATION_FILES=(
   "$DB_DIR/23_tutor_group_students.sql"
   "$DB_DIR/24_standalone_tutoring_db.sql"
   "$DB_DIR/25_tutoring_students_master.sql"
+  "$DB_DIR/26_allow_pending_user_role.sql"
 )
 
 if [[ "$CORE_COUNT" == "0" ]]; then
@@ -266,6 +267,7 @@ if [[ "$CORE_COUNT" == "0" ]]; then
   record_migration "$DB_DIR/23_tutor_group_students.sql"
   record_migration "$DB_DIR/24_standalone_tutoring_db.sql"
   record_migration "$DB_DIR/25_tutoring_students_master.sql"
+  record_migration "$DB_DIR/26_allow_pending_user_role.sql"
   echo "  [OK] Esquema base aplicado y registrado en schema_migrations."
 else
   echo "  [OK] Esquema existente detectado (guardia anti-destrucción activa; no se re-aplica 02_tutoring.sql)."
@@ -331,7 +333,7 @@ DECLARE
   v_leaked_pwd boolean;
 BEGIN
   INSERT INTO users (username, email, password, name, role, docente_clave)
-  VALUES ('__smoke_trigger_user', '__smoke_trigger@monclova.tecnm.mx', 'smoke-secret', 'Smoke Test', 'User', 'SMK01');
+  VALUES ('__smoke_trigger_user', '__smoke_trigger@monclova.tecnm.mx', 'smoke-secret', 'Smoke Test', 'Pending', 'SMK01');
 
   SELECT (COALESCE(new_data, '{}'::jsonb) ? 'password')
     INTO v_leaked_pwd

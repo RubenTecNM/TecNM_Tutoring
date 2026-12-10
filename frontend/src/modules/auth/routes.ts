@@ -16,9 +16,9 @@ export const authRoutes: RouteRecordRaw[] = [
 
 export const authenticatedAuthRoutes: RouteRecordRaw[] = [
   {
-    path: '',
+    path: 'session',
     name: 'session',
     component: () => import('./views/SessionView.vue'),
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, title: 'Sesión y guía UI' },
   },
 ]
