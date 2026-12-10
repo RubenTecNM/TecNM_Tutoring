@@ -150,23 +150,39 @@ POSTGRES_USER_VAL="$(prompt_val "Usuario PostgreSQL" "$PG_USER_DEF")"
 POSTGRES_PASSWORD_VAL="$(prompt_secret "Contraseña PostgreSQL ($POSTGRES_USER_VAL)" "${POSTGRES_PASSWORD:-}" "$(gen_password_hex)")"
 POSTGRES_SSL_MODE_VAL="$(prompt_val "Modo SSL PostgreSQL (Disable|Prefer|Require)" "$PG_SSL_DEF")"
 
-# 2. BD institucional de lectura (tecnm_main)
-MAIN_HOST_DEF="${MAIN_DB_HOST:-$POSTGRES_HOST_VAL}"
-MAIN_PORT_DEF="${MAIN_DB_PORT:-$POSTGRES_PORT_VAL}"
-MAIN_DB_DEF="${MAIN_DB:-tecnm_main}"
-MAIN_USER_DEF="${MAIN_DB_USER:-$POSTGRES_USER_VAL}"
-MAIN_SSL_DEF="${MAIN_DB_SSL_MODE:-$POSTGRES_SSL_MODE_VAL}"
-MAIN_PASS_CURRENT="${MAIN_DB_PASSWORD:-}"
-if is_placeholder "$MAIN_PASS_CURRENT"; then
-  MAIN_PASS_CURRENT="$POSTGRES_PASSWORD_VAL"
-fi
+# 2. BD institucional de lectura (tecnm_main — opcional; si no existe, queda en blanco y usa modo autónomo)
+MAIN_DB_HOST_VAL=""
+MAIN_DB_PORT_VAL=""
+MAIN_DB_VAL=""
+MAIN_DB_USER_VAL=""
+MAIN_DB_PASSWORD_VAL=""
+MAIN_DB_SSL_MODE_VAL=""
 
-MAIN_DB_HOST_VAL="$(prompt_val "Host BD Escolar (tecnm_main)" "$MAIN_HOST_DEF")"
-MAIN_DB_PORT_VAL="$(prompt_val "Puerto BD Escolar" "$MAIN_PORT_DEF")"
-MAIN_DB_VAL="$(prompt_val "Nombre BD Escolar" "$MAIN_DB_DEF")"
-MAIN_DB_USER_VAL="$(prompt_val "Usuario BD Escolar (solo lectura)" "$MAIN_USER_DEF")"
-MAIN_DB_PASSWORD_VAL="$(prompt_secret "Contraseña BD Escolar" "$MAIN_PASS_CURRENT" "$POSTGRES_PASSWORD_VAL")"
-MAIN_DB_SSL_MODE_VAL="$MAIN_SSL_DEF"
+if [[ "$MODE" == "local" ]]; then
+  MAIN_DB_VAL="${MAIN_DB:-tecnm_main}"
+elif [[ "$AUTO_MODE" -eq 0 ]]; then
+  echo
+  read -r -p "¿El servidor tiene una BD escolar separada (tecnm_main)? [s/N]: " has_main_db
+  if [[ "${has_main_db,,}" == "s" || "${has_main_db,,}" == "si" || "${has_main_db,,}" == "sí" ]]; then
+    MAIN_HOST_DEF="${MAIN_DB_HOST:-$POSTGRES_HOST_VAL}"
+    MAIN_PORT_DEF="${MAIN_DB_PORT:-$POSTGRES_PORT_VAL}"
+    MAIN_DB_DEF="${MAIN_DB:-tecnm_main}"
+    MAIN_USER_DEF="${MAIN_DB_USER:-$POSTGRES_USER_VAL}"
+    MAIN_SSL_DEF="${MAIN_DB_SSL_MODE:-$POSTGRES_SSL_MODE_VAL}"
+    MAIN_PASS_CURRENT="${MAIN_DB_PASSWORD:-}"
+    if is_placeholder "$MAIN_PASS_CURRENT"; then
+      MAIN_PASS_CURRENT="$POSTGRES_PASSWORD_VAL"
+    fi
+    MAIN_DB_HOST_VAL="$(prompt_val "Host BD Escolar" "$MAIN_HOST_DEF")"
+    MAIN_DB_PORT_VAL="$(prompt_val "Puerto BD Escolar" "$MAIN_PORT_DEF")"
+    MAIN_DB_VAL="$(prompt_val "Nombre BD Escolar" "$MAIN_DB_DEF")"
+    MAIN_DB_USER_VAL="$(prompt_val "Usuario BD Escolar (solo lectura)" "$MAIN_USER_DEF")"
+    MAIN_DB_PASSWORD_VAL="$(prompt_secret "Contraseña BD Escolar" "$MAIN_PASS_CURRENT" "$POSTGRES_PASSWORD_VAL")"
+    MAIN_DB_SSL_MODE_VAL="$MAIN_SSL_DEF"
+  else
+    echo "  [OK] Modo autónomo activado: los catálogos (periodos y carreras) vivirán en $POSTGRES_DB."
+  fi
+fi
 
 # 3. Puertos y JWT
 BACKEND_PORT_VAL="$(prompt_val "Puerto Backend (.NET)" "${BACKEND_PORT:-6090}")"

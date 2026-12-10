@@ -288,12 +288,27 @@ else
   fi
 fi
 
+# Modo autónomo (sin BD escolar externa): si MAIN_DB está vacío o coincide con POSTGRES_DB,
+# asegura las 6 tablas de catálogo (periodos, carreras, etc.) dentro de POSTGRES_DB.
+if [[ -z "${MAIN_DB:-}" || "${MAIN_DB:-}" == "$POSTGRES_DB" ]]; then
+  if [[ -f "$DB_DIR/24_standalone_catalogs.sql" ]]; then
+    ensure_migrations_table
+    cat_sum="$(sha256_file "$DB_DIR/24_standalone_catalogs.sql")"
+    prev_cat="$(psql_exec "$POSTGRES_DB" -tAc "SELECT checksum FROM schema_migrations WHERE filename = '24_standalone_catalogs.sql';" | tr -d '[:space:]')"
+    if [[ -z "$prev_cat" || "$prev_cat" != "$cat_sum" ]]; then
+      echo "  [INFO] Modo autónomo (sin MAIN_DB separada): aplicando catálogos base (24_standalone_catalogs.sql)..."
+      psql_exec "$POSTGRES_DB" -q -f "$DB_DIR/24_standalone_catalogs.sql"
+      record_migration "$DB_DIR/24_standalone_catalogs.sql"
+    fi
+  fi
+fi
+
 # ------------------------------------------------------------------------------
 # Paso 4: Verificación estructural de tablas, funciones y triggers
 # ------------------------------------------------------------------------------
 echo "[4/6] Verificando integridad estructural (tablas, funciones y triggers)..."
 TABLE_COUNT="$(psql_exec "$POSTGRES_DB" -tAc \
-  "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name <> 'schema_migrations';" | tr -d '[:space:]')"
+  "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name NOT IN ('schema_migrations','periodos','departamentos','carreras','asignaturas','docentes','alumnos');" | tr -d '[:space:]')"
 UPDATED_AT_TRIGGERS="$(psql_exec "$POSTGRES_DB" -tAc \
   "SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgname LIKE '%_updated_at';" | tr -d '[:space:]')"
 AUDIT_TRIGGERS="$(psql_exec "$POSTGRES_DB" -tAc \
