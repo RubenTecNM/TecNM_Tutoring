@@ -1,0 +1,100 @@
+# ==============================================================================
+# TecNM Tutorías — Override de Desarrollo Local (PostgreSQL 19 + Réplica en Docker)
+# Uso: docker compose -f docker-compose.yml -f docker-compose.local-db.yml up -d --build
+# ==============================================================================
+
+volumes:
+  postgres_data:
+    name: tecnm_postgres_data
+  postgres_replica_data:
+    name: tecnm_postgres_replica_data
+
+services:
+
+  db:
+    image: postgres:19-alpine
+    container_name: tecnm-db
+    restart: unless-stopped
+    cpus: 1.0
+    mem_limit: 1g
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=replica"
+      - "-c"
+      - "max_wal_senders=10"
+      - "-c"
+      - "max_replication_slots=10"
+      - "-c"
+      - "hot_standby=on"
+      - "-c"
+      - "summarize_wal=on"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tecnm_tutoring}
+      POSTGRES_USER: ${POSTGRES_USER:-tecnm_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
+    ports:
+      - "${DB_PORT:-5439}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+      - ./docs/database/00_replication_hba.sh:/docker-entrypoint-initdb.d/00_replication_hba.sh:ro
+      - ./docs/database/01_users.sql:/docker-entrypoint-initdb.d/01_users.sql:ro
+      - ./docs/database/02_tutoring.sql:/docker-entrypoint-initdb.d/02_tutoring.sql:ro
+      - ./docs/database/03_main_legacy.sql:/docker-entrypoint-initdb.d/03_main_legacy.sql:ro
+      - ./docs/database/22_external_identity_users.sql:/docker-entrypoint-initdb.d/22_external_identity_users.sql:ro
+    networks:
+      - tecnm_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tecnm_app} -d ${POSTGRES_DB:-tecnm_tutoring}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  db-replica:
+    image: postgres:19-alpine
+    container_name: tecnm-db-replica
+    restart: unless-stopped
+    cpus: 0.5
+    mem_limit: 512m
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tecnm_tutoring}
+      POSTGRES_USER: ${POSTGRES_USER:-tecnm_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
+      PGDATA: /var/lib/postgresql/19/docker
+    ports:
+      - "${DB_REPLICA_PORT:-5440}:5432"
+    volumes:
+      - postgres_replica_data:/var/lib/postgresql
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ ! -s "$$PGDATA/PG_VERSION" ]; then
+          mkdir -p "$$PGDATA"
+          chown -R postgres:postgres "$$PGDATA"
+          chmod 0700 "$$PGDATA"
+          until pg_isready -h db -p 5432 -U "$$POSTGRES_USER"; do sleep 2; done
+          PGPASSWORD="$$POSTGRES_PASSWORD" su -s /bin/sh postgres -c 'pg_basebackup -h db -p 5432 -U "'"$$POSTGRES_USER"'" -D "'"$$PGDATA"'" -Fp -Xs -P -R'
+        fi
+        exec docker-entrypoint.sh postgres -c hot_standby=on
+    networks:
+      - tecnm_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tecnm_app} -d ${POSTGRES_DB:-tecnm_tutoring}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  backend:
+    environment:
+      - ConnectionStrings__DefaultConnection=Host=db;Port=5432;Database=${POSTGRES_DB:-tecnm_tutoring};Username=${POSTGRES_USER:-tecnm_app};Password=${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
+      - ConnectionStrings__MainConnection=Host=db;Port=5432;Database=${MAIN_DB:-${POSTGRES_DB:-tecnm_tutoring}};Username=${POSTGRES_USER:-tecnm_app};Password=${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
+      - ConnectionStrings__ReadReplicaConnection=Host=db-replica;Port=5432;Database=${POSTGRES_DB:-tecnm_tutoring};Username=${POSTGRES_USER:-tecnm_app};Password=${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
+    depends_on:
+      db:
+        condition: service_healthy

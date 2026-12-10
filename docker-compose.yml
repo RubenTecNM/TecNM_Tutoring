@@ -1,42 +1,22 @@
+# ==============================================================================
+# TecNM Tutorías — Stack de Servidor (PostgreSQL Nativo en Host)
+#
+# - Levanta únicamente backend y frontend; PostgreSQL corre nativamente en el
+#   servidor institucional (POSTGRES_HOST, default: host.docker.internal).
+# - Para desarrollo local con PostgreSQL + réplica en Docker, combinar con:
+#     docker compose -f docker-compose.yml -f docker-compose.local-db.yml up -d --build
+# ==============================================================================
+
 networks:
   tecnm_network:
     driver: bridge
     name: tecnm_tutoring_network
 
 volumes:
-  postgres_data:
-    name: tecnm_postgres_data
   uploads_data:
     name: tecnm_uploads_data
 
 services:
-
-  # ── Base de Datos PostgreSQL 18 ──────────────────────────────────────────────
-  db:
-    image: postgres:18-alpine
-    container_name: tecnm-db
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-tecnm_tutoring}
-      POSTGRES_USER: ${POSTGRES_USER:-tecnm_app}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
-    ports:
-      - "${DB_PORT:-5439}:5432"
-    volumes:
-      # PG 18: montar en /var/lib/postgresql (PGDATA = /var/lib/postgresql/18/docker)
-      - postgres_data:/var/lib/postgresql
-      # Init scripts — orden lexicográfico (solo en volumen vacío)
-      - ./docs/database/01_users.sql:/docker-entrypoint-initdb.d/01_users.sql:ro
-      - ./docs/database/02_tutoring.sql:/docker-entrypoint-initdb.d/02_tutoring.sql:ro
-      - ./docs/database/03_main_legacy.sql:/docker-entrypoint-initdb.d/03_main_legacy.sql:ro
-    networks:
-      - tecnm_network
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tecnm_app} -d ${POSTGRES_DB:-tecnm_tutoring}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 15s
 
   # ── Backend .NET 10 Web API ──────────────────────────────────────────────────
   backend:
@@ -45,21 +25,31 @@ services:
       dockerfile: Dockerfile
     container_name: tecnm-backend
     restart: unless-stopped
+    cpus: 1.0
+    mem_limit: 1g
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:6090
-      - ConnectionStrings__DefaultConnection=Host=db;Port=5432;Database=${POSTGRES_DB:-tecnm_tutoring};Username=${POSTGRES_USER:-tecnm_app};Password=${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
+      - ConnectionStrings__DefaultConnection=Host=${POSTGRES_HOST:-host.docker.internal};Port=${POSTGRES_PORT:-5432};Database=${POSTGRES_DB:-tecnm_tutoring};Username=${POSTGRES_USER:-tecnm_app};Password=${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida};Ssl Mode=${POSTGRES_SSL_MODE:-Prefer}
+      - ConnectionStrings__MainConnection=Host=${MAIN_DB_HOST:-${POSTGRES_HOST:-host.docker.internal}};Port=${MAIN_DB_PORT:-${POSTGRES_PORT:-5432}};Database=${MAIN_DB:-${POSTGRES_DB:-tecnm_tutoring}};Username=${MAIN_DB_USER:-${POSTGRES_USER:-tecnm_app}};Password=${MAIN_DB_PASSWORD:-${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}};Ssl Mode=${MAIN_DB_SSL_MODE:-${POSTGRES_SSL_MODE:-Prefer}}
+      - ConnectionStrings__ReadReplicaConnection=${DB_READONLY_CONNECTION_STRING:-}
       - Jwt__SecretKey=${JWT_SECRET_KEY:?Variable JWT_SECRET_KEY requerida}
-      - ConnectionStrings__MainConnection=Host=db;Port=5432;Database=${MAIN_DB:-tecnm_main};Username=${POSTGRES_USER:-tecnm_app};Password=${POSTGRES_PASSWORD:?Variable POSTGRES_PASSWORD requerida}
+      - Cors__AllowedOrigin=${CORS_ALLOWED_ORIGIN:-https://tutorias.tecnm-monclova.local}
       - Compliance__TemplatesPath=/app/templates
+      - LoginControl__AuthorizeUrl=${LOGIN_CONTROL_AUTHORIZE_URL:-}
+      - LoginControl__ExchangeUrl=${LOGIN_CONTROL_EXCHANGE_URL:-}
+      - LoginControl__ValidateSessionUrl=${LOGIN_CONTROL_VALIDATE_SESSION_URL:-}
+      - LoginControl__PortalUrl=${LOGIN_CONTROL_PORTAL_URL:-}
+      - LoginControl__ModuleId=${LOGIN_CONTROL_MODULE_ID:-}
+      - LoginControl__ApiKey=${LOGIN_CONTROL_API_KEY:-}
+      - LoginControl__AllowInvalidServerCertificate=${LOGIN_CONTROL_ALLOW_INVALID_CERT:-false}
     ports:
       - "${BACKEND_PORT:-6090}:6090"
     volumes:
       - uploads_data:/app/uploads
       - ./docs/formats/templates:/app/templates:ro
-    depends_on:
-      db:
-        condition: service_healthy
     networks:
       - tecnm_network
 
@@ -68,8 +58,12 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        VITE_LOGIN_CONTROL_URL: ${VITE_LOGIN_CONTROL_URL:-}
     container_name: tecnm-frontend
     restart: unless-stopped
+    cpus: 0.5
+    mem_limit: 256m
     ports:
       - "${FRONTEND_PORT:-6100}:80"
     depends_on:

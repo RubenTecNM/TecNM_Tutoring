@@ -38,7 +38,14 @@ appsettings.Local.json
 # ==========================================
 .env
 .env.*
+.env.local
+.env.*.local
 !.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.dump
 
 # ==========================================
 # Editores e IDEs (VS Code, Visual Studio, JetBrains)
@@ -53,7 +60,8 @@ appsettings.Local.json
 !.vscode/extensions.json
 
 # ==========================================
-# Sistema Operativo
+# Sistema Operativo y Respaldos Locales
 # ==========================================
 .DS_Store
 Thumbs.db
+backups/

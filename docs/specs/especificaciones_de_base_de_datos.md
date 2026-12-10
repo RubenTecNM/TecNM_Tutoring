@@ -5,154 +5,124 @@
 El **Sistema de Tutorías del TecNM Campus Monclova** opera bajo el patrón de diseño **Bounded Context** (Dominio Limitado Autónomo). Para garantizar el aislamiento de responsabilidades, alta disponibilidad y prevenir alteraciones no autorizadas en el sistema escolar central, la arquitectura utiliza una **Estrategia de Base de Datos Dual**:
 
 ```
-┌──────────────────────────────────────┐        ┌──────────────────────────────────────┐
-│  BASE DE DATOS PRINCIPAL (HEREDADA)  │        │   BASE DE DATOS EXCLUSIVA TUTORÍAS   │
-│         (85 Tablas / Legacy)         │        │         (3 Tablas / Módulos)         │
-├──────────────────────────────────────┤        ├──────────────────────────────────────┤
-│ - Alumnos, Docentes, Periodos        │        │ - tutoring_deliverables (Compliance) │
-│ - Asignaturas, Files, Kardex         │        │ - tutoring_referrals (Referrals)    │
-│ - Lectura Exclusiva (Read-Only API)  │        │ - tutoring_failure_reports (Metrics) │
-└──────────────────┬───────────────────┘        └──────────────────┬───────────────────┘
-                   │                                               │
-                   │           LLAVES LÓGICAS DE INTEGRACIÓN       │
-                   └───────────────────────┬───────────────────────┘
-                                           ▼
-                       ┌───────────────────────────────────────┐
-                       │      Capa de Servicios .NET 10        │
-                       │     (Resolución DTO a Nivel API)      │
-                       └───────────────────────────────────────┘
+┌──────────────────────────────────────┐        ┌──────────────────────────────────────────┐
+│  BASE DE DATOS PRINCIPAL (HEREDADA)  │        │     BASE DE DATOS EXCLUSIVA TUTORÍAS     │
+│     (tecnm_main · Read-Only API)     │        │     (tecnm_tutoring · 11 Tablas)         │
+├──────────────────────────────────────┤        ├──────────────────────────────────────────┤
+│ - Alumnos, Docentes, Periodos        │        │ - tutoring_deliverables + photo_evidence │
+│ - Asignaturas, Carreras, Catálogos   │        │ - tutoring_delivery_schedules            │
+│ - Lectura Exclusiva (MainDbContext)  │        │ - tutoring_referrals                     │
+└──────────────────┬───────────────────┘        │ - tutoring_failure_reports + unit_track  │
+                   │                            │ - tutoring_semester_reports + matrix_tabs│
+                   │                            │ - tutoring_group_assignments             │
+                   │                            │ - users (temporal) + tutoring_audit_log  │
+                   │                            └────────────────────┬─────────────────────┘
+                   │                                                 │ Streaming WAL
+                   │           LLAVES LÓGICAS DE INTEGRACIÓN         ▼
+                   └───────────────────────┬──────────────┬────────────────────────┐
+                                           ▼              │ tecnm-db-replica (RO)  │
+                       ┌──────────────────────────────────┴────────────────────────┘
+                       │      Capa de Servicios .NET 10 (Lectura / Escritura)
+                       └───────────────────────────────────────────────────────────┘
 ```
 
 ### Principios Fundamentales
-1. **Desacoplamiento Estructural (Loose Coupling):** La BD de Tutorías no crea Foreign Keys (`CONSTRAINT FK`) físicas dirigidas a la BD Principal. En su lugar, almacena **Llaves Lógicas** (`docente_clave`, `matricula`, `periodo_id`, `clave_materia`, `file_id`).
-2. **Consultas a Nivel Aplicación (Application-Level Joins):** La API REST en .NET 10 mantiene dos cadenas de conexión distintas (`MainDbContext` y `TutoringDbContext`). Los servicios de C# realizan consultas asíncronas paralelas y combinan los datos en DTOs antes de enviarlos al Frontend Vue 3.
-3. **Auditoría Inmutable Estándar (10 Campos):** Todas las tablas del dominio de tutorías implementan obligatoriamente los 10 campos de auditoría y borrado lógico (*Soft Delete*) exigidos por los estándares del campus.
+1. **Desacoplamiento Estructural (Loose Coupling):** La BD de Tutorías no crea Foreign Keys (`CONSTRAINT FK`) físicas dirigidas a la BD Principal. En su lugar, almacena **Llaves Lógicas** (`docente_clave`, `matricula`, `periodo_id`, `clave_materia`, `carrera_id`, `file_id`).
+2. **Consultas a Nivel Aplicación (Application-Level Joins):** La API REST en .NET 10 mantiene cadenas de conexión separadas (`DefaultConnection`, `MainConnection` y `ReadReplicaConnection` opcional para lectura de reportes).
+3. **Auditoría Inmutable Estándar (10 Campos + Bitácora Activa):** Todas las tablas del dominio de tutorías implementan los 10 campos de auditoría/soft-delete, triggers `BEFORE UPDATE` (`updated_at`) y triggers `AFTER INSERT/UPDATE/DELETE` hacia `tutoring_audit_log`.
 
 ---
 
 ## 2. Diagrama Entidad-Relación Integrado (Mermaid ERD)
 
+> **Versión completa y fuente de verdad vigente (11 tablas de `tecnm_tutoring` + triggers):** ver [`docs/database/DIAGRAMA_ER_TUTORIAS.md`](../database/DIAGRAMA_ER_TUTORIAS.md).
+
 ```mermaid
 erDiagram
-    %% ======================================================
-    %% ENTIDADES RELEVANTES DE LA BASE DE DATOS PRINCIPAL (READ-ONLY)
-    %% ======================================================
-    MAIN_Alumnos {
-        varchar Matricula PK "Llave Primaria Escolar"
-        varchar Nombre "Nombre del Alumno"
-        varchar Apellidos "Apellidos del Alumno"
-        int CarreraID "ID de Carrera"
+    users {
+        uuid id PK
+        uuid external_id UK
+        varchar username UK
+        varchar role
+        varchar docente_clave UK
     }
-
-    MAIN_Docentes {
-        varchar Clave PK "Llave Primaria Docente"
-        varchar Nombre "Nombre del Profesor"
-        varchar Apellidos "Apellidos del Profesor"
-        varchar Correo "Correo Institucional"
-    }
-
-    MAIN_Periodos {
-        int PeriodoID PK "ID del Periodo Lectivo"
-        varchar Periodo "Nombre del Periodo (ej. Ene-Jun 2026)"
-    }
-
-    MAIN_Asignaturas {
-        varchar ClaveMateria PK "Llave Primaria Asignatura"
-        varchar Asignatura "Nombre Oficial de la Materia"
-    }
-
-    MAIN_Files {
-        int ID PK "ID Autoincremental del Binario"
-        nvarchar Name "Nombre del Archivo"
-        varchar ContentType "Tipo MIME"
-    }
-
-    %% ======================================================
-    %% MÓDULOS Y TABLAS EXCLUSIVAS DE TUTORÍAS (READ/WRITE)
-    %% ======================================================
     tutoring_deliverables {
-        uuid id PK "Identificador Único Global"
-        varchar docente_clave FK "Llave Lógica -> MAIN_Docentes.Clave"
-        int periodo_id FK "Llave Lógica -> MAIN_Periodos.PeriodoID"
-        int file_id FK "Llave Lógica -> MAIN_Files.ID (Nullable)"
-        varchar report_type "Tipo de Anexo u Oficio"
-        smallint reporting_month "Mes del Reporte (1-12)"
-        varchar status "Pending, OnTime, Late"
-        int delay_days "Días de Retraso Acumulados"
-        timestamptz created_at "Auditoría: Creación"
-        varchar created_by "Auditoría: Creador"
-        varchar created_ip "Auditoría: IP Creador"
-        timestamptz updated_at "Auditoría: Modificación"
-        varchar updated_by "Auditoría: Modificador"
-        varchar updated_ip "Auditoría: IP Modificador"
-        boolean is_deleted "Auditoría: Borrado Lógico"
-        timestamptz deleted_at "Auditoría: Eliminación"
-        varchar deleted_by "Auditoría: Eliminador"
-        varchar deleted_ip "Auditoría: IP Eliminador"
+        uuid id PK
+        varchar docente_clave
+        int periodo_id
+        varchar report_type
+        smallint reporting_month
+        varchar status
+        jsonb form_payload
     }
-
+    tutoring_deliverable_photo_evidence {
+        uuid id PK
+        uuid deliverable_id FK
+        varchar file_name
+        varchar content_hash
+    }
+    tutoring_delivery_schedules {
+        int periodo_id PK
+        jsonb days_payload
+    }
     tutoring_referrals {
-        uuid id PK "Identificador Único Global"
-        int periodo_id FK "Llave Lógica -> MAIN_Periodos.PeriodoID"
-        varchar matricula FK "Llave Lógica -> MAIN_Alumnos.Matricula"
-        varchar tutor_clave FK "Llave Lógica -> MAIN_Docentes.Clave"
-        varchar detection_source "Tutor, Maestro"
-        varchar support_area "Psychology, SocialWork, Nursing, Tutoring"
-        varchar referral_reason "Academic, Emotional, Personal, Discipline"
-        text observations "Detalles y Motivo de Atención"
-        varchar contact_phone "Teléfono Celular"
-        varchar status "InTracking, Resolved"
-        timestamptz created_at "Auditoría"
-        varchar created_by "Auditoría"
-        varchar created_ip "Auditoría"
-        timestamptz updated_at "Auditoría"
-        varchar updated_by "Auditoría"
-        varchar updated_ip "Auditoría"
-        boolean is_deleted "Auditoría"
-        timestamptz deleted_at "Auditoría"
-        varchar deleted_by "Auditoría"
-        varchar deleted_ip "Auditoría"
+        uuid id PK
+        uuid request_id UK
+        int periodo_id
+        varchar matricula
+        varchar tutor_clave
+        varchar support_area
+        varchar status
     }
-
     tutoring_failure_reports {
-        uuid id PK "Identificador Único Global"
-        int periodo_id FK "Llave Lógica -> MAIN_Periodos.PeriodoID"
-        varchar docente_clave FK "Llave Lógica -> MAIN_Docentes.Clave"
-        varchar clave_materia FK "Llave Lógica -> MAIN_Asignaturas.ClaveMateria"
-        varchar grupo "Grupo Evaluado (ej. 1A)"
-        smallint reporting_month "Mes Evaluado (1-12)"
-        int total_students "Total Inscritos"
-        int failed_students "Total Reprobados"
-        decimal failure_percentage "Porcentaje Calculado"
-        varchar failed_units "Unidades Reprobadas (I, II, etc.)"
-        varchar risk_level "Low, Medium, High, Critical"
-        text preventive_actions "Estrategias de Asesoría"
-        timestamptz created_at "Auditoría"
-        varchar created_by "Auditoría"
-        varchar created_ip "Auditoría"
-        timestamptz updated_at "Auditoría"
-        varchar updated_by "Auditoría"
-        varchar updated_ip "Auditoría"
-        boolean is_deleted "Auditoría"
-        timestamptz deleted_at "Auditoría"
-        varchar deleted_by "Auditoría"
-        varchar deleted_ip "Auditoría"
+        uuid id PK
+        int periodo_id
+        varchar docente_clave
+        varchar clave_materia
+        varchar grupo
+        decimal failure_percentage
+        varchar risk_level
+    }
+    tutoring_unit_failure_tracking {
+        uuid id PK
+        int periodo_id
+        varchar docente_clave
+        jsonb rows_payload
+    }
+    tutoring_semester_reports {
+        int periodo_id PK
+        jsonb tabs_payload
+        timestamptz finalized_at
+    }
+    tutoring_coordinator_matrix_tabs {
+        int periodo_id PK
+        varchar tab_key PK
+        jsonb tab_payload
+    }
+    tutoring_group_assignments {
+        uuid id PK
+        int periodo_id
+        varchar docente_clave
+        smallint semestre
+        varchar grupo
+    }
+    tutoring_audit_log {
+        bigserial id PK
+        varchar table_name
+        varchar record_id
+        varchar action
+        varchar actor
+        timestamptz changed_at
+        jsonb old_data
+        jsonb new_data
+        text_array changed_fields
     }
 
-    %% ======================================================
-    %% RELACIONES LÓGICAS INTER-BASE DE DATOS
-    %% ======================================================
-    MAIN_Docentes ||--o{ tutoring_deliverables : "1:N (Llave Lógica: Clave)"
-    MAIN_Periodos ||--o{ tutoring_deliverables : "1:N (Llave Lógica: PeriodoID)"
-    MAIN_Files |o--o{ tutoring_deliverables : "0:N (Llave Lógica: ID)"
-
-    MAIN_Alumnos ||--o{ tutoring_referrals : "1:N (Llave Lógica: Matricula)"
-    MAIN_Docentes ||--o{ tutoring_referrals : "1:N (Llave Lógica: Clave)"
-    MAIN_Periodos ||--o{ tutoring_referrals : "1:N (Llave Lógica: PeriodoID)"
-
-    MAIN_Periodos ||--o{ tutoring_failure_reports : "1:N (Llave Lógica: PeriodoID)"
-    MAIN_Docentes ||--o{ tutoring_failure_reports : "1:N (Llave Lógica: Clave)"
-    MAIN_Asignaturas ||--o{ tutoring_failure_reports : "1:N (Llave Lógica: ClaveMateria)"
+    tutoring_deliverables ||--o{ tutoring_deliverable_photo_evidence : "FK física"
+    tutoring_deliverables ||..o{ tutoring_audit_log : "Trigger AFTER"
+    tutoring_referrals ||..o{ tutoring_audit_log : "Trigger AFTER"
+    tutoring_failure_reports ||..o{ tutoring_audit_log : "Trigger AFTER"
+    users ||..o{ tutoring_audit_log : "Trigger AFTER"
 ```
 
 ---
@@ -262,7 +232,7 @@ deleted_ip   varchar(45) NULL
 - Tablas (snake_case, espejo reducido de SET_MX): `periodos`, `departamentos`, `turnos`, `estatus`, `carreras`, `plan_estudios`, `especialidades`, `asignaturas`, `docentes`, `alumnos`.
 - FK solo **dentro** de `tecnm_main`. Nunca entre BDs.
 - Excluido por privacidad: contraseñas, CURP, RFC, NSS, fotos, datos médicos/socioeconómicos.
-- Solo lectura desde API (futuro `MainDbContext`). Producción: ETL real; datos demo solo dev.
+- Solo lectura desde API (`MainDbContext`). Producción: conexión directa a la BD institucional real (sin datos demo).
 - `users.docente_clave varchar(5) NULL` (único) → llave lógica a `docentes.clave`. `NULL` = no docente. Claim JWT pendiente de definir en `specs/auth.spec.md` antes de codificar.
 
 ---

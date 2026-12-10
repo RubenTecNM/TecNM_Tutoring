@@ -90,14 +90,6 @@ const SIGNATURE_MODE_OPTIONS: { value: PlanTrabajoSignatureMode; label: string }
   { value: 'image', label: 'Cargar imagen de firma (PNG/JPG)' },
 ]
 
-const BASE_ROSTER = [
-  { matricula: 'I21050012', name: 'Ana Sofía Rodríguez Fuentes' },
-  { matricula: 'I22050411', name: 'Luis Fernando Torres Aguilar' },
-  { matricula: 'I21050330', name: 'Jorge Eduardo Morales Dávila' },
-  { matricula: 'I20050844', name: 'Mateo Alejandro Garza Silva' },
-  { matricula: 'I22050189', name: 'Mariana Lizeth Cantú Ortiz' },
-]
-
 const route = useRoute()
 const router = useRouter()
 
@@ -121,11 +113,11 @@ const previewError = ref('')
 // Encabezado compartido del libro
 const header = ref({
   tutorName: '',
-  periodLabel: 'Enero - Junio 2026',
-  monthLabel: 'Mayo',
-  groupName: '1°A',
-  career: 'Ingeniería en Sistemas Computacionales',
-  shift: 'Matutino',
+  periodLabel: '',
+  monthLabel: '',
+  groupName: '',
+  career: '',
+  shift: '',
 })
 
 // Firma del tutor
@@ -136,64 +128,39 @@ const signatureDataUrl = ref<string | undefined>(undefined)
 const signatureCanvas = ref<HTMLCanvasElement | null>(null)
 const isDrawing = ref(false)
 
+function buildEmptyTab15Rows() {
+  return Array.from({ length: 7 }, (_, idx) => ({
+    rowNumber: idx + 1,
+    subjectName: '',
+    topics: ['', '', '', '', '', '', '', ''],
+    observations: '',
+  }))
+}
+
 // Estado por pestaña
-const tab14Rows = ref(
-  BASE_ROSTER.map((s, idx) => ({
-    listNumber: idx + 1,
-    matricula: s.matricula,
-    studentName: s.name,
-    incidences: [] as Anexo14IncidenceCode[],
-    notes: '',
-  })),
-)
+const tab14Rows = ref<{ listNumber: number; matricula: string; studentName: string; incidences: Anexo14IncidenceCode[]; notes: string }[]>([])
 const tab14Observations = ref('')
 
-const tab15Rows = ref(
-  ['Cálculo Diferencial', 'Fundamentos de Programación', 'Taller de Ética', 'Matemáticas Discretas', 'Taller de Administración', 'Fundamentos de Investigación', ''].map(
-    (subjectName, idx) => ({
-      rowNumber: idx + 1,
-      subjectName,
-      topics: ['', '', '', '', '', '', '', ''],
-      observations: '',
-    }),
-  ),
-)
+const tab15Rows = ref(buildEmptyTab15Rows())
 
 const tabReprobRows = ref([
   {
-    claveMateria: 'ACF-0901',
-    subjectName: 'Cálculo Diferencial',
-    enrolled: '35',
-    failed: '0',
-    failedUnits: '',
-    preventiveAction: '',
-  },
-  {
-    claveMateria: 'AED-1026',
-    subjectName: 'Fundamentos de Programación',
-    enrolled: '35',
+    claveMateria: '',
+    subjectName: '',
+    enrolled: '0',
     failed: '0',
     failedUnits: '',
     preventiveAction: '',
   },
 ])
 
-const tab19ARows = ref(
-  BASE_ROSTER.map((s, idx) => ({
-    listNumber: idx + 1,
-    studentName: s.name,
-    groupCount: '',
-    individualCount: '',
-    referredCount: '',
-    referredArea: '',
-  })),
-)
+const tab19ARows = ref<{ listNumber: number; studentName: string; groupCount: string; individualCount: string; referredCount: string; referredArea: string }[]>([])
 const tab19AObservations = ref('')
 
 const tabIndividualRows = ref([
   {
-    matricula: BASE_ROSTER[0].matricula,
-    studentName: BASE_ROSTER[0].name,
+    matricula: '',
+    studentName: '',
     sessionDate: new Date().toISOString().slice(0, 10),
     reason: '',
     agreements: '',
@@ -201,17 +168,7 @@ const tabIndividualRows = ref([
   },
 ])
 
-const tabAttendanceRows = ref(
-  BASE_ROSTER.map((s, idx) => ({
-    listNumber: idx + 1,
-    matricula: s.matricula,
-    studentName: s.name,
-    s1: true,
-    s2: true,
-    s3: false,
-    s4: false,
-  })),
-)
+const tabAttendanceRows = ref<{ listNumber: number; matricula: string; studentName: string; s1: boolean; s2: boolean; s3: boolean; s4: boolean }[]>([])
 
 const isAdmin = computed(() => currentUser.value?.role === 'Admin')
 const isRealWorkbook = computed(() => Boolean(task.value && isPersistedTask(task.value.id)))
@@ -220,15 +177,13 @@ const isReadOnly = computed(() =>
   isAdmin.value || isSubmitted.value || Boolean(task.value?.blockingReport),
 )
 const canReview = computed(() => isAdmin.value && isSubmitted.value && !task.value?.reviewedAt)
+const readOnlyReason = computed(() => {
+  if (isAdmin.value) return 'Vista de consulta para Coordinación (solo lectura). Puedes previsualizar, exportar .xlsx o marcar como revisado.'
+  if (isSubmitted.value) return 'Este libro mensual ya fue entregado y se encuentra en modo solo lectura.'
+  if (task.value?.blockingReport) return `Completa el informe ${task.value.blockingReport.number} para habilitar la captura de este libro.`
+  return ''
+})
 let defaultHeader = { ...header.value }
-const demoRows = {
-  tab14: structuredClone(toRaw(tab14Rows.value)),
-  tab15: structuredClone(toRaw(tab15Rows.value)),
-  reprob: structuredClone(toRaw(tabReprobRows.value)),
-  tab19a: structuredClone(toRaw(tab19ARows.value)),
-  individual: structuredClone(toRaw(tabIndividualRows.value)),
-  attendance: structuredClone(toRaw(tabAttendanceRows.value)),
-}
 const activeTabMeta = computed(() => TABS.find((t) => t.tabKey === activeTabKey.value) ?? TABS[0])
 
 function toText(raw: string | number | null | undefined): string {
@@ -290,16 +245,24 @@ function updateStringField<T extends Record<string, unknown>>(obj: T, key: keyof
 }
 
 function getTabPayload(tabKey: SeguimientoMensualTabKey): Record<string, unknown> {
+  const safeHeader = {
+    tutorName: toText(header.value.tutorName),
+    periodLabel: toText(header.value.periodLabel),
+    monthLabel: toText(header.value.monthLabel),
+    groupName: toText(header.value.groupName),
+    career: toText(header.value.career),
+    shift: toText(header.value.shift),
+  }
   const common = {
     sheetKey: tabKey,
     excelSheetName: TABS.find((t) => t.tabKey === tabKey)?.excelSheetName ?? tabKey,
-    header: { ...header.value },
+    header: safeHeader,
     signature: {
-      tutorName: header.value.tutorName,
+      tutorName: safeHeader.tutorName,
       confirmed: tutorSignatureConfirmed.value,
-      signedAt: tutorSignedAt.value,
+      ...(tutorSignedAt.value ? { signedAt: tutorSignedAt.value } : {}),
       mode: signatureMode.value,
-      dataUrl: signatureDataUrl.value,
+      ...(signatureDataUrl.value ? { dataUrl: signatureDataUrl.value } : {}),
     },
   }
 
@@ -351,19 +314,18 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoMens
       incidences: [] as Anexo14IncidenceCode[],
       notes: '',
     }))
-    tab14Rows.value = readRows(isRealWorkbook.value ? realTab14 : demoRows.tab14)
+    tab14Rows.value = readRows(realTab14)
     tab14Observations.value = toText(saved.observations as string)
   } else if (tabKey === 'anexo_15_desempeno_acad') {
-    tab15Rows.value = readRows(isRealWorkbook.value
-      ? demoRows.tab15.map((row) => ({ ...row, subjectName: '' }))
-      : demoRows.tab15).map((row, idx) => ({
+    tab15Rows.value = readRows(buildEmptyTab15Rows()).map((row, idx) => ({
       rowNumber: idx + 1,
       subjectName: toText(row.subjectName),
       topics: Array.from({ length: 8 }, (_, i) => toText(row.topics?.[i])),
       observations: toText(row.observations),
     }))
   } else if (tabKey === 'seguimiento_ind_reprob') {
-    tabReprobRows.value = readRows(isRealWorkbook.value ? [] : demoRows.reprob)
+    const emptyReprob = [{ claveMateria: '', subjectName: '', enrolled: '0', failed: '0', failedUnits: '', preventiveAction: '' }]
+    tabReprobRows.value = readRows(emptyReprob)
   } else if (tabKey === 'anexo_19a_mensual_tutor') {
     const realTab19A = groupRoster.map((s, idx) => ({
       listNumber: idx + 1,
@@ -373,10 +335,11 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoMens
       referredCount: '',
       referredArea: '',
     }))
-    tab19ARows.value = readRows(isRealWorkbook.value ? realTab19A : demoRows.tab19a)
+    tab19ARows.value = readRows(realTab19A)
     tab19AObservations.value = toText(saved.observations as string)
   } else if (tabKey === 'seguimiento_individual') {
-    tabIndividualRows.value = readRows(isRealWorkbook.value ? [] : demoRows.individual)
+    const emptyIndividual = [{ matricula: '', studentName: '', sessionDate: new Date().toISOString().slice(0, 10), reason: '', agreements: '', referred: false }]
+    tabIndividualRows.value = readRows(emptyIndividual)
   } else if (tabKey === 'lista_asistencia') {
     const realAttendance = groupRoster.map((s, idx) => ({
       listNumber: idx + 1,
@@ -387,7 +350,7 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoMens
       s3: true,
       s4: true,
     }))
-    tabAttendanceRows.value = readRows(isRealWorkbook.value ? realAttendance : demoRows.attendance)
+    tabAttendanceRows.value = readRows(realAttendance)
   }
 
   isTabDirty.value = false
@@ -430,9 +393,9 @@ async function loadWorkbook(deliverableId: string): Promise<void> {
       monthLabel: month
         ? new Intl.DateTimeFormat('es-MX', { month: 'long', timeZone: 'UTC' }).format(Date.UTC(2000, month - 1))
         : '',
-      groupName: String(pre.grupo ?? (isRealWorkbook.value ? '' : '1°A')),
-      career: String(pre.carrera ?? (isRealWorkbook.value ? '' : 'Ingeniería en Sistemas Computacionales')),
-      shift: String(pre.turno ?? (isRealWorkbook.value ? '' : 'Matutino')),
+      groupName: String(pre.grupo ?? ''),
+      career: String(pre.carrera ?? ''),
+      shift: String(pre.turno ?? ''),
     }
 
     hydrateCompletedTabs(loaded)
@@ -686,6 +649,10 @@ useUnsavedChangesGuard(isTabDirty)
 
     <DeliveryContextBanner v-if="task" :task="task" />
 
+    <UiAlert v-if="readOnlyReason" tone="info" title="Modo solo lectura">
+      <UiText>{{ readOnlyReason }}</UiText>
+    </UiAlert>
+
     <UiAlert v-if="successMessage" tone="success" title="Operación exitosa" dismissible @dismiss="successMessage = ''">
       <UiText>{{ successMessage }}</UiText>
     </UiAlert>
@@ -733,7 +700,8 @@ useUnsavedChangesGuard(isTabDirty)
               @click="selectTab(tab.tabKey)"
             >
               <span>{{ tab.label }}</span>
-              <span v-if="completedTabs.has(tab.tabKey)" aria-label="Guardada">✓</span>
+              <span v-if="tab.tabKey === activeTabKey && isTabDirty" class="tab-dirty-dot" title="Cambios sin guardar">●</span>
+              <span v-else-if="completedTabs.has(tab.tabKey)" class="tab-check" aria-label="Guardada">✓</span>
             </button>
           </div>
 
@@ -834,12 +802,13 @@ useUnsavedChangesGuard(isTabDirty)
                     <th class="col-num-cell">% Reprob.</th>
                     <th>Unidades</th>
                     <th>Acción preventiva</th>
+                    <th v-if="!isReadOnly" class="col-action" aria-label="Acciones" />
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="(row, idx) in tabReprobRows" :key="idx">
-                    <td><input :value="row.claveMateria" type="text" class="cell-input" :disabled="isReadOnly" @input="updateStringField(row, 'claveMateria', $event)" /></td>
-                    <td><input :value="row.subjectName" type="text" class="cell-input" :disabled="isReadOnly" @input="updateStringField(row, 'subjectName', $event)" /></td>
+                    <td><input :value="row.claveMateria" type="text" class="cell-input col-code" :disabled="isReadOnly" @input="updateStringField(row, 'claveMateria', $event)" /></td>
+                    <td><input :value="row.subjectName" type="text" class="cell-input col-wide" :disabled="isReadOnly" @input="updateStringField(row, 'subjectName', $event)" /></td>
                     <td class="col-num-cell"><input :value="row.enrolled" type="number" min="0" class="num-input" :disabled="isReadOnly" @input="updateStringField(row, 'enrolled', $event)" /></td>
                     <td class="col-num-cell"><input :value="row.failed" type="number" min="0" class="num-input" :disabled="isReadOnly" @input="updateStringField(row, 'failed', $event)" /></td>
                     <td class="col-num-cell">
@@ -847,8 +816,20 @@ useUnsavedChangesGuard(isTabDirty)
                         {{ calcFailurePercent(row.enrolled, row.failed) }}%
                       </strong>
                     </td>
-                    <td><input :value="row.failedUnits" type="text" class="cell-input" placeholder="I, II" :disabled="isReadOnly" @input="updateStringField(row, 'failedUnits', $event)" /></td>
-                    <td><input :value="row.preventiveAction" type="text" class="cell-input" :disabled="isReadOnly" @input="updateStringField(row, 'preventiveAction', $event)" /></td>
+                    <td><input :value="row.failedUnits" type="text" class="cell-input col-code" placeholder="I, II" :disabled="isReadOnly" @input="updateStringField(row, 'failedUnits', $event)" /></td>
+                    <td><input :value="row.preventiveAction" type="text" class="cell-input col-wide" :disabled="isReadOnly" @input="updateStringField(row, 'preventiveAction', $event)" /></td>
+                    <td v-if="!isReadOnly" class="col-action">
+                      <button
+                        type="button"
+                        class="remove-row-btn"
+                        :disabled="tabReprobRows.length <= 1"
+                        aria-label="Eliminar fila"
+                        title="Eliminar fila"
+                        @click="tabReprobRows.splice(idx, 1); markDirty()"
+                      >
+                        ×
+                      </button>
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -857,7 +838,7 @@ useUnsavedChangesGuard(isTabDirty)
               v-if="!isReadOnly"
               variant="secondary"
               class="btn-sm"
-              @click="tabReprobRows.push({ claveMateria: '', subjectName: '', enrolled: '', failed: '', failedUnits: '', preventiveAction: '' }); markDirty()"
+              @click="tabReprobRows.push({ claveMateria: '', subjectName: '', enrolled: '0', failed: '0', failedUnits: '', preventiveAction: '' }); markDirty()"
             >
               + Agregar materia
             </UiButton>
@@ -908,16 +889,29 @@ useUnsavedChangesGuard(isTabDirty)
                     <th>Motivo / Problemática</th>
                     <th>Acuerdos / Seguimiento</th>
                     <th>Canalizado</th>
+                    <th v-if="!isReadOnly" class="col-action" aria-label="Acciones" />
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="(row, idx) in tabIndividualRows" :key="idx">
-                    <td><input :value="row.matricula" type="text" class="cell-input" :disabled="isReadOnly" @input="updateStringField(row, 'matricula', $event)" /></td>
-                    <td><input :value="row.studentName" type="text" class="cell-input" :disabled="isReadOnly" @input="updateStringField(row, 'studentName', $event)" /></td>
-                    <td><input :value="row.sessionDate" type="date" class="cell-input" :disabled="isReadOnly" @input="updateStringField(row, 'sessionDate', $event)" /></td>
-                    <td><input :value="row.reason" type="text" class="cell-input" :disabled="isReadOnly" @input="updateStringField(row, 'reason', $event)" /></td>
-                    <td><input :value="row.agreements" type="text" class="cell-input" :disabled="isReadOnly" @input="updateStringField(row, 'agreements', $event)" /></td>
+                    <td><input :value="row.matricula" type="text" class="cell-input col-code" :disabled="isReadOnly" @input="updateStringField(row, 'matricula', $event)" /></td>
+                    <td><input :value="row.studentName" type="text" class="cell-input col-wide" :disabled="isReadOnly" @input="updateStringField(row, 'studentName', $event)" /></td>
+                    <td><input :value="row.sessionDate" type="date" class="cell-input col-date" :disabled="isReadOnly" @input="updateStringField(row, 'sessionDate', $event)" /></td>
+                    <td><input :value="row.reason" type="text" class="cell-input col-wide" :disabled="isReadOnly" @input="updateStringField(row, 'reason', $event)" /></td>
+                    <td><input :value="row.agreements" type="text" class="cell-input col-wide" :disabled="isReadOnly" @input="updateStringField(row, 'agreements', $event)" /></td>
                     <td class="col-num"><input v-model="row.referred" type="checkbox" :disabled="isReadOnly" @change="markDirty" /></td>
+                    <td v-if="!isReadOnly" class="col-action">
+                      <button
+                        type="button"
+                        class="remove-row-btn"
+                        :disabled="tabIndividualRows.length <= 1"
+                        aria-label="Eliminar sesión"
+                        title="Eliminar sesión"
+                        @click="tabIndividualRows.splice(idx, 1); markDirty()"
+                      >
+                        ×
+                      </button>
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -963,13 +957,14 @@ useUnsavedChangesGuard(isTabDirty)
               </table>
             </div>
           </div>
-          <UiButton
+          <div
             v-if="!isReadOnly && ['anexo_14_trayectoria_academica', 'anexo_19a_mensual_tutor', 'lista_asistencia'].includes(activeTabKey)"
-            variant="secondary"
-            @click="addRosterRow"
+            class="tab-footer-actions"
           >
-            Agregar alumno
-          </UiButton>
+            <UiButton variant="secondary" class="btn-sm" @click="addRosterRow">
+              + Agregar alumno
+            </UiButton>
+          </div>
         </UiCard>
       </div>
 
@@ -1042,23 +1037,35 @@ useUnsavedChangesGuard(isTabDirty)
 .sheet-tabs { display: flex; flex-wrap: wrap; gap: 0.375rem; padding-bottom: 0.75rem; margin-bottom: 1rem; border-bottom: 1px solid var(--color-border, #e2e8f0); }
 .sheet-tab-btn { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.75rem; font-size: 0.8rem; font-weight: 500; border: 1px solid var(--color-border, #e2e8f0); border-radius: 6px; background-color: var(--color-gray-100, #f1f5f9); color: var(--color-text-secondary, #475569); cursor: pointer; }
 .sheet-tab-btn.active { background-color: var(--color-primary, #1b396a); border-color: var(--color-primary, #1b396a); color: #ffffff; }
-.tab-panel { display: flex; flex-direction: column; gap: 0.875rem; }
-.table-wrap { overflow-x: auto; }
-.data-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
-.data-table th, .data-table td { border: 1px solid var(--color-border, #e2e8f0); padding: 0.4rem; vertical-align: middle; }
-.data-table th { background-color: var(--color-bg-light, #f8fafc); color: var(--color-primary, #1b396a); }
+.tab-panel { display: flex; flex-direction: column; gap: 0.875rem; min-width: 0; }
+.tab-footer-actions { margin-top: 0.75rem; display: flex; justify-content: flex-start; }
+.table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--color-border, #e2e8f0); border-radius: 8px; }
+.data-table { width: 100%; min-width: 780px; border-collapse: collapse; font-size: 0.82rem; background-color: var(--color-surface-white, #ffffff); }
+.data-table th, .data-table td { border: 1px solid var(--color-border, #e2e8f0); padding: 0.45rem 0.5rem; vertical-align: middle; }
+.data-table th { background-color: var(--color-bg-light, #f8fafc); color: var(--color-primary, #1b396a); font-weight: 700; white-space: nowrap; }
 .data-table tr.row-alert { background-color: var(--color-danger-bg, #fef2f2); }
-.col-num { width: 42px; text-align: center; font-weight: 600; }
-.col-num-cell { min-width: 84px; width: 84px; text-align: center; }
-.cell-input, .num-input { width: 100%; padding: 0.35rem 0.45rem; font-size: 0.8rem; border: 1px solid var(--input-border, #cbd5e1); border-radius: 4px; background-color: var(--input-bg, #ffffff); color: var(--color-text-primary, #0f172a); }
+.col-num { width: 44px; min-width: 44px; text-align: center; font-weight: 600; }
+.col-num-cell { min-width: 82px; width: 82px; text-align: center; }
+.cell-input, .num-input { box-sizing: border-box; width: 100%; min-width: 115px; min-height: 34px; padding: 0.35rem 0.5rem; font-size: 0.82rem; border: 1px solid var(--input-border, #cbd5e1); border-radius: 5px; background-color: var(--input-bg, #ffffff); color: var(--color-text-primary, #0f172a); }
+.cell-input.col-code { min-width: 105px; }
+.cell-input.col-date { min-width: 140px; }
+.cell-input.col-wide { min-width: 170px; }
+.cell-input:disabled, .num-input:disabled { background-color: var(--color-bg-light, #f8fafc); color: var(--color-text-secondary, #475569); cursor: not-allowed; opacity: 0.9; }
 .num-input { min-width: 68px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; appearance: textfield; -moz-appearance: textfield; }
 .num-input::-webkit-inner-spin-button, .num-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .num-input.failing { color: var(--color-danger-strong, #dc2626); background-color: var(--color-danger-bg, #fef2f2); border-color: var(--color-danger, #ef4444); }
 .text-danger { color: var(--color-danger-strong, #dc2626); }
 .alert-pill { display: inline-block; margin-top: 0.2rem; font-size: 0.68rem; font-weight: 700; padding: 0.06rem 0.4rem; border-radius: 999px; background-color: var(--color-danger-badge, #fee2e2); color: var(--color-danger-text, #991b1b); }
-.inc-pills { display: flex; flex-wrap: wrap; gap: 0.2rem; }
-.inc-btn { width: 24px; height: 24px; padding: 0; border-radius: 4px; border: 1px solid var(--color-border-medium, #cbd5e1); background: var(--color-surface-white, #ffffff); font-size: 0.72rem; font-weight: 700; cursor: pointer; }
+.inc-pills { display: flex; flex-wrap: nowrap; gap: 0.25rem; min-width: 196px; }
+.inc-btn { width: 26px; height: 26px; padding: 0; border-radius: 4px; border: 1px solid var(--color-border-medium, #cbd5e1); background: var(--color-surface-white, #ffffff); color: var(--color-text-primary, #1e293b); font-size: 0.74rem; font-weight: 700; cursor: pointer; }
 .inc-btn.active { background-color: var(--color-primary, #1b396a); border-color: var(--color-primary, #1b396a); color: #ffffff; }
+.inc-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.tab-dirty-dot { color: #f59e0b; font-size: 0.7rem; }
+.tab-check { font-weight: 700; }
+.col-action { width: 40px; min-width: 40px; text-align: center; }
+.remove-row-btn { width: 28px; height: 28px; padding: 0; border: 1px solid var(--color-border, #e2e8f0); border-radius: 4px; background: transparent; color: var(--color-text-secondary, #64748b); font-size: 1rem; line-height: 1; cursor: pointer; }
+.remove-row-btn:hover:not(:disabled) { color: var(--color-danger-strong, #dc2626); border-color: var(--color-danger, #ef4444); background: var(--color-danger-bg, #fef2f2); }
+.remove-row-btn:disabled { opacity: 0.35; cursor: not-allowed; }
 .sign-row { max-width: 340px; margin-bottom: 0.75rem; }
 .canvas-wrap { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.75rem; }
 .signature-canvas { border: 1px dashed var(--color-border-medium, #94a3b8); border-radius: 6px; background: #ffffff; touch-action: none; max-width: 100%; }

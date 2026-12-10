@@ -10,12 +10,14 @@ export const mainLayoutConfig = {
 
 export const headerNavigation: NavigationItem[] = [
   { label: 'Cumplimiento', to: '/compliance' },
+  { label: 'Asignación y listas', to: '/roster' },
   { label: 'Canalizaciones', to: '/referrals' },
   { label: 'Métricas', to: '/metrics' },
 ]
 
 export const sidebarNavigation: NavigationItem[] = [
   { label: 'Cumplimiento', to: '/compliance' },
+  { label: 'Asignación y listas', to: '/roster' },
   { label: 'Canalizaciones', to: '/referrals' },
   { label: 'Métricas', to: '/metrics' },
 ]

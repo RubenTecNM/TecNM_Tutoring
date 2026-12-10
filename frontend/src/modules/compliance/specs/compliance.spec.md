@@ -9,7 +9,7 @@ Este archivo añade responsabilidades exclusivas del frontend. No duplica contra
 
 ## 1. Dominio y Reglas de Captura
 
-Migra el flujo del tutor de subida de archivos arbitrarios a **tareas/formularios estructurados pre-rellenados** desde PostgreSQL 18 (`snake_case`), manteniendo el monitoreo de cumplimiento de los 54 docentes y el semáforo de mora para `Admin`[cite: 3, 4, 5, 6].
+Migra el flujo del tutor de subida de archivos arbitrarios a **tareas/formularios estructurados pre-rellenados** desde PostgreSQL 19 (`snake_case`), manteniendo el monitoreo de cumplimiento de los 54 docentes y el semáforo de mora para `Admin`[cite: 3, 4, 5, 6].
 
 **Reglas de negocio de captura y exportación:**
 - **Sin subida de archivos como flujo principal:** El tutor no sube archivos arbitrarios. El sistema pre-rellena datos existentes en BD (alumnos, matrículas, números de lista, carrera, semestre, grupo, turno, tutor) y el docente completa únicamente campos faltantes (checklists, calificaciones/incidencias, observaciones y datos requeridos).
@@ -156,7 +156,7 @@ Admin puede asignar y revisar el Diagnóstico Inicial desde los mismos puntos de
 
 Admin puede asignar un libro por docente, periodo y mes. El docente guarda cada hoja de forma independiente y puede entregar cuando estén guardadas las seis hojas y confirme la firma. Admin puede revisar la entrega. Ambos roles consultan el libro enviado en solo lectura.
 
-Los libros reales empiezan sin el alumnado y materias de demostración. El tutor puede registrar filas manualmente mientras esté pendiente el padrón de grupos institucionales.
+Los libros empiezan vacíos y sin datos de demostración; cuando el grupo tiene alumnado inscrito en BD Principal se precarga la lista real, y el tutor puede registrar filas manualmente cuando aplique.
 
 ## Seguimiento Final en la API
 
@@ -215,7 +215,7 @@ El docente ve sus tareas dentro de cada uno de los cuatro informes y puede filtr
 
 ## Vista previa de hojas
 
-Diagnóstico Inicial, Seguimiento Mensual y Seguimiento Final abren en Vista PDF y permiten alternar a Vista XLSX. En los libros de seguimiento, ambas vistas usan las celdas guardadas de la hoja seleccionada. Vista XLSX agrega letras y números de coordenadas. Los registros de demostración sin archivo muestran un aviso. La descarga editable permanece disponible.
+Diagnóstico Inicial, Seguimiento Mensual y Seguimiento Final abren en Vista PDF y permiten alternar a Vista XLSX. En los libros de seguimiento, ambas vistas usan las celdas guardadas de la hoja seleccionada. Vista XLSX agrega letras y números de coordenadas. Los registros sin libro disponible muestran un aviso informativo. La descarga editable permanece disponible.
 
 ## Protección de cambios sin guardar
 
@@ -242,7 +242,7 @@ En las tareas del tutor y en Ver detalle o Cumplimiento por formato de Coordinac
 - `CoordinatorDeliverySchedulePanel` previsualiza en vivo la fecha límite al editar días y valida el rango del mes antes de guardar.
 - `SeguimientoMensual` y `SeguimientoFinal` muestran indicador de pestaña con cambios sin guardar (`●`) y permiten eliminar filas agregadas dinámicamente cuando hay más de una fila. `Anexo14` acota los meses disponibles al calendario del periodo.
 - Coordinación administra asignaciones de grupos tutorados por periodo (`tutoring_group_assignments`) y el tutor visualiza su alcance de grupo, carrera, semestre y turno, prellenando sus formatos.
-- Cuando la captura está vacía y el grupo tiene estudiantes inscritos en BD Principal, los anexos cargan la lista real de alumnos (`groupStudents`: número de lista, matrícula y nombre) en lugar de datos de demostración.
+- Cuando la captura está vacía y el grupo tiene estudiantes inscritos en BD Principal, los anexos cargan la lista real de alumnos (`groupStudents`: número de lista, matrícula y nombre).
 - En Cumplimiento por formato se muestra el resumen de tutores con actualizaciones, fecha de última actualización y filtros «Con actualizaciones» / «Sin cambios» (evaluados por hoja cuando se selecciona una pestaña de libro), y la exportación respeta la hoja elegida.
 - Los contadores generales y tablas de Coordinación distinguen pendientes obligatorios de pendientes opcionales y excluyen el `Anexo15` pendiente del total general requerido.
 - Las descargas unifican el nombre de archivo con formato, periodo, clave docente, número de entrega y hoja cuando aplica.

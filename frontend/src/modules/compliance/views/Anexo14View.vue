@@ -94,41 +94,18 @@ const SIGNATURE_MODE_OPTIONS: { value: PlanTrabajoSignatureMode; label: string }
   { value: 'image', label: 'Cargar imagen de firma (PNG/JPG)' },
 ]
 
-const DEFAULT_SUBJECTS = [
-  'Cálculo Diferencial',
-  'Fundamentos de Programación',
-  'Taller de Ética',
-  'Matemáticas Discretas',
-  'Taller de Administración',
-  'Fundamentos de Investigación',
-]
-
-function buildDefaultStudents(): Anexo14StudentRow[] {
-  const sample = [
-    { controlNumber: 'I21050012', studentName: 'Ana Sofía Rodríguez Fuentes' },
-    { controlNumber: 'I22050411', studentName: 'Luis Fernando Torres Aguilar' },
-    { controlNumber: 'I21050330', studentName: 'Jorge Eduardo Morales Dávila' },
-    { controlNumber: 'I20050844', studentName: 'Mateo Alejandro Garza Silva' },
-    { controlNumber: 'I22050189', studentName: 'Mariana Lizeth Cantú Ortiz' },
-  ]
-  return sample.map((s, idx) => ({
-    listNumber: idx + 1,
-    controlNumber: s.controlNumber,
-    studentName: s.studentName,
-    incidencesBySubject: { 0: [], 1: [], 2: [], 3: [], 4: [], 5: [] },
-  }))
-}
+const EMPTY_SUBJECTS = ['', '', '', '', '', '']
 
 const instituteName = ref('Instituto Tecnológico Superior de Monclova')
-const career = ref('Ingeniería en Sistemas Computacionales')
-const semester = ref('1er Semestre')
-const monthLabel = ref('Marzo')
+const career = ref('')
+const semester = ref('')
+const monthLabel = ref('')
 const tutorName = ref('')
-const groupName = ref('1°A')
-const classroom = ref('A-102')
+const groupName = ref('')
+const classroom = ref('')
 const partialEvaluation = ref('1ra Evaluación Parcial')
-const subjects = ref<string[]>([...DEFAULT_SUBJECTS])
-const students = ref<Anexo14StudentRow[]>(buildDefaultStudents())
+const subjects = ref<string[]>([...EMPTY_SUBJECTS])
+const students = ref<Anexo14StudentRow[]>([])
 const individualSessionsInput = ref('0')
 const groupSessionsInput = ref('0')
 const observations = ref('')
@@ -136,7 +113,7 @@ const reportDate = ref(new Date().toISOString().slice(0, 10))
 const tutorSignatureConfirmed = ref(false)
 const signatureMode = ref<PlanTrabajoSignatureMode>('name_confirmation')
 const signatureDataUrl = ref<string | undefined>(undefined)
-const coordinatorName = ref('Lic. María Fernanda López Garza')
+const coordinatorName = ref('')
 
 const isAdmin = computed(() => currentUser.value?.role === 'Admin')
 const isSubmitted = computed(() => Boolean(task.value && isPersistedTask(task.value.id)
@@ -207,10 +184,9 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
   const pre = loadedTask.prefilledData ?? {}
   const saved = (loadedTask.formPayload ?? {}) as Partial<Anexo14Payload>
 
-  const isReal = isPersistedTask(loadedTask.id)
   instituteName.value = saved.instituteName || String(pre.plantel ?? 'Instituto Tecnológico Superior de Monclova')
-  career.value = saved.career || String(pre.carrera ?? (isReal ? '' : 'Ingeniería en Sistemas Computacionales'))
-  semester.value = saved.semester || String(pre.semestre ?? (isReal ? '' : '1er Semestre'))
+  career.value = saved.career || String(pre.carrera ?? '')
+  semester.value = saved.semester || String(pre.semestre ?? '')
   const month = loadedTask.reportingMonth
   const monthName = month
     ? new Intl.DateTimeFormat('es-MX', { month: 'long', timeZone: 'UTC' }).format(Date.UTC(2000, month - 1))
@@ -219,14 +195,14 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
     ? monthName.charAt(0).toUpperCase() + monthName.slice(1)
     : '')
   tutorName.value = saved.tutorName || String(pre.docente_nombre ?? '') || user?.name || 'Docente Tutor'
-  groupName.value = saved.groupName || String(pre.grupo ?? (isReal ? '' : '1°A'))
-  classroom.value = saved.classroom || String(pre.aula ?? (isReal ? '' : 'A-102'))
+  groupName.value = saved.groupName || String(pre.grupo ?? '')
+  classroom.value = saved.classroom || String(pre.aula ?? '')
   partialEvaluation.value = saved.partialEvaluation || '1ra Evaluación Parcial'
 
   subjects.value =
     Array.isArray(saved.subjects) && saved.subjects.length === 6
       ? [...saved.subjects]
-      : DEFAULT_SUBJECTS.map((subject) => isReal ? '' : subject)
+      : [...EMPTY_SUBJECTS]
 
   const rosterFallback: Anexo14StudentRow[] = (loadedTask.groupStudents ?? []).map((s, idx) => ({
     listNumber: idx + 1,
@@ -250,9 +226,7 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
             5: [...(s.incidencesBySubject?.[5] ?? [])],
           },
         }))
-      : isReal
-        ? rosterFallback
-        : buildDefaultStudents()
+      : rosterFallback
 
   individualSessionsInput.value = String(saved.individualSessions ?? 0)
   groupSessionsInput.value = String(saved.groupSessions ?? 0)
@@ -261,7 +235,7 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
   tutorSignatureConfirmed.value = Boolean(saved.tutorSignatureConfirmed)
   signatureMode.value = saved.signatureMode ?? 'name_confirmation'
   signatureDataUrl.value = saved.signatureDataUrl
-  coordinatorName.value = saved.coordinatorName ?? (isReal ? '' : 'Lic. María Fernanda López Garza')
+  coordinatorName.value = saved.coordinatorName ?? ''
   isDirty.value = false
 }
 

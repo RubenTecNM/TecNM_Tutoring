@@ -1,12 +1,12 @@
 -- =============================================================================
 -- BD PRINCIPAL (espejo de desarrollo, SOLO LECTURA desde la API)
--- Motor: PostgreSQL 18 · Base: tecnm_main (separada de la BD de Tutorías)
+-- Motor: PostgreSQL 19 · Base: tecnm_main (separada de la BD de Tutorías)
 -- Origen: estructura_tablas.sql / estructura_usuarios_alumnos.sql (SET_MX, SQL Server)
 -- Reglas:
 --   * snake_case. Sin FK desde/hacia la BD de Tutorías (solo llaves lógicas).
 --   * Solo columnas útiles para Tutorías. Excluidos: contraseñas, CURP, RFC, NSS,
 --     fotos y datos médicos.
---   * Producción: reemplazar por carga/ETL real; no usar los datos demo.
+--   * Producción: conectar MainConnection a la BD institucional real (sin datos demo).
 -- Idempotente: se puede re-ejecutar manualmente.
 -- =============================================================================
 
@@ -127,27 +127,5 @@ CREATE TABLE IF NOT EXISTS alumnos (
 CREATE INDEX IF NOT EXISTS idx_alumnos_carrera_semestre ON alumnos (carrera_id, semestre);
 CREATE INDEX IF NOT EXISTS idx_alumnos_estatus ON alumnos (estatus_id);
 CREATE INDEX IF NOT EXISTS idx_docentes_depto ON docentes (cve_depto);
-
--- 5. Datos demo (SOLO desarrollo)
-INSERT INTO periodos (periodo_id, periodo, nombre_corto) VALUES (1, 'Ene-Jun 2026', 'EJ26') ON CONFLICT DO NOTHING;
-INSERT INTO departamentos (cve_depto, departamento) VALUES (1, 'Sistemas y Computación') ON CONFLICT DO NOTHING;
-INSERT INTO turnos (turno_id, turno) VALUES (1, 'Matutino'), (2, 'Vespertino') ON CONFLICT DO NOTHING;
-INSERT INTO estatus (estatus_id, estatus) VALUES ('ACT', 'Activo'), ('BAJ', 'Baja'), ('EGR', 'Egresado') ON CONFLICT DO NOTHING;
-INSERT INTO carreras (carrera_id, carrera, nombre_corto, modalidad, nivel)
-VALUES (1, 'Ingeniería en Sistemas Computacionales', 'ISC', 'Escolarizada', 'Licenciatura') ON CONFLICT DO NOTHING;
-INSERT INTO plan_estudios (plan_est_id, carrera_id, plan_est, modalidad)
-VALUES (1, 1, 'ISIC-2010-224', 'Escolarizada') ON CONFLICT DO NOTHING;
-INSERT INTO especialidades (especialidad_id, carrera_id, especialidad, vigente)
-VALUES (1, 1, 'Sin especialidad', true) ON CONFLICT DO NOTHING;
-INSERT INTO asignaturas (clave_materia, clave_oficial, asignatura, nombre_corto, creditos)
-VALUES ('ISC-1001', 'ACF-0901', 'Cálculo Diferencial', 'Cálculo Dif.', 5) ON CONFLICT DO NOTHING;
-INSERT INTO docentes (clave, nombre, apellidos, sexo, correo, tipo, cve_depto, vigente)
-VALUES ('D0001', 'Usuario', 'Demo', 'M', 'usuario@tecnm.local', 'Docente', 1, true) ON CONFLICT DO NOTHING;
-INSERT INTO alumnos (matricula, apellidos, nombre, sexo, semestre, carrera_id, modalidad, plan_est_id,
-                     especialidad_id, estatus_id, generacion, inscrito, turno_id, periodo_ingreso, correo, seccion)
-VALUES
-    ('20260001', 'Pérez López', 'Ana', 'F', 3, 1, 'Escolarizada', 1, 1, 'ACT', '2025', true, 1, 1, 'a20260001@tecnm.local', 'A'),
-    ('20260002', 'García Ruiz', 'Luis', 'M', 3, 1, 'Escolarizada', 1, 1, 'ACT', '2025', true, 1, 1, 'a20260002@tecnm.local', 'A')
-ON CONFLICT DO NOTHING;
 
 COMMIT;

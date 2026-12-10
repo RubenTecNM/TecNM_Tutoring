@@ -78,14 +78,6 @@ const SIGNATURE_MODE_OPTIONS: { value: PlanTrabajoSignatureMode; label: string }
   { value: 'image', label: 'Cargar imagen de firma (PNG/JPG)' },
 ]
 
-const SAMPLE_STUDENTS = [
-  'Ana Sofía Rodríguez Fuentes',
-  'Luis Fernando Torres Aguilar',
-  'Jorge Eduardo Morales Dávila',
-  'Mateo Alejandro Garza Silva',
-  'Mariana Lizeth Cantú Ortiz',
-]
-
 function toText(raw: string | number | null | undefined): string {
   return raw === null || raw === undefined ? '' : String(raw).trim()
 }
@@ -107,7 +99,7 @@ function isInvalidCount(raw: string | number | null | undefined): boolean {
 function buildDefaultRows(): Anexo19AStudentRow[] {
   return Array.from({ length: 25 }, (_, idx) => ({
     listNumber: idx + 1,
-    studentName: SAMPLE_STUDENTS[idx] ?? '',
+    studentName: '',
     groupTutoringCount: '',
     individualTutoringCount: '',
     referredCount: '',
@@ -118,9 +110,9 @@ function buildDefaultRows(): Anexo19AStudentRow[] {
 const instituteName = ref('Instituto Tecnológico Superior de Monclova')
 const tutorName = ref('')
 const reportDate = ref(new Date().toISOString().slice(0, 10))
-const educationalProgram = ref('Ingeniería en Sistemas Computacionales')
-const groupName = ref('1°A')
-const scheduleHour = ref('10:00 - 11:00')
+const educationalProgram = ref('')
+const groupName = ref('')
+const scheduleHour = ref('')
 const students = ref<Anexo19AStudentRow[]>(buildDefaultRows())
 const observations = ref('')
 const deliveryDate = ref(new Date().toISOString().slice(0, 10))
@@ -128,8 +120,8 @@ const tutorSignatureConfirmed = ref(false)
 const tutorSignedAt = ref<string | undefined>(undefined)
 const signatureMode = ref<PlanTrabajoSignatureMode>('name_confirmation')
 const signatureDataUrl = ref<string | undefined>(undefined)
-const coordinatorName = ref('Lic. María Fernanda López Garza')
-const departmentHeadName = ref('M.C. Jefe de Departamento Académico')
+const coordinatorName = ref('')
+const departmentHeadName = ref('')
 
 const isAdmin = computed(() => currentUser.value?.role === 'Admin')
 const isSubmitted = computed(() => Boolean(task.value && isPersistedTask(task.value.id)
@@ -178,13 +170,12 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
   const pre = loadedTask.prefilledData ?? {}
   const saved = (loadedTask.formPayload ?? {}) as Partial<Anexo19APayload>
 
-  const isReal = isPersistedTask(loadedTask.id)
   instituteName.value = saved.instituteName || String(pre.plantel ?? 'Instituto Tecnológico Superior de Monclova')
   tutorName.value = saved.tutorName || String(pre.docente_nombre ?? '') || user?.name || 'Docente Tutor'
   reportDate.value = saved.reportDate || new Date().toISOString().slice(0, 10)
-  educationalProgram.value = saved.educationalProgram || String(pre.carrera ?? (isReal ? '' : 'Ingeniería en Sistemas Computacionales'))
-  groupName.value = saved.groupName || String(pre.grupo ?? (isReal ? '' : '1°A'))
-  scheduleHour.value = saved.scheduleHour || String(pre.hora ?? (isReal ? '' : '10:00 - 11:00'))
+  educationalProgram.value = saved.educationalProgram || String(pre.carrera ?? '')
+  groupName.value = saved.groupName || String(pre.grupo ?? '')
+  scheduleHour.value = saved.scheduleHour || String(pre.hora ?? '')
 
   if (Array.isArray(saved.students) && saved.students.length > 0) {
     students.value = saved.students.map((row, idx) => ({
@@ -195,7 +186,7 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
       referredCount: toText(row.referredCount),
       referredArea: toText(row.referredArea),
     }))
-  } else if (isReal && loadedTask.groupStudents?.length) {
+  } else if (loadedTask.groupStudents?.length) {
     students.value = loadedTask.groupStudents.map((s, idx) => ({
       listNumber: idx + 1,
       studentName: s.fullName,
@@ -205,7 +196,7 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
       referredArea: '',
     }))
   } else {
-    students.value = buildDefaultRows().map((row) => isReal ? { ...row, studentName: '' } : row)
+    students.value = buildDefaultRows()
   }
 
   observations.value = saved.observations ?? ''
@@ -214,8 +205,8 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
   tutorSignedAt.value = saved.tutorSignedAt
   signatureMode.value = saved.signatureMode ?? 'name_confirmation'
   signatureDataUrl.value = saved.signatureDataUrl
-  coordinatorName.value = saved.coordinatorName ?? (isReal ? '' : 'Lic. María Fernanda López Garza')
-  departmentHeadName.value = saved.departmentHeadName ?? (isReal ? '' : 'M.C. Jefe de Departamento Académico')
+  coordinatorName.value = saved.coordinatorName ?? ''
+  departmentHeadName.value = saved.departmentHeadName ?? ''
   isDirty.value = false
 }
 

@@ -7,8 +7,14 @@
 
 BEGIN;
 
--- 1. Extensiones necesarias para UUIDs criptográficos
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+-- 1. Extensión pgcrypto (opcional en PostgreSQL 13+, donde gen_random_uuid() es nativa)
+DO $$
+BEGIN
+    CREATE EXTENSION IF NOT EXISTS pgcrypto;
+EXCEPTION
+    WHEN insufficient_privilege THEN
+        RAISE NOTICE 'Sin permiso CREATE ON DATABASE para pgcrypto; usando gen_random_uuid() nativa de PostgreSQL.';
+END $$;
 
 -- 2. Función Trigger para actualización automática del campo updated_at
 CREATE OR REPLACE FUNCTION update_updated_at_column()
@@ -387,5 +393,185 @@ CREATE TRIGGER trg_tutor_group_assignments_updated_at
     BEFORE UPDATE ON tutoring_group_assignments
     FOR EACH ROW
     EXECUTE FUNCTION update_updated_at_column();
+
+CREATE TABLE IF NOT EXISTS tutoring_group_students (
+    id              uuid         PRIMARY KEY DEFAULT gen_random_uuid(),
+    assignment_id   uuid         NOT NULL REFERENCES tutoring_group_assignments (id),
+    list_number     integer      NOT NULL CHECK (list_number > 0),
+    matricula       varchar(32)  NOT NULL,
+    full_name       varchar(160) NOT NULL,
+    sex             varchar(1)   NULL CHECK (sex IS NULL OR sex IN ('H', 'M')),
+    created_at      timestamptz  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_by      varchar(254) NOT NULL,
+    created_ip      varchar(45)  NOT NULL,
+    updated_at      timestamptz  NULL,
+    updated_by      varchar(254) NULL,
+    updated_ip      varchar(45)  NULL,
+    is_deleted      boolean      NOT NULL DEFAULT false,
+    deleted_at      timestamptz  NULL,
+    deleted_by      varchar(254) NULL,
+    deleted_ip      varchar(45)  NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_group_students_active_matricula
+    ON tutoring_group_students (assignment_id, matricula)
+    WHERE is_deleted = false;
+
+CREATE INDEX IF NOT EXISTS idx_group_students_assignment_order
+    ON tutoring_group_students (assignment_id, list_number)
+    WHERE is_deleted = false;
+
+DROP TRIGGER IF EXISTS trg_tutoring_group_students_updated_at ON tutoring_group_students;
+CREATE TRIGGER trg_tutoring_group_students_updated_at
+    BEFORE UPDATE ON tutoring_group_students
+    FOR EACH ROW
+    EXECUTE FUNCTION update_updated_at_column();
+
+-- =============================================================================
+-- Bitácora Activa de Auditoría (Migración 21 — IFF-1026)
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS tutoring_audit_log (
+    id              bigserial    PRIMARY KEY,
+    table_name      varchar(128) NOT NULL,
+    record_id       varchar(128) NOT NULL,
+    action          varchar(10)  NOT NULL CHECK (action IN ('INSERT', 'UPDATE', 'DELETE')),
+    actor           varchar(254) NOT NULL,
+    changed_at      timestamptz  NOT NULL DEFAULT NOW(),
+    old_data        jsonb        NULL,
+    new_data        jsonb        NULL,
+    changed_fields  text[]       NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_log_table_changed_at
+    ON tutoring_audit_log (table_name, changed_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_audit_log_actor
+    ON tutoring_audit_log (actor);
+
+CREATE OR REPLACE FUNCTION fn_audit_trigger()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_old           jsonb;
+    v_new           jsonb;
+    v_ref           jsonb;
+    v_record_id     text;
+    v_actor         text;
+    v_changed       text[];
+BEGIN
+    IF TG_OP IN ('UPDATE', 'DELETE') THEN
+        v_old := to_jsonb(OLD);
+        IF TG_TABLE_NAME = 'users' THEN
+            v_old := v_old - 'password';
+        ELSIF TG_TABLE_NAME = 'tutoring_deliverable_photo_evidence' THEN
+            v_old := v_old - 'content';
+        END IF;
+    END IF;
+
+    IF TG_OP IN ('INSERT', 'UPDATE') THEN
+        v_new := to_jsonb(NEW);
+        IF TG_TABLE_NAME = 'users' THEN
+            v_new := v_new - 'password';
+        ELSIF TG_TABLE_NAME = 'tutoring_deliverable_photo_evidence' THEN
+            v_new := v_new - 'content';
+        END IF;
+    END IF;
+
+    IF TG_OP = 'UPDATE' THEN
+        IF (v_old - 'updated_at') = (v_new - 'updated_at') THEN
+            RETURN NEW;
+        END IF;
+
+        SELECT COALESCE(array_agg(k ORDER BY k), ARRAY[]::text[])
+        INTO v_changed
+        FROM (
+            SELECT key AS k FROM jsonb_object_keys(v_old) AS key
+            UNION
+            SELECT key AS k FROM jsonb_object_keys(v_new) AS key
+        ) keys
+        WHERE (v_old -> k) IS DISTINCT FROM (v_new -> k);
+
+        IF array_length(v_changed, 1) IS NULL THEN
+            RETURN NEW;
+        END IF;
+    ELSIF TG_OP = 'INSERT' THEN
+        SELECT COALESCE(array_agg(k ORDER BY k), ARRAY[]::text[])
+        INTO v_changed
+        FROM jsonb_object_keys(v_new) AS k;
+    ELSE
+        SELECT COALESCE(array_agg(k ORDER BY k), ARRAY[]::text[])
+        INTO v_changed
+        FROM jsonb_object_keys(v_old) AS k;
+    END IF;
+
+    v_ref := COALESCE(v_new, v_old);
+    v_record_id := COALESCE(
+        v_ref->>'id',
+        CASE
+            WHEN v_ref ? 'tab_key' AND v_ref ? 'periodo_id'
+                THEN (v_ref->>'periodo_id') || ':' || (v_ref->>'tab_key')
+            ELSE NULL
+        END,
+        v_ref->>'periodo_id',
+        'unknown'
+    );
+
+    v_actor := COALESCE(
+        NULLIF(current_setting('app.current_user', true), ''),
+        CASE
+            WHEN TG_OP = 'INSERT' THEN NULLIF(v_new->>'created_by', '')
+            WHEN TG_OP = 'UPDATE' THEN COALESCE(
+                NULLIF(v_new->>'deleted_by', ''),
+                NULLIF(v_new->>'updated_by', ''),
+                NULLIF(v_new->>'created_by', '')
+            )
+            ELSE NULLIF(v_old->>'deleted_by', '')
+        END,
+        current_user
+    );
+
+    INSERT INTO tutoring_audit_log (
+        table_name, record_id, action, actor, changed_at, old_data, new_data, changed_fields
+    )
+    VALUES (
+        TG_TABLE_NAME, v_record_id, TG_OP, v_actor, NOW(), v_old, v_new, v_changed
+    );
+
+    RETURN COALESCE(NEW, OLD);
+END;
+$$;
+
+DO $$
+DECLARE
+    v_table text;
+    v_trigger text;
+    v_tables text[] := ARRAY[
+        'tutoring_deliverables',
+        'tutoring_delivery_schedules',
+        'tutoring_deliverable_photo_evidence',
+        'tutoring_referrals',
+        'tutoring_failure_reports',
+        'tutoring_unit_failure_tracking',
+        'tutoring_semester_reports',
+        'tutoring_coordinator_matrix_tabs',
+        'tutoring_group_assignments',
+        'tutoring_group_students',
+        'users'
+    ];
+BEGIN
+    FOREACH v_table IN ARRAY v_tables LOOP
+        IF to_regclass('public.' || v_table) IS NOT NULL THEN
+            v_trigger := 'trg_audit_' || v_table;
+            EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I;', v_trigger, v_table);
+            EXECUTE format(
+                'CREATE TRIGGER %I AFTER INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION fn_audit_trigger();',
+                v_trigger,
+                v_table
+            );
+        END IF;
+    END LOOP;
+END;
+$$;
 
 COMMIT;

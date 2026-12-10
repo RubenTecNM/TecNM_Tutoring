@@ -78,14 +78,6 @@ const SIGNATURE_MODE_OPTIONS: { value: PlanTrabajoSignatureMode; label: string }
   { value: 'image', label: 'Cargar imagen de firma (PNG/JPG)' },
 ]
 
-const BASE_ROSTER = [
-  'Ana Sofía Rodríguez Fuentes',
-  'Luis Fernando Torres Aguilar',
-  'Jorge Eduardo Morales Dávila',
-  'Mateo Alejandro Garza Silva',
-  'Mariana Lizeth Cantú Ortiz',
-]
-
 const route = useRoute()
 const router = useRouter()
 
@@ -111,13 +103,13 @@ const previewError = ref('')
 const header = ref({
   instituteName: 'Instituto Tecnológico Superior de Monclova',
   tutorName: '',
-  periodLabel: 'Enero - Junio 2026',
+  periodLabel: '',
   reportDate: new Date().toISOString().slice(0, 10),
-  educationalProgram: 'Ingeniería en Sistemas Computacionales',
-  semester: '1°',
-  groupName: '1°A',
-  shift: 'Matutino',
-  scheduleHour: '09:00 - 10:00',
+  educationalProgram: '',
+  semester: '',
+  groupName: '',
+  shift: '',
+  scheduleHour: '',
 })
 
 // Firma provisional del tutor (extensible a canvas / imagen)
@@ -132,62 +124,24 @@ const departmentHeadName = ref('')
 const deliveryDate = ref(new Date().toISOString().slice(0, 10))
 
 // Pestaña 1: Anexo 19 Reporte Semestral
-const tab19Rows = ref(
-  Array.from({ length: 10 }, (_, idx) => ({
-    listNumber: idx + 1,
-    studentName: BASE_ROSTER[idx] ?? '',
-    groupCount: '',
-    individualCount: '',
-    referredCount: '',
-    referredArea: '',
-  })),
-)
+const tab19Rows = ref<{ listNumber: number; studentName: string; groupCount: string; individualCount: string; referredCount: string; referredArea: string }[]>([])
 const tab19Observations = ref('')
 
 // Pestaña 2: informe final de tutores
 const tabInforme = ref({
   activitiesPerformed: '',
-  droppedOutCount: '0',
+  droppedOutCount: '',
   dropoutReasons: '',
-  totalStudents: '35',
-  approvedCount: '30',
-  failedCount: '5',
+  totalStudents: '',
+  approvedCount: '',
+  failedCount: '',
   goalsMetSummary: '',
   tutorialFeedback: '',
 })
-const tabInformeFailureCauses = ref([
-  {
-    subjectName: 'Cálculo Diferencial',
-    teacherName: '',
-    students: '',
-    failureCause: '',
-  },
-  {
-    subjectName: 'Fundamentos de Programación',
-    teacherName: '',
-    students: '',
-    failureCause: '',
-  },
-])
+const tabInformeFailureCauses = ref<{ subjectName: string; teacherName: string; students: string; failureCause: string }[]>([])
 
 // Pestaña 3: RESULTADOS DE INDICE DE REPROB.
-const tabReprobRows = ref([
-  {
-    subjectName: 'Cálculo Diferencial',
-    teacherName: '',
-    units: ['', '', '', '', '', '', '', ''],
-  },
-  {
-    subjectName: 'Fundamentos de Programación',
-    teacherName: '',
-    units: ['', '', '', '', '', '', '', ''],
-  },
-  {
-    subjectName: 'Matemáticas Discretas',
-    teacherName: '',
-    units: ['', '', '', '', '', '', '', ''],
-  },
-])
+const tabReprobRows = ref<{ subjectName: string; teacherName: string; units: string[] }[]>([])
 const tabReprobComments = ref('')
 
 // Pestaña 4: CARACTERISTICAS DEL GPO.
@@ -206,11 +160,6 @@ const isReadOnly = computed(() =>
 )
 const canReview = computed(() => isAdmin.value && isSubmitted.value && !task.value?.reviewedAt)
 let defaultHeader = { ...header.value }
-const demoRows = {
-  anexo: structuredClone(toRaw(tab19Rows.value)),
-  failureCauses: structuredClone(toRaw(tabInformeFailureCauses.value)),
-  failureResults: structuredClone(toRaw(tabReprobRows.value)),
-}
 const defaultInforme = { ...tabInforme.value }
 const defaultCharacteristics = { ...tabCaracteristicas.value }
 const activeTabMeta = computed(() => TABS.find((t) => t.tabKey === activeTabKey.value) ?? TABS[0])
@@ -419,7 +368,7 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoFina
       referredCount: '',
       referredArea: '',
     }))
-    tab19Rows.value = readRows(saved.rows, isRealWorkbook.value ? realTab19 : demoRows.anexo)
+    tab19Rows.value = readRows(saved.rows, realTab19)
       .map((row, idx) => ({
         listNumber: idx + 1,
         studentName: toText(row.studentName),
@@ -431,17 +380,14 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoFina
     tab19Observations.value = toText(saved.observations as string | undefined)
   } else if (tabKey === 'informe_final_tutores') {
     const rosterCount = groupRoster.length > 0 ? String(groupRoster.length) : ''
-    const defaults = isRealWorkbook.value
-      ? { ...defaultInforme, totalStudents: rosterCount, approvedCount: '', failedCount: '', droppedOutCount: '' }
-      : defaultInforme
+    const defaults = { ...defaultInforme, totalStudents: rosterCount, approvedCount: '', failedCount: '', droppedOutCount: '' }
     tabInforme.value = { ...defaults }
     for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {
       if (saved[key] !== undefined) tabInforme.value[key] = String(saved[key])
     }
-    tabInformeFailureCauses.value = readRows(saved.failureCausesBySubject,
-      isRealWorkbook.value ? [] : demoRows.failureCauses)
+    tabInformeFailureCauses.value = readRows<{ subjectName: string; teacherName: string; students: string; failureCause: string }>(saved.failureCausesBySubject, [])
   } else if (tabKey === 'resultados_indice_reprob') {
-    tabReprobRows.value = readRows(saved.rows, isRealWorkbook.value ? [] : demoRows.failureResults)
+    tabReprobRows.value = readRows<{ subjectName: string; teacherName: string; units: string[] }>(saved.rows, [])
       .map((row) => ({
         subjectName: toText(row.subjectName),
         teacherName: toText(row.teacherName),
@@ -494,11 +440,11 @@ async function loadWorkbook(deliverableId: string): Promise<void> {
       tutorName: String(pre.docente_nombre ?? currentUser.value?.name ?? 'Docente Tutor'),
       periodLabel: String(pre.periodo ?? `Periodo ${loaded.periodoId}`),
       reportDate: new Date().toISOString().slice(0, 10),
-      educationalProgram: String(pre.carrera ?? (isRealWorkbook.value ? '' : 'Ingeniería en Sistemas Computacionales')),
-      semester: String(pre.semestre ?? (isRealWorkbook.value ? '' : '1°')),
-      groupName: String(pre.grupo ?? (isRealWorkbook.value ? '' : '1°A')),
-      shift: String(pre.turno ?? (isRealWorkbook.value ? '' : 'Matutino')),
-      scheduleHour: isRealWorkbook.value ? '' : '09:00 - 10:00',
+      educationalProgram: String(pre.carrera ?? ''),
+      semester: String(pre.semestre ?? ''),
+      groupName: String(pre.grupo ?? ''),
+      shift: String(pre.turno ?? ''),
+      scheduleHour: '',
     }
 
     hydrateCompletedTabs(loaded)

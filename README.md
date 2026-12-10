@@ -69,3 +69,44 @@ El proyecto se rige por los siguientes estándares arquitectónicos:
 Las hojas de ruta, fases de ejecución técnica y planes de trabajo generados para agentes o desarrolladores se centralizan en el directorio `plans/`:
 
 - **[01. Plan de Autenticación Local](./plans/01-auth-implementation.md):** Plan inicial de construcción del esqueleto Backend, Frontend y flujo de autenticación local con PostgreSQL y JWT en cookies.
+
+---
+
+## 🚀 Despliegue en Servidor (Docker Compose)
+
+Puertos exclusivos parametrizables vía `.env` (valores por defecto del módulo Tutorías):
+- **Frontend (Nginx):** `${FRONTEND_PORT:-6100}:80`
+- **Backend (.NET 10 API):** `${BACKEND_PORT:-6090}:6090`
+- **PostgreSQL Maestro:** `${DB_PORT:-5439}:5432`
+- **PostgreSQL Réplica (RO):** `${DB_REPLICA_PORT:-5440}:5432`
+
+### 1. Crear `.env` en el servidor (nunca commitear)
+```bash
+cp .env.example .env
+# Editar .env y asignar valores reales únicos para:
+# - POSTGRES_PASSWORD (mín. 24 caracteres aleatorios)
+# - JWT_SECRET_KEY    (mín. 32 bytes UTF-8 aleatorios)
+# - CORS_ALLOWED_ORIGIN (origen HTTPS público, ej. https://tutorias.tecnm-monclova.local)
+# - FRONTEND_PORT / BACKEND_PORT / DB_PORT / DB_REPLICA_PORT (puertos exclusivos del servidor)
+```
+
+### 2. Construir y levantar el stack
+```bash
+docker compose up -d --build
+docker compose ps
+```
+> En volúmenes nuevos, `00_replication_hba.sh` habilita automáticamente la replicación streaming para que `tecnm-db-replica` se sincronice al primer arranque.
+
+### 3. Verificación post-despliegue
+```bash
+# Salud de Frontend, API proxy y Swagger (ajustar puerto si cambió FRONTEND_PORT)
+curl -fsS http://localhost:6100/api/health
+curl -fsS -o /dev/null -w "Swagger HTTP %{http_code}\n" http://localhost:6100/swagger/index.html
+
+# Replicación streaming (maestro -> réplica)
+docker exec tecnm-db psql -U tecnm_app -d tecnm_tutoring -c "SELECT state, sent_lsn, replay_lsn FROM pg_stat_replication;"
+docker exec tecnm-db-replica psql -U tecnm_app -d tecnm_tutoring -c "SELECT pg_is_in_recovery();"
+
+# Respaldo lógico completo con verificación automática (pg_restore --list)
+bash docs/database/scripts/backup_full.sh
+```

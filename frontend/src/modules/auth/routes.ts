@@ -6,6 +6,12 @@ export const authRoutes: RouteRecordRaw[] = [
     name: 'login',
     component: () => import('./views/LoginView.vue'),
   },
+  {
+    path: '/pending-role',
+    name: 'pending-role',
+    component: () => import('./views/PendingRoleView.vue'),
+    meta: { requiresAuth: true, pendingOnly: true, title: 'Rol pendiente' },
+  },
 ]
 
 export const authenticatedAuthRoutes: RouteRecordRaw[] = [
