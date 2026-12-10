@@ -204,7 +204,32 @@ public sealed class TutorGroupAssignmentService(MainDbContext main, TecNMDbConte
             prefilledData["turno"] = assignment.Shift;
         prefilledData["grupos_asignados"] = $"{assignment.Group} ({assignment.CareerName})";
 
-        var roster = await ResolveGroupStudentsAsync(assignment, cancellationToken);
+        var uploadedStudents = await tutoring.GroupStudents.AsNoTracking()
+            .Where(s => !s.IsDeleted && s.AssignmentId == assignment.Id)
+            .OrderBy(s => s.ListNumber)
+            .ThenBy(s => s.FullName)
+            .Select(s => new { s.ListNumber, s.Matricula, s.FullName, s.Sex })
+            .ToListAsync(cancellationToken);
+
+        IReadOnlyList<GroupStudentItem> roster;
+        if (uploadedStudents.Count > 0)
+        {
+            roster = uploadedStudents
+                .Select(s => new GroupStudentItem(s.ListNumber, s.Matricula, s.FullName))
+                .ToArray();
+            var men = uploadedStudents.Count(s => string.Equals(s.Sex, "H", StringComparison.OrdinalIgnoreCase));
+            var women = uploadedStudents.Count(s => string.Equals(s.Sex, "M", StringComparison.OrdinalIgnoreCase));
+            if (men > 0 || women > 0)
+            {
+                prefilledData["hombres"] = men.ToString(CultureInfo.InvariantCulture);
+                prefilledData["mujeres"] = women.ToString(CultureInfo.InvariantCulture);
+            }
+        }
+        else
+        {
+            roster = await ResolveGroupStudentsAsync(assignment, cancellationToken);
+        }
+
         if (roster.Count > 0)
             prefilledData["total_alumnos"] = roster.Count.ToString(CultureInfo.InvariantCulture);
         return roster;

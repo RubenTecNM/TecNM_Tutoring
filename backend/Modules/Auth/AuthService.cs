@@ -17,7 +17,7 @@ public sealed class AuthService(
     TecNMDbContext dbContext,
     JwtSettings jwtSettings)
 {
-    public const string DefaultRole = "User";
+    public const string DefaultRole = "Pending";
 
     public async Task<SsoSignInResult> SignInFromLoginControlAsync(
         LoginControlUser identity,
@@ -89,7 +89,7 @@ public sealed class AuthService(
         if (!user.IsActive)
             return new(null, "inactive_account");
 
-        if (user.Role is not ("Admin" or "User"))
+        if (user.Role is not ("Admin" or "User" or "Pending"))
             return new(null, "module_forbidden");
 
         var maxLocalExpiry = DateTimeOffset.UtcNow.AddHours(jwtSettings.LifetimeHours);
@@ -135,7 +135,7 @@ public sealed class AuthService(
             || string.IsNullOrWhiteSpace(username)
             || string.IsNullOrWhiteSpace(email)
             || string.IsNullOrWhiteSpace(name)
-            || role is not ("Admin" or "User"))
+            || role is not ("Admin" or "User" or "Pending"))
         {
             return null;
         }

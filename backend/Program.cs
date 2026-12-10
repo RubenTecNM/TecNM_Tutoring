@@ -11,6 +11,7 @@ using TecNM.Api.Modules.Compliance;
 using TecNM.Api.Modules.Health;
 using TecNM.Api.Modules.Metrics;
 using TecNM.Api.Modules.Referrals;
+using TecNM.Api.Modules.TutorRoster;
 
 const string FrontendCors = "Frontend";
 
@@ -89,6 +90,7 @@ builder.Services.AddScoped<CoordinatorWorkbookDocuments>();
 builder.Services.AddScoped<UnitFailureTrackingService>();
 builder.Services.AddScoped<ReferralDirectory>();
 builder.Services.AddScoped<ReferralService>();
+builder.Services.AddScoped<TutorRosterService>();
 var loginControlOptions = LoginControlOptions.FromConfiguration(configuration);
 builder.Services.AddSingleton(loginControlOptions);
 builder.Services.AddHttpClient<ILoginControlClient, LoginControlClient>(client =>

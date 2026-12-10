@@ -22,7 +22,7 @@ UserResponse
   username: string
   email: string
   name: string
-  role: "Admin" | "User"
+  role: "Admin" | "User" | "Pending"
 ```
 
 Payload nulo, campo ausente o valor vacío: inválido. Backend recorta espacios externos de `username`. Backend no devuelve entidad de persistencia.
@@ -57,7 +57,10 @@ Respuesta `401` de login usa mensaje genérico. No confirma si cuenta existe, es
 - `docente_clave` no forma parte de `UserResponse`. Frontend no lo recibe ni lo infiere.
 - Service que exige docente y no encuentra el claim: `403`, nunca datos vacíos ambiguos.
 - `sub` contiene `UserResponse.id`.
-- `role` solo acepta `Admin` o `User`.
+- `role` acepta `Admin`, `User` o `Pending`.
+- Usuarios nuevos provenientes de `TecNM_LoginControl` sin registro previo se crean automáticamente en `users` con `role = "Pending"` y `docente_clave = NULL`, quedando guardados para que un administrador les asigne posteriormente `Admin` o `User`.
+- Un JWT con `role = "Pending"` solo puede consultar `/api/auth/me` y ejecutar `/api/auth/logout`; todos los endpoints de dominio (`Admin`/`User`) responden `403 Forbidden`.
+- En el frontend, todo usuario autenticado con `role = "Pending"` es redirigido y bloqueado en `/pending-role` (pantalla de espera sin acceso al menú principal).
 - Backend valida firma, emisor, audiencia y expiración en cada ruta protegida.
 - `Jwt__SecretKey` vive fuera de Git. API falla al iniciar si falta o tiene menos de 32 bytes UTF-8.
 

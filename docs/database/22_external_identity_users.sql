@@ -19,13 +19,15 @@ CREATE TABLE IF NOT EXISTS users (
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uq_users_username UNIQUE (username),
     CONSTRAINT uq_users_email UNIQUE (email),
-    CONSTRAINT ck_users_role CHECK (role IN ('Admin', 'User'))
+    CONSTRAINT ck_users_role CHECK (role IN ('Admin', 'User', 'Pending'))
 );
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS external_id uuid NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS docente_clave varchar(5) NULL;
 ALTER TABLE users ALTER COLUMN password DROP NOT NULL;
 ALTER TABLE users ALTER COLUMN username TYPE varchar(254);
+ALTER TABLE users DROP CONSTRAINT IF EXISTS ck_users_role;
+ALTER TABLE users ADD CONSTRAINT ck_users_role CHECK (role IN ('Admin', 'User', 'Pending'));
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_users_external_id ON users (external_id) WHERE external_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_users_docente_clave ON users (docente_clave) WHERE docente_clave IS NOT NULL;

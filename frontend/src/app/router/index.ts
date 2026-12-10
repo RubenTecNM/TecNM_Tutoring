@@ -5,6 +5,7 @@ import { me } from '../../modules/auth/api/authApi'
 import { complianceRoutes } from '../../modules/compliance'
 import { metricsRoutes } from '../../modules/metrics'
 import { referralsRoutes } from '../../modules/referrals'
+import { tutorRosterRoutes } from '../../modules/tutor-roster'
 import {
   clearSessionMarker,
   hasActiveSession,
@@ -31,6 +32,7 @@ const router = createRouter({
           meta: { requiresAuth: true, title: 'Acceso denegado' },
         },
         ...complianceRoutes,
+        ...tutorRosterRoutes,
         ...referralsRoutes,
         ...metricsRoutes,
       ],
@@ -57,20 +59,27 @@ router.beforeEach(async (to) => {
     }
   }
 
-  const allowedRoles = Array.isArray(to.meta.roles) ? (to.meta.roles as string[]) : null
-  if (allowedRoles && allowedRoles.length > 0) {
-    try {
-      const user = await me()
-      if (!allowedRoles.includes(user.role)) {
-        return { name: 'access-denied' }
-      }
-    } catch {
-      clearAuthSession()
-      clearSessionMarker()
-      return {
-        name: 'login',
-        query: { redirect: to.fullPath },
-      }
+  try {
+    const user = await me()
+
+    if (user.role === 'Pending') {
+      return to.name === 'pending-role' ? true : { name: 'pending-role' }
+    }
+
+    if (to.meta.pendingOnly) {
+      return { name: 'compliance-dashboard' }
+    }
+
+    const allowedRoles = Array.isArray(to.meta.roles) ? (to.meta.roles as string[]) : null
+    if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
+      return { name: 'access-denied' }
+    }
+  } catch {
+    clearAuthSession()
+    clearSessionMarker()
+    return {
+      name: 'login',
+      query: { redirect: to.fullPath },
     }
   }
 

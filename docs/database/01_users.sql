@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS users (
     created_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT uq_users_username UNIQUE (username),
     CONSTRAINT uq_users_email UNIQUE (email),
-    CONSTRAINT ck_users_role CHECK (role IN ('Admin', 'User'))
+    CONSTRAINT ck_users_role CHECK (role IN ('Admin', 'User', 'Pending'))
 );
 
 -- Llave lógica -> tecnm_main.docentes.clave (sin FK: BD distinta). NULL = no es docente.

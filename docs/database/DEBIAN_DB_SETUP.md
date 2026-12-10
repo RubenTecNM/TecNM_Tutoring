@@ -135,13 +135,26 @@ bash docs/database/scripts/init-host-db.sh --verify-triggers --check-docker-net
 bash docs/database/scripts/init-host-db.sh --apply-migrations
 ```
 
-### C. Levantar contenedores del servidor (`scripts/deploy-server.sh`)
+### C. Instalación rápida y despliegue unificado (`scripts/setup-env.sh` + `scripts/deploy-server.sh`)
 
-El repositorio ya cuenta con el script unificado [`scripts/deploy-server.sh`](../../scripts/deploy-server.sh) para desplegar en el servidor Debian:
+Si aún no tienes `.env`, `deploy-server.sh` lanza automáticamente el asistente [`scripts/setup-env.sh`](../../scripts/setup-env.sh) (autogenera `JWT_SECRET_KEY`, aplica `chmod 600` y autocompleta URLs de `TecNM_LoginControl`):
 
 ```bash
-# Despliegue completo: valida .env -> inicializa/migra BD -> construye y levanta contenedores -> verifica /api/health
+# 1. Despliegue guiado completo en servidor Debian (crea .env si falta -> inicializa/migra BD -> levanta Docker -> verifica /api/health)
 bash scripts/deploy-server.sh
+
+# 2. Mismo flujo con prueba en vivo de triggers y conectividad Docker -> Host
+bash scripts/deploy-server.sh --verify-triggers --check-docker-net
+
+# 3. Reconfigurar .env interactivamente y reconstruir
+bash scripts/deploy-server.sh --configure
+
+# 4. Arranque rápido en desarrollo local con PostgreSQL 18 en Docker (sin preguntas si falta .env)
+bash scripts/deploy-server.sh --local-db --auto-env
+
+# 5. Consultar estado / salud o detener contenedores (sin borrar volúmenes)
+bash scripts/deploy-server.sh --status
+bash scripts/deploy-server.sh --down
 ```
 
 Si la base de datos ya fue inicializada previamente y solo se requiere reconstruir contenedores:
@@ -150,7 +163,22 @@ Si la base de datos ya fue inicializada previamente y solo se requiere reconstru
 bash scripts/deploy-server.sh --skip-db-init
 ```
 
-### D. Verificación posterior al despliegue
+### D. Actualizar la aplicación con nuevos cambios (`scripts/update-server.sh`)
+
+Cuando haya nuevos commits o migraciones SQL en Git:
+
+```bash
+# Actualización estándar: git pull --ff-only -> migraciones SQL nuevas -> rebuild Docker -> /api/health
+bash scripts/update-server.sh
+
+# Recomendado en producción: con respaldo previo de BD y verificación de triggers
+bash scripts/update-server.sh --backup --verify-triggers
+
+# Actualizar una rama específica o forzar rebuild
+bash scripts/update-server.sh --branch main --force-rebuild
+```
+
+### E. Verificación posterior al despliegue
 
 ```bash
 # Estado de contenedores
