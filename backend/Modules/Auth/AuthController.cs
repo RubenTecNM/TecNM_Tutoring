@@ -94,7 +94,10 @@ public sealed class AuthController(
                 signIn.Session.ExpiresAt.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
                 CreateCookieOptions(signIn.Session.ExpiresAt, httpOnly: false));
 
-            return Redirect("/");
+            var destination = string.Equals(signIn.Session.User.Role, AuthService.DefaultRole, StringComparison.Ordinal)
+                ? "/pending-role"
+                : "/";
+            return Redirect(destination);
         }
 
         Response.Cookies.Delete(CorrelationCookieName, CreateDeleteCorrelationCookieOptions());

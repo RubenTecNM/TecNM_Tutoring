@@ -20,6 +20,7 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
     public DbSet<TutoringCoordinatorMatrixTab> CoordinatorMatrixTabs => Set<TutoringCoordinatorMatrixTab>();
     public DbSet<TutoringSemesterReport> SemesterReports => Set<TutoringSemesterReport>();
     public DbSet<TutoringGroupAssignment> GroupAssignments => Set<TutoringGroupAssignment>();
+    public DbSet<TutoringGroupStudent> GroupStudents => Set<TutoringGroupStudent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -185,10 +186,30 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
         assignment.Property(item => item.DeletedIp).HasColumnName("deleted_ip");
         assignment.Property(item => item.Version).IsRowVersion();
 
+        var groupStudent = modelBuilder.Entity<TutoringGroupStudent>();
+        groupStudent.ToTable("tutoring_group_students");
+        groupStudent.HasKey(item => item.Id);
+        groupStudent.Property(item => item.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+        groupStudent.Property(item => item.AssignmentId).HasColumnName("assignment_id");
+        groupStudent.Property(item => item.ListNumber).HasColumnName("list_number");
+        groupStudent.Property(item => item.Matricula).HasColumnName("matricula").HasMaxLength(32).IsRequired();
+        groupStudent.Property(item => item.FullName).HasColumnName("full_name").HasMaxLength(160).IsRequired();
+        groupStudent.Property(item => item.Sex).HasColumnName("sex").HasMaxLength(1);
+        groupStudent.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
+        groupStudent.Property(item => item.CreatedBy).HasColumnName("created_by");
+        groupStudent.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        groupStudent.Property(item => item.UpdatedAt).HasColumnName("updated_at").ValueGeneratedOnAddOrUpdate();
+        groupStudent.Property(item => item.UpdatedBy).HasColumnName("updated_by");
+        groupStudent.Property(item => item.UpdatedIp).HasColumnName("updated_ip");
+        groupStudent.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        groupStudent.Property(item => item.DeletedAt).HasColumnName("deleted_at");
+        groupStudent.Property(item => item.DeletedBy).HasColumnName("deleted_by");
+        groupStudent.Property(item => item.DeletedIp).HasColumnName("deleted_ip");
+
         var user = modelBuilder.Entity<User>();
 
         user.ToTable("users", table =>
-            table.HasCheckConstraint("ck_users_role", "role IN ('Admin', 'User')"));
+            table.HasCheckConstraint("ck_users_role", "role IN ('Admin', 'User', 'Pending')"));
         user.HasKey(item => item.Id).HasName("pk_users");
         user.HasIndex(item => item.Username).IsUnique().HasDatabaseName("uq_users_username");
         user.HasIndex(item => item.Email).IsUnique().HasDatabaseName("uq_users_email");

@@ -248,6 +248,7 @@ MIGRATION_FILES=(
   "$DB_DIR/20_single_tutor_group_per_period.sql"
   "$DB_DIR/21_audit_log_triggers.sql"
   "$DB_DIR/22_external_identity_users.sql"
+  "$DB_DIR/23_tutor_group_students.sql"
 )
 
 if [[ "$CORE_COUNT" == "0" ]]; then
@@ -260,6 +261,7 @@ if [[ "$CORE_COUNT" == "0" ]]; then
   record_migration "$DB_DIR/02_tutoring.sql"
   record_migration "$DB_DIR/20_single_tutor_group_per_period.sql"
   record_migration "$DB_DIR/21_audit_log_triggers.sql"
+  record_migration "$DB_DIR/23_tutor_group_students.sql"
   echo "  [OK] Esquema base aplicado y registrado en schema_migrations."
 else
   echo "  [OK] Esquema existente detectado (guardia anti-destrucción activa; no se re-aplica 02_tutoring.sql)."
@@ -299,12 +301,12 @@ AUDIT_TRIGGERS="$(psql_exec "$POSTGRES_DB" -tAc \
 FUNC_COUNT="$(psql_exec "$POSTGRES_DB" -tAc \
   "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname='public' AND p.proname IN ('update_updated_at_column', 'fn_audit_trigger');" | tr -d '[:space:]')"
 
-echo "  - Tablas de dominio:        $TABLE_COUNT (esperadas: 11)"
+echo "  - Tablas de dominio:        $TABLE_COUNT (esperadas: 12)"
 echo "  - Funciones de trigger:     $FUNC_COUNT (esperadas: 2)"
-echo "  - Triggers updated_at:      $UPDATED_AT_TRIGGERS (esperados: 9)"
-echo "  - Triggers de auditoría:    $AUDIT_TRIGGERS (esperados: 10)"
+echo "  - Triggers updated_at:      $UPDATED_AT_TRIGGERS (esperados: 10)"
+echo "  - Triggers de auditoría:    $AUDIT_TRIGGERS (esperados: 11)"
 
-if [[ "$TABLE_COUNT" -lt 11 || "$FUNC_COUNT" -lt 2 || "$UPDATED_AT_TRIGGERS" -lt 9 || "$AUDIT_TRIGGERS" -lt 10 ]]; then
+if [[ "$TABLE_COUNT" -lt 12 || "$FUNC_COUNT" -lt 2 || "$UPDATED_AT_TRIGGERS" -lt 10 || "$AUDIT_TRIGGERS" -lt 11 ]]; then
   echo "[ERROR] Integridad estructural incompleta en '$POSTGRES_DB'. Ejecuta con --apply-migrations o revisa los logs." >&2
   exit 1
 fi

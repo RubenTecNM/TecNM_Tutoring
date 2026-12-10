@@ -73,6 +73,7 @@ BD Principal (Legacy, Read-Only)          BD Tutorías (Read/Write)
 | `Compliance` | `tutoring_deliverables` | [`Modules/Compliance/specs/`](./backend/Modules/Compliance/specs/) | 🔧 Spec lista, pendiente código |
 | `Referrals` | `tutoring_referrals` | [`Modules/Referrals/specs/`](./backend/Modules/Referrals/specs/) | ✅ Implementado |
 | `Metrics` | `tutoring_failure_reports` | [`Modules/Metrics/specs/`](./backend/Modules/Metrics/specs/) | 🔧 Captura de reprobación implementada |
+| `TutorRoster` | `tutoring_group_assignments` · `tutoring_group_students` | [`Modules/TutorRoster/specs/`](./backend/Modules/TutorRoster/specs/) | ✅ Implementado |
 
 **Patrón por módulo:**
 ```text
@@ -93,6 +94,7 @@ Modules/<Feature>/
 | `compliance` | `/compliance` | pendiente | 🕐 Sin spec |
 | `referrals` | `/referrals` | [`src/modules/referrals/specs/`](./frontend/src/modules/referrals/specs/) | ✅ Implementado |
 | `metrics` | `/metrics` | [`src/modules/metrics/specs/`](./frontend/src/modules/metrics/specs/) | 🔧 Captura de reprobación implementada |
+| `tutor-roster` | `/roster` | [`src/modules/tutor-roster/specs/`](./frontend/src/modules/tutor-roster/specs/) | ✅ Implementado |
 
 **Patrón por módulo:**
 ```text

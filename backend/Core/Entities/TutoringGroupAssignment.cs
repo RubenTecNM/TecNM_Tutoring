@@ -8,7 +8,7 @@ public sealed class TutoringGroupAssignment
     public int? CareerId { get; set; }
     public required string CareerName { get; set; }
     public short Semester { get; set; }
-    public required string Group { get; init; }
+    public required string Group { get; set; }
     public string? Shift { get; set; }
     public DateTimeOffset CreatedAt { get; init; }
     public required string CreatedBy { get; init; }
