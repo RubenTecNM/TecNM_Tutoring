@@ -35,39 +35,21 @@ El **Sistema de Tutorías del TecNM Campus Monclova** opera bajo el patrón de d
 
 ## 2. Diagrama Entidad-Relación Integrado (Mermaid ERD)
 
-> **Versión completa y fuente de verdad vigente (11 tablas + `tecnm_main` + triggers):** ver [`docs/database/DIAGRAMA_ER_TUTORIAS.md`](../database/DIAGRAMA_ER_TUTORIAS.md).
+> **Versión completa y fuente de verdad vigente (11 tablas de `tecnm_tutoring` + triggers):** ver [`docs/database/DIAGRAMA_ER_TUTORIAS.md`](../database/DIAGRAMA_ER_TUTORIAS.md).
 
 ```mermaid
 erDiagram
-    MAIN_periodos {
-        int periodo_id PK
-        varchar periodo
-    }
-    MAIN_docentes {
-        varchar clave PK
-        varchar nombre
-        varchar apellidos
-    }
-    MAIN_alumnos {
-        varchar matricula PK
-        varchar nombre
-        varchar apellidos
-        int carrera_id
-    }
-    MAIN_asignaturas {
-        varchar clave_materia PK
-        varchar asignatura
-    }
     users {
         uuid id PK
+        uuid external_id UK
         varchar username UK
         varchar role
-        varchar docente_clave UK "Llave Lógica"
+        varchar docente_clave UK
     }
     tutoring_deliverables {
         uuid id PK
-        varchar docente_clave "Llave Lógica"
-        int periodo_id "Llave Lógica"
+        varchar docente_clave
+        int periodo_id
         varchar report_type
         smallint reporting_month
         varchar status
@@ -86,25 +68,25 @@ erDiagram
     tutoring_referrals {
         uuid id PK
         uuid request_id UK
-        int periodo_id "Llave Lógica"
-        varchar matricula "Llave Lógica"
-        varchar tutor_clave "Llave Lógica"
+        int periodo_id
+        varchar matricula
+        varchar tutor_clave
         varchar support_area
         varchar status
     }
     tutoring_failure_reports {
         uuid id PK
-        int periodo_id "Llave Lógica"
-        varchar docente_clave "Llave Lógica"
-        varchar clave_materia "Llave Lógica"
+        int periodo_id
+        varchar docente_clave
+        varchar clave_materia
         varchar grupo
         decimal failure_percentage
         varchar risk_level
     }
     tutoring_unit_failure_tracking {
         uuid id PK
-        int periodo_id "Llave Lógica"
-        varchar docente_clave "Llave Lógica"
+        int periodo_id
+        varchar docente_clave
         jsonb rows_payload
     }
     tutoring_semester_reports {
@@ -119,8 +101,8 @@ erDiagram
     }
     tutoring_group_assignments {
         uuid id PK
-        int periodo_id "Llave Lógica"
-        varchar docente_clave "Llave Lógica"
+        int periodo_id
+        varchar docente_clave
         smallint semestre
         varchar grupo
     }
@@ -137,22 +119,6 @@ erDiagram
     }
 
     tutoring_deliverables ||--o{ tutoring_deliverable_photo_evidence : "FK física"
-    MAIN_docentes |o--o| users : "Llave Lógica"
-    MAIN_docentes ||--o{ tutoring_deliverables : "Llave Lógica"
-    MAIN_periodos ||--o{ tutoring_deliverables : "Llave Lógica"
-    MAIN_periodos ||--o| tutoring_delivery_schedules : "Llave Lógica"
-    MAIN_periodos ||--o| tutoring_semester_reports : "Llave Lógica"
-    MAIN_periodos ||--o{ tutoring_coordinator_matrix_tabs : "Llave Lógica"
-    MAIN_periodos ||--o{ tutoring_group_assignments : "Llave Lógica"
-    MAIN_docentes ||--o{ tutoring_group_assignments : "Llave Lógica"
-    MAIN_alumnos ||--o{ tutoring_referrals : "Llave Lógica"
-    MAIN_docentes ||--o{ tutoring_referrals : "Llave Lógica"
-    MAIN_periodos ||--o{ tutoring_referrals : "Llave Lógica"
-    MAIN_periodos ||--o{ tutoring_failure_reports : "Llave Lógica"
-    MAIN_docentes ||--o{ tutoring_failure_reports : "Llave Lógica"
-    MAIN_asignaturas ||--o{ tutoring_failure_reports : "Llave Lógica"
-    MAIN_periodos ||--o{ tutoring_unit_failure_tracking : "Llave Lógica"
-    MAIN_docentes ||--o{ tutoring_unit_failure_tracking : "Llave Lógica"
     tutoring_deliverables ||..o{ tutoring_audit_log : "Trigger AFTER"
     tutoring_referrals ||..o{ tutoring_audit_log : "Trigger AFTER"
     tutoring_failure_reports ||..o{ tutoring_audit_log : "Trigger AFTER"

@@ -1,7 +1,7 @@
-# Diagrama Entidad-Relación — Dominio de Tutorías (`tecnm_tutoring` + `tecnm_main`)
+# Diagrama Entidad-Relación — Base de Datos de Tutorías (`tecnm_tutoring`)
 
-> Esquema real vigente en PostgreSQL 18 (`02_tutoring.sql` + `21_audit_log_triggers.sql` + `22_external_identity_users.sql` + `03_main_legacy.sql`).
-> **11 tablas de dominio** en `tecnm_tutoring` (9 operativas de tutoría + `users` + `tutoring_audit_log`) + `schema_migrations` (control de despliegues en servidor), integradas mediante **llaves foráneas lógicas** con `tecnm_main` (solo lectura).
+> Esquema real vigente en PostgreSQL 18 (`02_tutoring.sql` + `21_audit_log_triggers.sql` + `22_external_identity_users.sql`).
+> **11 tablas de dominio** en `tecnm_tutoring` (9 operativas de tutoría + `users` + `tutoring_audit_log`) + `schema_migrations` (control de despliegues en servidor). Sin relaciones físicas con `tecnm_main`.
 
 ---
 
@@ -25,64 +25,6 @@ flowchart LR
 ```mermaid
 erDiagram
     %% ======================================================
-    %% BD PRINCIPAL / INSTITUCIONAL (tecnm_main — Read-Only)
-    %% ======================================================
-    MAIN_periodos {
-        int periodo_id PK
-        varchar periodo
-        varchar nombre_corto
-    }
-
-    MAIN_departamentos {
-        int cve_depto PK
-        varchar departamento
-    }
-
-    MAIN_carreras {
-        int carrera_id PK
-        varchar carrera
-        varchar nombre_corto
-        varchar modalidad
-        varchar nivel
-        boolean vigente
-    }
-
-    MAIN_asignaturas {
-        varchar clave_materia PK
-        varchar clave_oficial
-        varchar asignatura
-        varchar nombre_corto
-        int creditos
-    }
-
-    MAIN_docentes {
-        varchar clave PK
-        varchar nombre
-        varchar apellidos
-        varchar sexo
-        varchar correo
-        varchar tipo
-        int cve_depto FK
-        int total_horas
-        boolean vigente
-    }
-
-    MAIN_alumnos {
-        varchar matricula PK
-        varchar apellidos
-        varchar nombre
-        varchar sexo
-        int semestre
-        int carrera_id FK
-        varchar estatus_id FK
-        int turno_id FK
-        int periodo_ingreso FK
-        boolean inscrito
-        varchar correo
-        varchar seccion
-    }
-
-    %% ======================================================
     %% BD TUTORÍAS (tecnm_tutoring — Read/Write)
     %% ======================================================
     users {
@@ -93,15 +35,15 @@ erDiagram
         varchar password "Nullable · Excluido de audit_log"
         varchar name
         varchar role "Admin | User"
-        varchar docente_clave UK "Llave Lógica -> MAIN_docentes.clave"
+        varchar docente_clave UK "Clave docente (referencia externa)"
         boolean is_active
         timestamptz created_at
     }
 
     tutoring_deliverables {
         uuid id PK
-        varchar docente_clave "Llave Lógica -> MAIN_docentes.clave"
-        int periodo_id "Llave Lógica -> MAIN_periodos.periodo_id"
+        varchar docente_clave "Clave docente"
+        int periodo_id "ID periodo"
         int file_id "Opcional"
         varchar report_type "PlanTrabajo | DiagnosticoInicial | Anexo14 | Anexo15 | Anexo19AMensual | Asistencia | Anexo19Final"
         smallint reporting_month "1..12"
@@ -125,7 +67,7 @@ erDiagram
     }
 
     tutoring_delivery_schedules {
-        int periodo_id PK "Llave Lógica -> MAIN_periodos.periodo_id"
+        int periodo_id PK "ID periodo"
         jsonb days_payload "Días límite por documento (Informes 1..5)"
         boolean is_deleted "10 campos auditoría + soft delete"
     }
@@ -133,9 +75,9 @@ erDiagram
     tutoring_referrals {
         uuid id PK
         uuid request_id UK "Idempotencia por tutor"
-        int periodo_id "Llave Lógica -> MAIN_periodos.periodo_id"
-        varchar matricula "Llave Lógica -> MAIN_alumnos.matricula"
-        varchar tutor_clave "Llave Lógica -> MAIN_docentes.clave"
+        int periodo_id "ID periodo"
+        varchar matricula "Matrícula alumno"
+        varchar tutor_clave "Clave tutor"
         varchar detection_source "Tutor | Docente"
         varchar detected_by_teacher_name
         varchar support_area "Psychology | SocialWork | Nursing | Tutoring | Performance | Academic | Sports | MaintenanceScholarship | TransportScholarship | FoodScholarship"
@@ -149,9 +91,9 @@ erDiagram
 
     tutoring_failure_reports {
         uuid id PK
-        int periodo_id "Llave Lógica -> MAIN_periodos.periodo_id"
-        varchar docente_clave "Llave Lógica -> MAIN_docentes.clave"
-        varchar clave_materia "Llave Lógica -> MAIN_asignaturas.clave_materia"
+        int periodo_id "ID periodo"
+        varchar docente_clave "Clave docente"
+        varchar clave_materia "Clave asignatura"
         varchar grupo
         smallint reporting_month "1..12"
         int total_students
@@ -165,8 +107,8 @@ erDiagram
 
     tutoring_unit_failure_tracking {
         uuid id PK
-        int periodo_id "Llave Lógica -> MAIN_periodos.periodo_id"
-        varchar docente_clave "Llave Lógica -> MAIN_docentes.clave"
+        int periodo_id "ID periodo"
+        varchar docente_clave "Clave docente"
         jsonb rows_payload "Array seguimiento por unidades I..VIII"
         text comments
         int version "Concurrencia optimista"
@@ -174,7 +116,7 @@ erDiagram
     }
 
     tutoring_semester_reports {
-        int periodo_id PK "Llave Lógica -> MAIN_periodos.periodo_id"
+        int periodo_id PK "ID periodo"
         jsonb tabs_payload "Reporte Semestral Coordinador (Informe 5)"
         jsonb closure_payload
         timestamptz finalized_at
@@ -192,9 +134,9 @@ erDiagram
 
     tutoring_group_assignments {
         uuid id PK
-        int periodo_id "Llave Lógica -> MAIN_periodos.periodo_id"
-        varchar docente_clave "Llave Lógica -> MAIN_docentes.clave (1 activo/periodo)"
-        int carrera_id "Llave Lógica -> MAIN_carreras.carrera_id"
+        int periodo_id "ID periodo"
+        varchar docente_clave "Clave docente (1 activo/periodo)"
+        int carrera_id "ID carrera"
         varchar career_name
         smallint semestre "1..12"
         varchar grupo
@@ -221,33 +163,9 @@ erDiagram
     }
 
     %% ======================================================
-    %% RELACIONES FÍSICAS
+    %% RELACIÓN FÍSICA (dentro de tecnm_tutoring)
     %% ======================================================
-    MAIN_departamentos ||--o{ MAIN_docentes : "FK cve_depto"
-    MAIN_carreras ||--o{ MAIN_alumnos : "FK carrera_id"
-    MAIN_periodos ||--o{ MAIN_alumnos : "FK periodo_ingreso"
     tutoring_deliverables ||--o{ tutoring_deliverable_photo_evidence : "FK física (deliverable_id)"
-
-    %% ======================================================
-    %% RELACIONES LÓGICAS (tecnm_main -> tecnm_tutoring)
-    %% ======================================================
-    MAIN_docentes |o--o| users : "Llave Lógica (docente_clave)"
-    MAIN_docentes ||--o{ tutoring_deliverables : "Llave Lógica (docente_clave)"
-    MAIN_periodos ||--o{ tutoring_deliverables : "Llave Lógica (periodo_id)"
-    MAIN_periodos ||--o| tutoring_delivery_schedules : "Llave Lógica (periodo_id)"
-    MAIN_periodos ||--o| tutoring_semester_reports : "Llave Lógica (periodo_id)"
-    MAIN_periodos ||--o{ tutoring_coordinator_matrix_tabs : "Llave Lógica (periodo_id)"
-    MAIN_periodos ||--o{ tutoring_group_assignments : "Llave Lógica (periodo_id)"
-    MAIN_docentes ||--o{ tutoring_group_assignments : "Llave Lógica (docente_clave)"
-    MAIN_carreras |o--o{ tutoring_group_assignments : "Llave Lógica (carrera_id)"
-    MAIN_alumnos ||--o{ tutoring_referrals : "Llave Lógica (matricula)"
-    MAIN_docentes ||--o{ tutoring_referrals : "Llave Lógica (tutor_clave)"
-    MAIN_periodos ||--o{ tutoring_referrals : "Llave Lógica (periodo_id)"
-    MAIN_periodos ||--o{ tutoring_failure_reports : "Llave Lógica (periodo_id)"
-    MAIN_docentes ||--o{ tutoring_failure_reports : "Llave Lógica (docente_clave)"
-    MAIN_asignaturas ||--o{ tutoring_failure_reports : "Llave Lógica (clave_materia)"
-    MAIN_periodos ||--o{ tutoring_unit_failure_tracking : "Llave Lógica (periodo_id)"
-    MAIN_docentes ||--o{ tutoring_unit_failure_tracking : "Llave Lógica (docente_clave)"
 
     %% ======================================================
     %% AUDITORÍA ACTIVA (10 triggers AFTER INSERT/UPDATE/DELETE)
