@@ -19,8 +19,8 @@ defineProps<{ task: DeliverableTask; tabKey?: string }>()
   <template v-else>
     <div v-if="$slots.actions" class="preview-actions"><slot name="actions" /></div>
     <slot v-if="$slots.default" />
-    <UiAlert v-else title="Vista previa de demostración" tone="info">
-      <UiText>Este registro de demostración no tiene un libro disponible.</UiText>
+    <UiAlert v-else title="Vista previa no disponible" tone="info">
+      <UiText>Este registro aún no cuenta con un libro disponible.</UiText>
     </UiAlert>
   </template>
 </template>

@@ -45,35 +45,16 @@ const successMessage = ref('')
 const isPreviewOpen = ref(false)
 const previewError = ref('')
 
-const STUDENT_PRESETS: { value: string; controlNumber: string; label: string }[] = [
-  { value: '', controlNumber: '', label: 'Capturar manualmente...' },
-  { value: 'Ana Sofía Rodríguez Fuentes', controlNumber: 'I21050012', label: 'I21050012 · Ana Sofía Rodríguez Fuentes' },
-  { value: 'Luis Fernando Torres Aguilar', controlNumber: 'I22050411', label: 'I22050411 · Luis Fernando Torres Aguilar' },
-  { value: 'Jorge Eduardo Morales Dávila', controlNumber: 'I21050330', label: 'I21050330 · Jorge Eduardo Morales Dávila' },
-  { value: 'Mateo Alejandro Garza Silva', controlNumber: 'I20050844', label: 'I20050844 · Mateo Alejandro Garza Silva' },
-  { value: 'Mariana Lizeth Cantú Ortiz', controlNumber: 'I22050189', label: 'I22050189 · Mariana Lizeth Cantú Ortiz' },
-]
-
-const DEFAULT_SUBJECT_NAMES = [
-  'Cálculo Diferencial',
-  'Fundamentos de Programación',
-  'Taller de Ética',
-  'Matemáticas Discretas',
-  'Taller de Administración',
-  'Fundamentos de Investigación',
-  '',
-]
-
 function buildDefaultSubjects(): Anexo15SubjectRow[] {
   return Array.from({ length: 7 }, (_, idx) => ({
     rowNumber: idx + 1,
-    subjectName: DEFAULT_SUBJECT_NAMES[idx] ?? '',
+    subjectName: '',
     topics: ['', '', '', '', '', '', '', ''],
     observations: '',
   }))
 }
 
-const semester = ref('1er Semestre')
+const semester = ref('')
 const studentPreset = ref('')
 const studentControlNumber = ref('')
 const studentName = ref('')
@@ -142,19 +123,16 @@ const totalFailedTopics = computed(() =>
 )
 
 const studentOptions = computed<{ value: string; controlNumber: string; label: string }[]>(() => {
-  if (task.value && isPersistedTask(task.value.id)) {
-    const groupRoster = task.value.groupStudents ?? []
-    if (!groupRoster.length) return []
-    return [
-      { value: '', controlNumber: '', label: 'Capturar manualmente...' },
-      ...groupRoster.map((s) => ({
-        value: s.fullName,
-        controlNumber: s.controlNumber,
-        label: `${s.controlNumber} · ${s.fullName}`,
-      })),
-    ]
-  }
-  return STUDENT_PRESETS
+  const groupRoster = task.value?.groupStudents ?? []
+  if (!groupRoster.length) return []
+  return [
+    { value: '', controlNumber: '', label: 'Capturar manualmente...' },
+    ...groupRoster.map((s) => ({
+      value: s.fullName,
+      controlNumber: s.controlNumber,
+      label: `${s.controlNumber} · ${s.fullName}`,
+    })),
+  ]
 })
 
 function onStudentPresetChange(val: string): void {
@@ -181,11 +159,9 @@ function hydrateForm(loadedTask: DeliverableTask): void {
   const pre = loadedTask.prefilledData ?? {}
   const saved = (loadedTask.formPayload ?? {}) as Partial<Anexo15Payload>
 
-  semester.value = saved.semester ?? String(pre.semestre ?? (isPersistedTask(loadedTask.id) ? '' : '1er Semestre'))
+  semester.value = saved.semester ?? String(pre.semestre ?? '')
   studentName.value = saved.studentName || String(pre.alumno_nombre ?? '')
-  const available = isPersistedTask(loadedTask.id)
-    ? (loadedTask.groupStudents ?? []).map((s) => ({ value: s.fullName, controlNumber: s.controlNumber }))
-    : STUDENT_PRESETS
+  const available = (loadedTask.groupStudents ?? []).map((s) => ({ value: s.fullName, controlNumber: s.controlNumber }))
   const matchedPreset = available.find((p) => p.value === studentName.value)
   studentPreset.value = matchedPreset ? matchedPreset.value : ''
   studentControlNumber.value =
@@ -202,7 +178,7 @@ function hydrateForm(loadedTask: DeliverableTask): void {
       observations: toText(row.observations),
     }))
   } else {
-    subjects.value = buildDefaultSubjects().map((row) => isPersistedTask(loadedTask.id) ? { ...row, subjectName: '' } : row)
+    subjects.value = buildDefaultSubjects()
   }
 
   isDirty.value = false

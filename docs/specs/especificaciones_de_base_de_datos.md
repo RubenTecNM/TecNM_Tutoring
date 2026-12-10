@@ -266,7 +266,7 @@ deleted_ip   varchar(45) NULL
 - Tablas (snake_case, espejo reducido de SET_MX): `periodos`, `departamentos`, `turnos`, `estatus`, `carreras`, `plan_estudios`, `especialidades`, `asignaturas`, `docentes`, `alumnos`.
 - FK solo **dentro** de `tecnm_main`. Nunca entre BDs.
 - Excluido por privacidad: contraseñas, CURP, RFC, NSS, fotos, datos médicos/socioeconómicos.
-- Solo lectura desde API (futuro `MainDbContext`). Producción: ETL real; datos demo solo dev.
+- Solo lectura desde API (`MainDbContext`). Producción: conexión directa a la BD institucional real (sin datos demo).
 - `users.docente_clave varchar(5) NULL` (único) → llave lógica a `docentes.clave`. `NULL` = no docente. Claim JWT pendiente de definir en `specs/auth.spec.md` antes de codificar.
 
 ---

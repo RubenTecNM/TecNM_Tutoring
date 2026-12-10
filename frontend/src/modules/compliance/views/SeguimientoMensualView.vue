@@ -90,14 +90,6 @@ const SIGNATURE_MODE_OPTIONS: { value: PlanTrabajoSignatureMode; label: string }
   { value: 'image', label: 'Cargar imagen de firma (PNG/JPG)' },
 ]
 
-const BASE_ROSTER = [
-  { matricula: 'I21050012', name: 'Ana Sofía Rodríguez Fuentes' },
-  { matricula: 'I22050411', name: 'Luis Fernando Torres Aguilar' },
-  { matricula: 'I21050330', name: 'Jorge Eduardo Morales Dávila' },
-  { matricula: 'I20050844', name: 'Mateo Alejandro Garza Silva' },
-  { matricula: 'I22050189', name: 'Mariana Lizeth Cantú Ortiz' },
-]
-
 const route = useRoute()
 const router = useRouter()
 
@@ -121,11 +113,11 @@ const previewError = ref('')
 // Encabezado compartido del libro
 const header = ref({
   tutorName: '',
-  periodLabel: 'Enero - Junio 2026',
-  monthLabel: 'Mayo',
-  groupName: '1°A',
-  career: 'Ingeniería en Sistemas Computacionales',
-  shift: 'Matutino',
+  periodLabel: '',
+  monthLabel: '',
+  groupName: '',
+  career: '',
+  shift: '',
 })
 
 // Firma del tutor
@@ -136,64 +128,39 @@ const signatureDataUrl = ref<string | undefined>(undefined)
 const signatureCanvas = ref<HTMLCanvasElement | null>(null)
 const isDrawing = ref(false)
 
+function buildEmptyTab15Rows() {
+  return Array.from({ length: 7 }, (_, idx) => ({
+    rowNumber: idx + 1,
+    subjectName: '',
+    topics: ['', '', '', '', '', '', '', ''],
+    observations: '',
+  }))
+}
+
 // Estado por pestaña
-const tab14Rows = ref(
-  BASE_ROSTER.map((s, idx) => ({
-    listNumber: idx + 1,
-    matricula: s.matricula,
-    studentName: s.name,
-    incidences: [] as Anexo14IncidenceCode[],
-    notes: '',
-  })),
-)
+const tab14Rows = ref<{ listNumber: number; matricula: string; studentName: string; incidences: Anexo14IncidenceCode[]; notes: string }[]>([])
 const tab14Observations = ref('')
 
-const tab15Rows = ref(
-  ['Cálculo Diferencial', 'Fundamentos de Programación', 'Taller de Ética', 'Matemáticas Discretas', 'Taller de Administración', 'Fundamentos de Investigación', ''].map(
-    (subjectName, idx) => ({
-      rowNumber: idx + 1,
-      subjectName,
-      topics: ['', '', '', '', '', '', '', ''],
-      observations: '',
-    }),
-  ),
-)
+const tab15Rows = ref(buildEmptyTab15Rows())
 
 const tabReprobRows = ref([
   {
-    claveMateria: 'ACF-0901',
-    subjectName: 'Cálculo Diferencial',
-    enrolled: '35',
-    failed: '0',
-    failedUnits: '',
-    preventiveAction: '',
-  },
-  {
-    claveMateria: 'AED-1026',
-    subjectName: 'Fundamentos de Programación',
-    enrolled: '35',
+    claveMateria: '',
+    subjectName: '',
+    enrolled: '0',
     failed: '0',
     failedUnits: '',
     preventiveAction: '',
   },
 ])
 
-const tab19ARows = ref(
-  BASE_ROSTER.map((s, idx) => ({
-    listNumber: idx + 1,
-    studentName: s.name,
-    groupCount: '',
-    individualCount: '',
-    referredCount: '',
-    referredArea: '',
-  })),
-)
+const tab19ARows = ref<{ listNumber: number; studentName: string; groupCount: string; individualCount: string; referredCount: string; referredArea: string }[]>([])
 const tab19AObservations = ref('')
 
 const tabIndividualRows = ref([
   {
-    matricula: BASE_ROSTER[0].matricula,
-    studentName: BASE_ROSTER[0].name,
+    matricula: '',
+    studentName: '',
     sessionDate: new Date().toISOString().slice(0, 10),
     reason: '',
     agreements: '',
@@ -201,17 +168,7 @@ const tabIndividualRows = ref([
   },
 ])
 
-const tabAttendanceRows = ref(
-  BASE_ROSTER.map((s, idx) => ({
-    listNumber: idx + 1,
-    matricula: s.matricula,
-    studentName: s.name,
-    s1: true,
-    s2: true,
-    s3: false,
-    s4: false,
-  })),
-)
+const tabAttendanceRows = ref<{ listNumber: number; matricula: string; studentName: string; s1: boolean; s2: boolean; s3: boolean; s4: boolean }[]>([])
 
 const isAdmin = computed(() => currentUser.value?.role === 'Admin')
 const isRealWorkbook = computed(() => Boolean(task.value && isPersistedTask(task.value.id)))
@@ -227,14 +184,6 @@ const readOnlyReason = computed(() => {
   return ''
 })
 let defaultHeader = { ...header.value }
-const demoRows = {
-  tab14: structuredClone(toRaw(tab14Rows.value)),
-  tab15: structuredClone(toRaw(tab15Rows.value)),
-  reprob: structuredClone(toRaw(tabReprobRows.value)),
-  tab19a: structuredClone(toRaw(tab19ARows.value)),
-  individual: structuredClone(toRaw(tabIndividualRows.value)),
-  attendance: structuredClone(toRaw(tabAttendanceRows.value)),
-}
 const activeTabMeta = computed(() => TABS.find((t) => t.tabKey === activeTabKey.value) ?? TABS[0])
 
 function toText(raw: string | number | null | undefined): string {
@@ -365,12 +314,10 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoMens
       incidences: [] as Anexo14IncidenceCode[],
       notes: '',
     }))
-    tab14Rows.value = readRows(isRealWorkbook.value ? realTab14 : demoRows.tab14)
+    tab14Rows.value = readRows(realTab14)
     tab14Observations.value = toText(saved.observations as string)
   } else if (tabKey === 'anexo_15_desempeno_acad') {
-    tab15Rows.value = readRows(isRealWorkbook.value
-      ? demoRows.tab15.map((row) => ({ ...row, subjectName: '' }))
-      : demoRows.tab15).map((row, idx) => ({
+    tab15Rows.value = readRows(buildEmptyTab15Rows()).map((row, idx) => ({
       rowNumber: idx + 1,
       subjectName: toText(row.subjectName),
       topics: Array.from({ length: 8 }, (_, i) => toText(row.topics?.[i])),
@@ -378,7 +325,7 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoMens
     }))
   } else if (tabKey === 'seguimiento_ind_reprob') {
     const emptyReprob = [{ claveMateria: '', subjectName: '', enrolled: '0', failed: '0', failedUnits: '', preventiveAction: '' }]
-    tabReprobRows.value = readRows(isRealWorkbook.value ? emptyReprob : demoRows.reprob)
+    tabReprobRows.value = readRows(emptyReprob)
   } else if (tabKey === 'anexo_19a_mensual_tutor') {
     const realTab19A = groupRoster.map((s, idx) => ({
       listNumber: idx + 1,
@@ -388,11 +335,11 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoMens
       referredCount: '',
       referredArea: '',
     }))
-    tab19ARows.value = readRows(isRealWorkbook.value ? realTab19A : demoRows.tab19a)
+    tab19ARows.value = readRows(realTab19A)
     tab19AObservations.value = toText(saved.observations as string)
   } else if (tabKey === 'seguimiento_individual') {
     const emptyIndividual = [{ matricula: '', studentName: '', sessionDate: new Date().toISOString().slice(0, 10), reason: '', agreements: '', referred: false }]
-    tabIndividualRows.value = readRows(isRealWorkbook.value ? emptyIndividual : demoRows.individual)
+    tabIndividualRows.value = readRows(emptyIndividual)
   } else if (tabKey === 'lista_asistencia') {
     const realAttendance = groupRoster.map((s, idx) => ({
       listNumber: idx + 1,
@@ -403,7 +350,7 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoMens
       s3: true,
       s4: true,
     }))
-    tabAttendanceRows.value = readRows(isRealWorkbook.value ? realAttendance : demoRows.attendance)
+    tabAttendanceRows.value = readRows(realAttendance)
   }
 
   isTabDirty.value = false
@@ -446,9 +393,9 @@ async function loadWorkbook(deliverableId: string): Promise<void> {
       monthLabel: month
         ? new Intl.DateTimeFormat('es-MX', { month: 'long', timeZone: 'UTC' }).format(Date.UTC(2000, month - 1))
         : '',
-      groupName: String(pre.grupo ?? (isRealWorkbook.value ? '' : '1°A')),
-      career: String(pre.carrera ?? (isRealWorkbook.value ? '' : 'Ingeniería en Sistemas Computacionales')),
-      shift: String(pre.turno ?? (isRealWorkbook.value ? '' : 'Matutino')),
+      groupName: String(pre.grupo ?? ''),
+      career: String(pre.carrera ?? ''),
+      shift: String(pre.turno ?? ''),
     }
 
     hydrateCompletedTabs(loaded)
