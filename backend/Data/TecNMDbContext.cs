@@ -21,6 +21,8 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
     public DbSet<TutoringSemesterReport> SemesterReports => Set<TutoringSemesterReport>();
     public DbSet<TutoringGroupAssignment> GroupAssignments => Set<TutoringGroupAssignment>();
     public DbSet<TutoringGroupStudent> GroupStudents => Set<TutoringGroupStudent>();
+    public DbSet<TutoringGroupSubject> GroupSubjects => Set<TutoringGroupSubject>();
+    public DbSet<TutoringPendingUserRejection> PendingUserRejections => Set<TutoringPendingUserRejection>();
     public DbSet<TutoringStudent> Students => Set<TutoringStudent>();
     public DbSet<AcademicPeriod> AcademicPeriods => Set<AcademicPeriod>();
     public DbSet<AcademicCareer> Careers => Set<AcademicCareer>();
@@ -198,6 +200,10 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
         groupStudent.Property(item => item.ListNumber).HasColumnName("list_number");
         groupStudent.Property(item => item.Matricula).HasColumnName("matricula").HasMaxLength(32).IsRequired();
         groupStudent.Property(item => item.FullName).HasColumnName("full_name").HasMaxLength(160).IsRequired();
+        groupStudent.Property(item => item.FirstNames).HasColumnName("first_names").HasMaxLength(120).IsRequired();
+        groupStudent.Property(item => item.PaternalLastName).HasColumnName("paternal_last_name").HasMaxLength(80).IsRequired();
+        groupStudent.Property(item => item.MaternalLastName).HasColumnName("maternal_last_name").HasMaxLength(80).IsRequired();
+        groupStudent.Property(item => item.IsRepeatingSemester).HasColumnName("is_repeating_semester");
         groupStudent.Property(item => item.Sex).HasColumnName("sex").HasMaxLength(1);
         groupStudent.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
         groupStudent.Property(item => item.CreatedBy).HasColumnName("created_by");
@@ -209,6 +215,47 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
         groupStudent.Property(item => item.DeletedAt).HasColumnName("deleted_at");
         groupStudent.Property(item => item.DeletedBy).HasColumnName("deleted_by");
         groupStudent.Property(item => item.DeletedIp).HasColumnName("deleted_ip");
+
+        var groupSubject = modelBuilder.Entity<TutoringGroupSubject>();
+        groupSubject.ToTable("tutoring_group_subjects");
+        groupSubject.HasKey(item => item.Id);
+        groupSubject.Property(item => item.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+        groupSubject.Property(item => item.AssignmentId).HasColumnName("assignment_id");
+        groupSubject.Property(item => item.SubjectOrder).HasColumnName("subject_order");
+        groupSubject.Property(item => item.SubjectCode).HasColumnName("subject_code").HasMaxLength(32).IsRequired();
+        groupSubject.Property(item => item.SubjectName).HasColumnName("subject_name").HasMaxLength(160).IsRequired();
+        groupSubject.Property(item => item.TeacherName).HasColumnName("teacher_name").HasMaxLength(160).IsRequired();
+        groupSubject.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
+        groupSubject.Property(item => item.CreatedBy).HasColumnName("created_by");
+        groupSubject.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        groupSubject.Property(item => item.UpdatedAt).HasColumnName("updated_at").ValueGeneratedOnAddOrUpdate();
+        groupSubject.Property(item => item.UpdatedBy).HasColumnName("updated_by");
+        groupSubject.Property(item => item.UpdatedIp).HasColumnName("updated_ip");
+        groupSubject.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        groupSubject.Property(item => item.DeletedAt).HasColumnName("deleted_at");
+        groupSubject.Property(item => item.DeletedBy).HasColumnName("deleted_by");
+        groupSubject.Property(item => item.DeletedIp).HasColumnName("deleted_ip");
+
+        var rejection = modelBuilder.Entity<TutoringPendingUserRejection>();
+        rejection.ToTable("tutoring_pending_user_rejections");
+        rejection.HasKey(item => item.Id);
+        rejection.Property(item => item.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
+        rejection.Property(item => item.UserId).HasColumnName("user_id");
+        rejection.Property(item => item.Email).HasColumnName("email").HasMaxLength(254).IsRequired();
+        rejection.Property(item => item.FullName).HasColumnName("full_name").HasMaxLength(160).IsRequired();
+        rejection.Property(item => item.Reason).HasColumnName("reason").HasMaxLength(300).IsRequired();
+        rejection.Property(item => item.RejectedAt).HasColumnName("rejected_at");
+        rejection.Property(item => item.RejectedBy).HasColumnName("rejected_by").HasMaxLength(254).IsRequired();
+        rejection.Property(item => item.CreatedAt).HasColumnName("created_at").ValueGeneratedOnAdd();
+        rejection.Property(item => item.CreatedBy).HasColumnName("created_by");
+        rejection.Property(item => item.CreatedIp).HasColumnName("created_ip");
+        rejection.Property(item => item.UpdatedAt).HasColumnName("updated_at").ValueGeneratedOnAddOrUpdate();
+        rejection.Property(item => item.UpdatedBy).HasColumnName("updated_by");
+        rejection.Property(item => item.UpdatedIp).HasColumnName("updated_ip");
+        rejection.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        rejection.Property(item => item.DeletedAt).HasColumnName("deleted_at");
+        rejection.Property(item => item.DeletedBy).HasColumnName("deleted_by");
+        rejection.Property(item => item.DeletedIp).HasColumnName("deleted_ip");
 
         var user = modelBuilder.Entity<User>();
 

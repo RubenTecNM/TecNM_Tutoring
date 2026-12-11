@@ -385,9 +385,23 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoFina
     for (const key of Object.keys(defaults) as (keyof typeof defaults)[]) {
       if (saved[key] !== undefined) tabInforme.value[key] = String(saved[key])
     }
-    tabInformeFailureCauses.value = readRows<{ subjectName: string; teacherName: string; students: string; failureCause: string }>(saved.failureCausesBySubject, [])
+    const prefilledFailureCauses = (loadedTask.groupSubjects ?? []).map((s) => ({
+      subjectName: s.subjectName,
+      teacherName: s.teacherName,
+      students: '',
+      failureCause: '',
+    }))
+    tabInformeFailureCauses.value = readRows<{ subjectName: string; teacherName: string; students: string; failureCause: string }>(
+      saved.failureCausesBySubject,
+      prefilledFailureCauses,
+    )
   } else if (tabKey === 'resultados_indice_reprob') {
-    tabReprobRows.value = readRows<{ subjectName: string; teacherName: string; units: string[] }>(saved.rows, [])
+    const prefilledReprob = (loadedTask.groupSubjects ?? []).map((s) => ({
+      subjectName: s.subjectName,
+      teacherName: s.teacherName,
+      units: ['', '', '', '', '', '', '', ''],
+    }))
+    tabReprobRows.value = readRows<{ subjectName: string; teacherName: string; units: string[] }>(saved.rows, prefilledReprob)
       .map((row) => ({
         subjectName: toText(row.subjectName),
         teacherName: toText(row.teacherName),

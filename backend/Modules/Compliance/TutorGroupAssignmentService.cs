@@ -188,14 +188,14 @@ public sealed class TutorGroupAssignmentService(TecNMDbContext tutoring)
         return TutorGroupDeleteOutcome.Deleted;
     }
 
-    public async Task<IReadOnlyList<GroupStudentItem>> ApplyPrefillAsync(int periodId, string teacherKey,
-        Dictionary<string, string> prefilledData, CancellationToken cancellationToken)
+    public async Task<(IReadOnlyList<GroupStudentItem> Students, IReadOnlyList<GroupSubjectItem> Subjects)> ApplyPrefillAsync(
+        int periodId, string teacherKey, Dictionary<string, string> prefilledData, CancellationToken cancellationToken)
     {
         var groups = await tutoring.GroupAssignments.AsNoTracking()
             .Where(item => !item.IsDeleted && item.PeriodId == periodId && item.TeacherKey == teacherKey)
             .Take(2).ToListAsync(cancellationToken);
         if (groups.Count != 1)
-            return [];
+            return ([], []);
 
         var assignment = groups[0];
         prefilledData["carrera"] = assignment.CareerName;
@@ -207,14 +207,27 @@ public sealed class TutorGroupAssignmentService(TecNMDbContext tutoring)
 
         var uploadedStudents = await tutoring.GroupStudents.AsNoTracking()
             .Where(s => !s.IsDeleted && s.AssignmentId == assignment.Id)
-            .OrderBy(s => s.ListNumber)
-            .ThenBy(s => s.FullName)
-            .Select(s => new { s.ListNumber, s.Matricula, s.FullName, s.Sex })
+            .Select(s => new { s.Matricula, s.FirstNames, s.PaternalLastName, s.MaternalLastName, s.FullName, s.Sex })
             .ToListAsync(cancellationToken);
 
+        var spanishComparer = StringComparer.Create(
+            CultureInfo.GetCultureInfo("es-MX"),
+            CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace);
+
         IReadOnlyList<GroupStudentItem> roster = uploadedStudents
-            .Select(s => new GroupStudentItem(s.ListNumber, s.Matricula, s.FullName))
+            .Select(s =>
+            {
+                var parts = new[] { s.PaternalLastName?.Trim(), s.MaternalLastName?.Trim(), s.FirstNames?.Trim() }
+                    .Where(p => !string.IsNullOrWhiteSpace(p));
+                var formatted = string.Join(' ', parts);
+                var displayName = string.IsNullOrWhiteSpace(formatted) ? s.FullName.Trim() : formatted;
+                return (s.Matricula, DisplayName: displayName);
+            })
+            .OrderBy(s => s.DisplayName, spanishComparer)
+            .ThenBy(s => s.Matricula, StringComparer.OrdinalIgnoreCase)
+            .Select((s, index) => new GroupStudentItem(index + 1, s.Matricula, s.DisplayName))
             .ToArray();
+
         if (uploadedStudents.Count > 0)
         {
             var men = uploadedStudents.Count(s => string.Equals(s.Sex, "H", StringComparison.OrdinalIgnoreCase));
@@ -226,9 +239,18 @@ public sealed class TutorGroupAssignmentService(TecNMDbContext tutoring)
             }
         }
 
+        var uploadedSubjects = await tutoring.GroupSubjects.AsNoTracking()
+            .Where(s => !s.IsDeleted && s.AssignmentId == assignment.Id)
+            .OrderBy(s => s.SubjectOrder)
+            .ThenBy(s => s.SubjectName)
+            .Select(s => new GroupSubjectItem(s.SubjectOrder, s.SubjectCode, s.SubjectName, s.TeacherName))
+            .ToArrayAsync(cancellationToken);
+
         if (roster.Count > 0)
             prefilledData["total_alumnos"] = roster.Count.ToString(CultureInfo.InvariantCulture);
-        return roster;
+        if (uploadedSubjects.Length > 0)
+            prefilledData["total_asignaturas"] = uploadedSubjects.Length.ToString(CultureInfo.InvariantCulture);
+        return (roster, uploadedSubjects);
     }
 
     public async Task<bool> SyncFromMatrixPayloadAsync(int periodId, JsonElement payload, string email, string ip,

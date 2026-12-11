@@ -17,16 +17,24 @@ withDefaults(defineProps<{ showHeader?: boolean; showSidebar?: boolean }>(), {
 </template>
 
 <style scoped>
-.app-shell { min-height: 100dvh; display: flex; flex-direction: column; }
+.app-shell {
+  min-height: 100dvh;
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow-x: clip;
+}
 .layout {
   --sidebar-width: 216px;
   width: 100%;
   max-width: none;
   margin: 0;
   flex: 1;
+  min-width: 0;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
 }
-.ui-main { width: 100%; }
+.ui-main { width: 100%; min-width: 0; max-width: 100%; }
 @media (max-width: 1100px) {
   .layout { --sidebar-width: 180px; }
 }

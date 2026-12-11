@@ -177,6 +177,13 @@ function hydrateForm(loadedTask: DeliverableTask): void {
       topics: Array.from({ length: 8 }, (_, tIdx) => toText(row.topics?.[tIdx])),
       observations: toText(row.observations),
     }))
+  } else if ((loadedTask.groupSubjects ?? []).length > 0) {
+    subjects.value = (loadedTask.groupSubjects ?? []).map((s, idx) => ({
+      rowNumber: idx + 1,
+      subjectName: s.subjectName,
+      topics: ['', '', '', '', '', '', '', ''],
+      observations: '',
+    }))
   } else {
     subjects.value = buildDefaultSubjects()
   }

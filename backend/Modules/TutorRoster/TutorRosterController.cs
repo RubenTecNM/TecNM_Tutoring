@@ -43,12 +43,45 @@ public sealed class TutorRosterController(TutorRosterService service) : Controll
         ToActionResult(await service.UpsertCoordinatorTutorAsync(request, ActorEmail, ActorIp, cancellationToken));
 
     [Authorize(Roles = "Admin")]
+    [HttpPost("tutors/{assignmentId:guid}/release-group")]
+    public async Task<IActionResult> ReleaseTutorGroup(Guid assignmentId, CancellationToken cancellationToken)
+    {
+        var result = await service.ReleaseCoordinatorTutorGroupAsync(assignmentId, ActorEmail, ActorIp, cancellationToken);
+        return result.Status == RosterOperationStatus.Ok ? NoContent() : ToActionResult(result);
+    }
+
+    [Authorize(Roles = "Admin")]
     [HttpDelete("tutors/{assignmentId:guid}")]
     public async Task<IActionResult> RemoveTutor(Guid assignmentId, CancellationToken cancellationToken)
     {
         var result = await service.RemoveCoordinatorTutorAsync(assignmentId, ActorEmail, ActorIp, cancellationToken);
         return result.Status == RosterOperationStatus.Ok ? NoContent() : ToActionResult(result);
     }
+
+    [Authorize(Roles = "Admin")]
+    [HttpPost("pending/{userId:guid}/authorize")]
+    public async Task<IActionResult> AuthorizePendingUser(
+        Guid userId, [FromQuery] int periodoId, CancellationToken cancellationToken) =>
+        ToActionResult(await service.AuthorizePendingUserAsync(userId, periodoId, cancellationToken));
+
+    [Authorize(Roles = "Admin")]
+    [HttpPost("pending/{userId:guid}/reject")]
+    public async Task<IActionResult> RejectPendingUser(
+        Guid userId, [FromBody] RejectPendingUserRequest? request, CancellationToken cancellationToken) =>
+        ToActionResult(await service.RejectPendingUserAsync(userId, request?.Reason, ActorEmail, ActorIp, cancellationToken));
+
+    [Authorize(Roles = "Admin")]
+    [HttpDelete("pending/{userId:guid}")]
+    public async Task<IActionResult> RemovePendingUser(Guid userId, CancellationToken cancellationToken)
+    {
+        var result = await service.RejectPendingUserAsync(userId, null, ActorEmail, ActorIp, cancellationToken);
+        return result.Status == RosterOperationStatus.Ok ? NoContent() : ToActionResult(result);
+    }
+
+    [Authorize(Roles = "Admin")]
+    [HttpPost("periods/{periodId:int}/reset")]
+    public async Task<IActionResult> ResetPeriod(int periodId, CancellationToken cancellationToken) =>
+        ToActionResult(await service.ResetPeriodAssignmentsAsync(periodId, ActorEmail, ActorIp, cancellationToken));
 
     [Authorize(Roles = "Admin")]
     [HttpGet("templates/tutors")]
@@ -116,6 +149,34 @@ public sealed class TutorRosterController(TutorRosterService service) : Controll
     }
 
     [Authorize(Roles = "User")]
+    [HttpPut("subjects")]
+    public async Task<IActionResult> UpsertSubject([FromBody] UpsertGroupSubjectRequest request, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(TeacherKey))
+            return Forbid();
+        return ToActionResult(await service.UpsertGroupSubjectAsync(request, TeacherKey, ActorEmail, ActorIp, cancellationToken));
+    }
+
+    [Authorize(Roles = "User")]
+    [HttpPost("subjects/copy")]
+    public async Task<IActionResult> CopySubjects([FromBody] CopyGroupSubjectsRequest request, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(TeacherKey))
+            return Forbid();
+        return ToActionResult(await service.CopyGroupSubjectsAsync(request, TeacherKey, ActorEmail, ActorIp, cancellationToken));
+    }
+
+    [Authorize(Roles = "User")]
+    [HttpDelete("subjects/{subjectId:guid}")]
+    public async Task<IActionResult> RemoveSubject(Guid subjectId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(TeacherKey))
+            return Forbid();
+        var result = await service.RemoveGroupSubjectAsync(subjectId, TeacherKey, ActorEmail, ActorIp, cancellationToken);
+        return result.Status == RosterOperationStatus.Ok ? NoContent() : ToActionResult(result);
+    }
+
+    [Authorize(Roles = "User")]
     [HttpGet("templates/students")]
     public IActionResult DownloadStudentsTemplate()
     {
@@ -129,6 +190,7 @@ public sealed class TutorRosterController(TutorRosterService service) : Controll
     {
         RosterOperationStatus.Ok => Ok(result.Data),
         RosterOperationStatus.BadRequest => BadRequest(new { message = result.Message }),
+        RosterOperationStatus.Conflict => Conflict(new { message = result.Message }),
         RosterOperationStatus.Forbidden => StatusCode(StatusCodes.Status403Forbidden, new { message = result.Message }),
         RosterOperationStatus.NotFound => NotFound(new { message = result.Message }),
         _ => StatusCode(StatusCodes.Status500InternalServerError)

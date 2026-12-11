@@ -11,6 +11,8 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
     TimeProvider clock, PhotoEvidenceService photoEvidence, TutorGroupAssignmentService groupAssignments)
 {
     private static readonly TimeZoneInfo CampusTimeZone = TimeZoneInfo.FindSystemTimeZoneById("America/Monterrey");
+    private static readonly StringComparer SpanishNameComparer =
+        StringComparer.Create(CultureInfo.GetCultureInfo("es-MX"), CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace);
 
     public async Task<ComplianceSummaryPage?> GetSummaryAsync(
         ComplianceSummaryQuery query, CancellationToken cancellationToken)
@@ -26,15 +28,19 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
                 || user.Name.ToLower().Contains(term));
         }
 
-        var keys = await teachers.Select(user => user.DocenteClave!).ToArrayAsync(cancellationToken);
-        var total = keys.Length;
+        var allTeachers = await teachers
+            .Select(user => new { Key = user.DocenteClave!, user.Name })
+            .ToListAsync(cancellationToken);
+        var total = allTeachers.Count;
         if (total == 0)
             return new ComplianceSummaryPage([], query.Page, query.Limit, 0, new(0, 0, 0, 0, 0, 0, 0, 0));
 
-        var page = await teachers.OrderBy(user => user.DocenteClave)
+        var keys = allTeachers.Select(teacher => teacher.Key).ToArray();
+        var page = allTeachers
+            .OrderBy(teacher => teacher.Name, SpanishNameComparer)
+            .ThenBy(teacher => teacher.Key, StringComparer.OrdinalIgnoreCase)
             .Skip((int)Offset(query)).Take(query.Limit)
-            .Select(user => new { Key = user.DocenteClave!, user.Name })
-            .ToListAsync(cancellationToken);
+            .ToList();
 
         var optionalTypes = DeliveryScheduleService.AlwaysOptionalFormatKeys.Select(ToReportType).OfType<string>().ToArray();
         var counts = await FilterDeliverables(query).Where(item => keys.Contains(item.TeacherKey))
@@ -310,7 +316,7 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
         if (period is not null)
             prefilledData["periodo"] = period;
 
-        var roster = await groupAssignments.ApplyPrefillAsync(item.PeriodId, item.TeacherKey, prefilledData, cancellationToken);
+        var (roster, subjects) = await groupAssignments.ApplyPrefillAsync(item.PeriodId, item.TeacherKey, prefilledData, cancellationToken);
         var formatKey = DeliveryScheduleService.FormatKey(item.ReportType);
         var deliveryReport = DeliveryScheduleService.ResolveReportContext(item.PeriodId, period, formatKey, item.ReportingMonth);
 
@@ -319,6 +325,7 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
         {
             DeliveryReport = deliveryReport,
             GroupStudents = roster,
+            GroupSubjects = subjects,
             PhotoEvidence = item.ReportType == FollowUpWorkbook.FinalReportType
                 ? await photoEvidence.ListAsync(item.Id, cancellationToken)
                 : []
