@@ -32,19 +32,21 @@ import {
   CoordinatorDeliverySchedulePanel,
   DeliverableStatusBadge,
 } from '../components'
-import type {
-  ComplianceFilters,
-  ComplianceSummaryTotals,
-  DeliverableTask,
-  DocenteComplianceSummary,
-  FormatTaskAction,
-  TutorDeliveryGroup,
+import {
+  formatDelayDuration,
+  type ComplianceFilters,
+  type ComplianceSummaryTotals,
+  type DeliverableTask,
+  type DocenteComplianceSummary,
+  type FormatTaskAction,
+  type TutorDeliveryGroup,
 } from '../types/compliance'
 import DeliveryProgressPanel from '../components/DeliveryProgressPanel.vue'
 import FormatCompliancePanel from '../components/FormatCompliancePanel.vue'
 import ScheduledFormButton from '../components/ScheduledFormButton.vue'
 import DeliverablePreviewPane from '../components/DeliverablePreviewPane.vue'
 import FormatDocumentPreview from '../components/FormatDocumentPreview.vue'
+import TeacherDetailPanel from '../components/TeacherDetailPanel.vue'
 
 interface SummaryRow extends DocenteComplianceSummary {
   id: string
@@ -66,6 +68,8 @@ const ALLOWED_PHOTO_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const router = useRouter()
 const currentUser = ref<UserResponse | null>(null)
 const isAdmin = computed(() => currentUser.value?.role === 'Admin')
+const isReviewer = computed(() => currentUser.value?.role === 'Reviewer')
+const isStaff = computed(() => isAdmin.value || isReviewer.value)
 
 const isLoading = ref(true)
 const errorMessage = ref('')
@@ -252,13 +256,13 @@ const adminRequiredTotal = computed(
 
 const docenteKpis = computed(() => {
   const onTime = tasks.value.filter((d) => d.status === 'OnTime').length
-  const late = tasks.value.filter((d) => d.status === 'Late').length
+  const late = tasks.value.filter((d) => d.status === 'Late' || (d.status === 'Pending' && (d.delayDays || 0) > 0)).length
   const pendingAll = tasks.value.filter((d) => d.status === 'Pending')
   const pendingRequired = pendingAll.filter(
     (d) => d.formatKey !== 'Anexo15' && !d.deliveryReport?.optional,
   ).length
   const pendingOptional = pendingAll.length - pendingRequired
-  const requiredTotal = onTime + late + pendingRequired
+  const requiredTotal = onTime + tasks.value.filter((d) => d.status === 'Late').length + pendingRequired
   const delayDays = tasks.value.reduce((acc, curr) => acc + (curr.delayDays || 0), 0)
   return { onTime, late, pendingRequired, pendingOptional, requiredTotal, delayDays }
 })
@@ -359,7 +363,7 @@ async function loadData(): Promise<void> {
       currentUser.value = user
     }
 
-    if (isAdmin.value) {
+    if (isStaff.value) {
       const res = await complianceApi.getDocenteSummaries(filters.value, page.value, limit.value)
       if (version !== loadVersion) return
       docenteSummaries.value = res.data
@@ -531,7 +535,7 @@ function removePendingPhoto(index: number): void {
 }
 
 async function handleSaveForm(submit: boolean): Promise<void> {
-  if (!activeTask.value || isSavingForm.value || activeTask.value.blockingReport) return
+  if (!activeTask.value || isSavingForm.value) return
 
   const validationError = validateDraft()
   if (validationError) {
@@ -723,6 +727,11 @@ async function handleAssignDeliverable(formatKey: AssignableFormatKey): Promise<
   }
 }
 
+function handleTeacherDetailChanged(): void {
+  formatRefreshVersion.value++
+  void loadData()
+}
+
 function handleScheduleSaved(): void {
   formatRefreshVersion.value++
   void loadData()
@@ -747,11 +756,13 @@ onMounted(async () => {
 <template>
   <UiBasePage
     fluid
-    :title="isAdmin ? 'Supervisión de Cumplimiento Institucional' : 'Mis Tareas y Formatos de Tutoría'"
+    :title="isAdmin ? 'Supervisión de Cumplimiento Institucional' : isReviewer ? 'Revisión de Cumplimiento (Trabajo Social)' : 'Mis Tareas y Formatos de Tutoría'"
     :description="
       isAdmin
-        ? 'Lista general de los 54 docentes tutores, revisión de tareas estructuradas y seguimiento de entregas.'
-        : 'Captura estructurada de los 7 formatos institucionales pre-rellenados desde BD, con vista previa y exportación.'
+        ? 'Lista general de los 54 docentes tutores, autorización/firma de entregables y seguimiento de entregas.'
+        : isReviewer
+          ? 'Revisión y verificación (luz verde) de informes y documentos de tutores para autorización de Coordinación.'
+          : 'Captura estructurada de los 7 formatos institucionales pre-rellenados desde BD, con vista previa y exportación.'
     "
   >
     <UiAlert
@@ -770,7 +781,7 @@ onMounted(async () => {
 
     <!-- Bloque 1: Filtros -->
     <div class="compliance-block">
-      <ComplianceFiltersBar v-model="filters" :available-periodos="academicPeriods" :show-teacher-search="isAdmin" :show-report-filter="currentUser?.role === 'User'" />
+      <ComplianceFiltersBar v-model="filters" :available-periodos="academicPeriods" :show-teacher-search="isStaff" :show-report-filter="currentUser?.role === 'User'" />
     </div>
 
     <CoordinatorDeliverySchedulePanel
@@ -785,7 +796,7 @@ onMounted(async () => {
     <!-- Bloque 2: Tarjetas KPI -->
     <div class="compliance-block">
       <ComplianceKpiCards
-        v-if="isAdmin"
+        v-if="isStaff"
         :on-time-count="adminKpis.onTime"
         :late-count="adminKpis.late"
         :pending-count="adminKpis.pendingRequired"
@@ -807,17 +818,18 @@ onMounted(async () => {
     </div>
 
     <FormatCompliancePanel
-      v-if="isAdmin && hasSelectedPeriod"
+      v-if="isStaff && hasSelectedPeriod"
       :key="filters.periodoId"
       :periodo-id="filters.periodoId"
       :busy="isLoadingFormatAction"
       :refresh-version="formatRefreshVersion"
+      :user-role="currentUser?.role"
       class="compliance-block"
       @task-action="handleFormatTaskAction"
     />
 
     <DeliveryProgressPanel
-      v-if="currentUser && !isAdmin && hasSelectedPeriod"
+      v-if="currentUser && !isStaff && hasSelectedPeriod"
       class="compliance-block"
       :groups="deliveryGroups"
       :loading="isLoading"
@@ -866,9 +878,10 @@ onMounted(async () => {
           </template>
 
           <template #cell-totalDelayDays="{ row }">
-            <span :class="['retraso-counter', { 'retraso-alert': row.totalDelayDays > 0 }]">
-              {{ row.totalDelayDays > 0 ? `${row.totalDelayDays} días` : 'Sin retraso' }}
-            </span>
+            <UiBadge v-if="row.totalDelayDays > 0" tone="danger">
+              {{ formatDelayDuration(row.totalDelayDays) }} ({{ row.totalDelayDays }} d)
+            </UiBadge>
+            <span v-else class="retraso-counter">Sin retraso</span>
           </template>
 
           <template #cell-actions="{ row }">
@@ -1110,132 +1123,26 @@ onMounted(async () => {
       </div>
     </UiDialog>
 
-    <!-- DIÁLOGO: DETALLE POR DOCENTE (ADMIN) -->
+    <!-- DIÁLOGO: DETALLE POR DOCENTE (ADMIN / REVISOR) -->
     <UiDialog
       v-model="isDocenteDetailModalOpen"
       :title="selectedDocenteSummary ? `Detalle: ${selectedDocenteSummary.docenteName}` : 'Detalle del Docente'"
       class="detail-dialog"
     >
       <div v-if="selectedDocenteSummary" class="dialog-body">
-        <div class="dialog-summary-bar">
-          <div><strong>Clave:</strong> {{ selectedDocenteSummary.docenteClave }}</div>
-          <div v-if="docenteDetailPeriodLabel"><strong>Periodo:</strong> {{ docenteDetailPeriodLabel }}</div>
-          <div><strong>Pendientes obligatorios:</strong> {{ selectedDocenteSummary.pendingRequired }}</div>
-          <div v-if="(selectedDocenteSummary.pendingOptional ?? (selectedDocenteSummary.pending - selectedDocenteSummary.pendingRequired)) > 0">
-            <strong>Pendientes opcionales:</strong>
-            {{ selectedDocenteSummary.pendingOptional ?? (selectedDocenteSummary.pending - selectedDocenteSummary.pendingRequired) }}
-          </div>
-          <div><strong>Días de retraso acumulados:</strong> {{ selectedDocenteSummary.totalDelayDays }} días</div>
-        </div>
-
-        <UiAlert v-if="docenteDetailError" tone="danger" title="Aviso">
-          <UiText>{{ docenteDetailError }}</UiText>
-        </UiAlert>
-
-        <div class="docente-detail-controls">
-          <UiField
-            v-if="docenteDetailOptions.length > 1"
-            v-model="docenteDetailReport"
-            label="Informe"
-            as="select"
-            :options="docenteDetailOptions"
-          />
-          <details v-if="availableAssignments.length" class="docente-assignment">
-            <summary>Asignar formatos</summary>
-            <UiField
-              v-model="assignmentMonth"
-              label="Mes de entrega"
-              as="select"
-              :options="assignmentMonthOptions"
-              :disabled="isLoadingDocenteModal || isAssigningDeliverable"
-            />
-            <div class="assignment-actions">
-              <UiButton
-                v-for="format in availableAssignments"
-                :key="format.key"
-                variant="primary"
-                :disabled="!assignmentMonth || isLoadingDocenteModal || isAssigningDeliverable"
-                @click="handleAssignDeliverable(format.key)"
-              >
-                Asignar {{ format.label }}
-              </UiButton>
-            </div>
-          </details>
-        </div>
-
-        <UiAlert v-if="isLoadingDocenteModal" tone="info" title="Consultando tareas del docente..." />
-        <UiAlert v-else-if="!docenteDetailRows.length && !docenteDetailError" tone="info"
-          title="Sin entregas asignadas" />
-        <UiTable
-          v-else-if="docenteDetailRows.length"
-          class="docente-detail-table"
-          label="Detalle de tareas de cumplimiento del docente"
-          :columns="[
-            { key: 'deliveryReport', label: 'Entrega / mes' },
-            { key: 'title', label: 'Formato' },
-            { key: 'status', label: 'Estado' },
-            { key: 'delayDays', label: 'Retraso' },
-            { key: 'actions', label: 'Acciones' },
-          ]"
-          :rows="docenteDetailRows"
-        >
-          <template #cell-deliveryReport="{ row }">
-            <div v-if="row.deliveryReport" class="docente-detail-cell">
-              <strong>Informe {{ row.deliveryReport.number }}</strong>
-              <small>{{ academicMonthLabel(row.deliveryReport.month) }} {{ row.deliveryReport.year }}</small>
-            </div>
-            <div v-else class="docente-detail-cell">
-              <strong>Fuera del calendario</strong>
-              <small v-if="row.reportingMonth">{{ academicMonthLabel(row.reportingMonth) }}</small>
-            </div>
-          </template>
-          <template #cell-title="{ row }">
-            <div class="docente-detail-cell">
-              <span>{{ row.title }}</span>
-              <UiBadge v-if="row.deliveryReport?.optional" tone="warning">Opcional</UiBadge>
-            </div>
-          </template>
-          <template #cell-status="{ row }">
-            <DeliverableStatusBadge :status="row.status" />
-            <UiBadge v-if="row.reviewedAt" tone="success">Revisado</UiBadge>
-          </template>
-          <template #cell-delayDays="{ row }">
-            <span :class="{ 'retraso-badge': row.delayDays > 0 }">
-              {{ row.delayDays > 0 ? `${row.delayDays} días` : '0 días' }}
-            </span>
-          </template>
-          <template #cell-actions="{ row }">
-            <ScheduledFormButton
-              v-if="canOpenPersistedForm(row)"
-              :tabs="row.scheduledTabs"
-              label="Ver modificaciones"
-              @open="tabKey => openTaskForm(row, tabKey)"
-            >
-              <template #actions="{ tabKey }">
-                <UiButton
-                  variant="secondary"
-                  class="btn-sm"
-                  :disabled="isPreviewing || isAssigningDeliverable"
-                  @click="openPreviewModal(row, tabKey, 'teacher')"
-                >
-                  Vista previa
-                </UiButton>
-                <UiButton
-                  variant="secondary"
-                  class="btn-sm"
-                  :disabled="isExporting"
-                  @click="handleExportTemplate(row, tabKey, 'teacher')"
-                >
-                  Descargar
-                </UiButton>
-              </template>
-            </ScheduledFormButton>
-            <UiButton v-else variant="secondary" class="btn-sm" :disabled="isPreviewing"
-              @click="openPreviewModal(row, undefined, 'teacher')">
-              Vista previa
-            </UiButton>
-          </template>
-        </UiTable>
+        <TeacherDetailPanel
+          :summary="selectedDocenteSummary"
+          :periodo-id="docenteDetailPeriod"
+          :period-label="docenteDetailPeriodLabel"
+          :initial-report="filters.entregaNumero ?? null"
+          :can-assign="isAdmin"
+          :busy-preview="isPreviewing"
+          :busy-export="isExporting"
+          @open="(task, tabKey) => openTaskForm(task, tabKey)"
+          @preview="(task, tabKey) => openPreviewModal(task, tabKey, 'teacher')"
+          @export="(task, tabKey) => handleExportTemplate(task, tabKey, 'teacher')"
+          @changed="handleTeacherDetailChanged"
+        />
 
         <div class="dialog-actions">
           <UiButton variant="primary" @click="isDocenteDetailModalOpen = false">
@@ -1336,10 +1243,11 @@ onMounted(async () => {
 
 :global(dialog.detail-dialog) {
   box-sizing: border-box;
-  width: min(57.5rem, calc(100vw - 2rem));
+  width: min(74rem, calc(100vw - 2rem));
   max-width: none;
   max-height: calc(100dvh - 2rem);
   padding: clamp(0.75rem, 2vw, 1.5rem);
+  overflow-x: hidden;
   overscroll-behavior: contain;
 }
 
@@ -1412,6 +1320,9 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 1rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
 }
 
 .prefilled-panel {

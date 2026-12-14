@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace TecNM.Api.Modules.Compliance;
 
 [ApiController]
-[Authorize(Roles = "Admin")]
+[Authorize(Roles = "Admin,Reviewer")]
 [Route("api/compliance/formats")]
 public sealed class FormatComplianceController(FormatComplianceService service) : ControllerBase
 {

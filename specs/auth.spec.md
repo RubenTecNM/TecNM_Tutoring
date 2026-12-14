@@ -57,19 +57,20 @@ Respuesta `401` de login usa mensaje genérico. No confirma si cuenta existe, es
 - `docente_clave` no forma parte de `UserResponse`. Frontend no lo recibe ni lo infiere.
 - Service que exige docente y no encuentra el claim: `403`, nunca datos vacíos ambiguos.
 - `sub` contiene `UserResponse.id`.
-- `role` acepta `Admin`, `User` o `Pending`.
-- Usuarios nuevos provenientes de `TecNM_LoginControl` sin registro previo se crean automáticamente en `users` con `role = "Pending"` y `docente_clave = NULL`, quedando guardados para que un administrador les asigne posteriormente `Admin` o `User`.
-- Un JWT con `role = "Pending"` solo puede consultar `/api/auth/me` y ejecutar `/api/auth/logout`; todos los endpoints de dominio (`Admin`/`User`) responden `403 Forbidden`.
-- En el frontend, todo usuario autenticado con `role = "Pending"` es redirigido y bloqueado en `/pending-role` (pantalla de espera sin acceso al menú principal).
+- `role` acepta `Admin`, `Reviewer`, `User` o `Pending` (`ck_users_role`, Migración 30).
+  - **`Admin` (Coordinación):** acceso total, administración de padrón, calendario, autorización/firma de entregables y respaldos.
+  - **`Reviewer` (Revisor/a Trabajo Social):** consulta entregables y emite verificación ("luz verde" con notas) sin emitir firma.
+  - **`User` (Docente/Tutor):** gestión de su grupo (alumnos, hasta 10 asignaturas, firma digital), entregables, canalizaciones y métricas propias.
+  - **`Pending`:** usuarios nuevos provenientes de `TecNM_LoginControl` sin registro previo; se crean automáticamente con `role = "Pending"` y `docente_clave = NULL`, y solo pueden consultar `/api/auth/me` y `/api/auth/logout` (redirigidos a `/pending-role` en frontend; `403 Forbidden` en endpoints de dominio).
+- **Firma digital en `users` (Migración 30):** columnas `signature_image` (`bytea`, máx. 2 MB), `signature_content_type` (`image/png`, `image/jpeg`, `image/webp`) y `signature_updated_at` para `User` y `Admin` (gestionadas en `/api/tutor-roster/signature`).
 - Backend valida firma, emisor, audiencia y expiración en cada ruta protegida.
 - `Jwt__SecretKey` vive fuera de Git. API falla al iniciar si falta o tiene menos de 32 bytes UTF-8.
 
-## Datos demo
+## Autenticación SSO (`TecNM_LoginControl`)
 
-- Usuarios activos de desarrollo: `admin` con rol `Admin` (sin `docente_clave`); `usuario` con rol `User` y `docente_clave = D0001`.
-- Contraseña común exclusiva de desarrollo: `TecNM-Demo-2026!`.
-- PostgreSQL guarda solo hashes creados con `PasswordHasher<User>`.
-- Producción no incluye credenciales demo.
+- El login local basado en contraseña (`POST /api/auth/login`) fue retirado.
+- El acceso se realiza exclusivamente mediante `GET /auth/remote-login` (flujo de 2 pasos `ticket -> cookie HttpOnly module_state -> code + state -> canje backend-a-backend` contra `TecNM_LoginControl`).
+- No existen credenciales ni usuarios demo en scripts ni en código.
 
 ## Casos de aceptación
 

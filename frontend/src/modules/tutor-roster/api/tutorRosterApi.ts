@@ -14,6 +14,7 @@ import type {
   UpsertGroupSubjectRequest,
   CopyGroupSubjectsRequest,
   CopyGroupSubjectsResponse,
+  UserSignatureResponse,
 } from '../types/tutorRoster'
 
 function triggerBlobDownload(blob: Blob, fileName: string): void {
@@ -59,11 +60,29 @@ export const tutorRosterApi = {
     await http.delete(`/tutor-roster/tutors/${assignmentId}`)
   },
 
-  async authorizePendingUser(userId: string, periodId: number): Promise<TutorRosterItem> {
+  async authorizePendingUser(userId: string, periodId: number, role: 'User' | 'Reviewer' = 'User'): Promise<TutorRosterItem> {
     const { data } = await http.post<TutorRosterItem>(`/tutor-roster/pending/${userId}/authorize`, null, {
-      params: { periodoId: periodId },
+      params: { periodoId: periodId, role },
     })
     return data
+  },
+
+  async getOwnSignature(): Promise<UserSignatureResponse> {
+    const { data } = await http.get<UserSignatureResponse>('/tutor-roster/signature')
+    return data
+  },
+
+  async uploadOwnSignature(file: File): Promise<UserSignatureResponse> {
+    const formData = new FormData()
+    formData.append('file', file)
+    const { data } = await http.put<UserSignatureResponse>('/tutor-roster/signature', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    return data
+  },
+
+  async deleteOwnSignature(): Promise<void> {
+    await http.delete('/tutor-roster/signature')
   },
 
   async rejectPendingUser(userId: string, reason?: string): Promise<PendingUserRejectionItem> {

@@ -225,7 +225,7 @@ La vista previa comparte un diálogo amplio y adaptable en los siete formatos.
 
 ## Catálogo de periodos escolares
 
-El selector usa el catálogo de la base principal. Consulta el [contrato de periodos](../../../../../backend/Modules/AcademicPeriods/specs/academic_periods.spec.md).
+El selector usa el catálogo nativo `tutoring_academic_periods` de `tecnm_tutoring`. Consulta el [contrato de periodos](../../../../../backend/Modules/AcademicPeriods/specs/academic_periods.spec.md).
 
 ## Apertura de formularios después de un despliegue
 
@@ -242,7 +242,34 @@ En las tareas del tutor y en Ver detalle o Cumplimiento por formato de Coordinac
 - `CoordinatorDeliverySchedulePanel` previsualiza en vivo la fecha límite al editar días y valida el rango del mes antes de guardar.
 - `SeguimientoMensual` y `SeguimientoFinal` muestran indicador de pestaña con cambios sin guardar (`●`) y permiten eliminar filas agregadas dinámicamente cuando hay más de una fila. `Anexo14` acota los meses disponibles al calendario del periodo.
 - Coordinación administra asignaciones de grupos tutorados por periodo (`tutoring_group_assignments`) y el tutor visualiza su alcance de grupo, carrera, semestre y turno, prellenando sus formatos.
-- Cuando la captura está vacía y el grupo tiene estudiantes inscritos en BD Principal, los anexos cargan la lista real de alumnos (`groupStudents`: número de lista, matrícula y nombre).
-- En Cumplimiento por formato se muestra el resumen de tutores con actualizaciones, fecha de última actualización y filtros «Con actualizaciones» / «Sin cambios» (evaluados por hoja cuando se selecciona una pestaña de libro), y la exportación respeta la hoja elegida.
+- Cuando la captura está vacía y el grupo tiene estudiantes/asignaturas en `TutorRoster`, los anexos cargan automáticamente `groupStudents` (orden A–Z) y `groupSubjects` (hasta 10 materias).
+- En Cumplimiento por formato se muestra el resumen de tutores con actualizaciones, fecha de última actualización, ordenamiento alfabético A–Z, paginación de 10 en 10 y filtros «Con actualizaciones» / «Sin cambios» (evaluados por hoja cuando se selecciona una pestaña de libro), y la exportación respeta la hoja elegida.
 - Los contadores generales y tablas de Coordinación distinguen pendientes obligatorios de pendientes opcionales y excluyen el `Anexo15` pendiente del total general requerido.
 - Las descargas unifican el nombre de archivo con formato, periodo, clave docente, número de entrega y hoja cuando aplica.
+
+## Reglas vigentes de Plazos, Revisión/Firma y Exportadores Oficiales
+
+1. **Sin bloqueo secuencial y tolerancia de 5 días naturales:**
+   - Se elimina el candado secuencial rígido entre entregas `N` y `N+1`; los tutores pueden capturar y enviar formatos conforme a calendario.
+   - Se aplica una **tolerancia de 5 días naturales** (`GraceToleranceDays = 5`) sobre la fecha límite asignada por Coordinación, con **cálculo unificado de retraso** (días, semanas y meses) en vista general, lista de tutores (`TeacherDetailPanel.vue`) y detalle.
+2. **Flujo de Verificación (`Reviewer`) → Autorización y Firma (`Admin`):**
+   - `User` (Tutor) firma y entrega usando su firma digital cargada en `/roster` (`users.signature_image`).
+   - `Reviewer` (Trabajo Social) verifica el entregable y otorga **"luz verde"** con notas opcionales (`POST/PUT /api/compliance/tasks/{id}/verify`), **sin emitir firma**.
+   - `Admin` (Coordinación) autoriza y estampa su firma digital (`POST /api/compliance/tasks/{id}/authorize-sign`), registrando `coordinator_signed_at/by/ip`.
+3. **Reglas de captura limpia:**
+   - Inicio limpio sin arrastre indebido entre meses/informes, codificación UTF-8 limpia y campos base prellenados bloqueados (`readonly`/`disabled`).
+4. **Exportación oficial basada en plantillas (`docs/formats/templates/`):**
+   - **Plan de Trabajo** (`FORMATO PLAN DE TRABAJO TUTORIAS ene-junio-26.docx`): fidelidad tipográfica/visual, 16 sesiones, paginación y firma digital del tutor.
+   - **Anexo 14** (`Anexo 14.docx` y `.xlsx`): N asignaturas (7 subcolumnas de incidencias `1..7`), N estudiantes sin tope fijo, observaciones individuales y generales, paginación por bloques, bordes de firma en filas 44–45 y `FitToWidth = 1` con títulos repetidos.
+   - **Anexo 15** (`Anexo 15.docx` y `.xlsx`): llenado completo de datos/semestre/alumnos y soporte dinámico para más de 7 asignaturas.
+   - **Anexo 19-A** (`Anexo 19-A.docx` y `.xlsx`): atención grupal/individual, canalizaciones, observaciones y firmas.
+   - **Seguimiento Mensual** (`Anexos Seguimiento de Tutorías-MENSUAL-FJ-26.xlsx`): 6 hojas en orden oficial; *Lista de asistencia* con sesiones/fechas dinámicas y marcas `✓`/`✕` en fuente estándar; *Seguimiento individual* con búsqueda de alumno, precarga desde otros anexos y exportación por sesión/alumno (`Seguimiento individual - <Nombre o Matrícula>`).
+
+```mermaid
+flowchart LR
+    DB[(tecnm_tutoring<br/>form_payload + groupStudents<br/>+ groupSubjects + signatures)] --> EXP[ComplianceDocumentExport<br/>PlanWordExport · AnnexWordExport<br/>ComplianceWorkbookExport]
+    TPL[docs/formats/templates/<br/>.docx · .xlsx oficiales] --> EXP
+    EXP -->|.docx / .xlsx| DL[Descarga directa]
+    EXP -->|LibreOffice Headless| PDF[Vista previa PDF]
+    EXP -->|Hojas con coordenadas| XLSX[Vista previa XLSX]
+```

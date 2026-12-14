@@ -65,6 +65,13 @@ export interface PeriodResetResult {
   message: string
 }
 
+export interface UserSignatureResponse {
+  hasSignature: boolean
+  contentType: string | null
+  updatedAt: string | null
+  dataUrl: string | null
+}
+
 export interface CoordinatorTutorRosterResponse {
   periodId: number
   periodLabel: string
@@ -72,6 +79,7 @@ export interface CoordinatorTutorRosterResponse {
   allowedSemesters: number[]
   editWindow: RosterEditWindow
   tutors: TutorRosterItem[]
+  reviewers: PendingUserRosterItem[]
   pendingUsers: PendingUserRosterItem[]
   rejectionHistory: PendingUserRejectionItem[]
   careers: TutorRosterCareerOption[]

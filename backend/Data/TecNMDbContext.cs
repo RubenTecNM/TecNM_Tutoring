@@ -23,6 +23,7 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
     public DbSet<TutoringGroupStudent> GroupStudents => Set<TutoringGroupStudent>();
     public DbSet<TutoringGroupSubject> GroupSubjects => Set<TutoringGroupSubject>();
     public DbSet<TutoringPendingUserRejection> PendingUserRejections => Set<TutoringPendingUserRejection>();
+    public DbSet<TutoringAuditLog> AuditLogs => Set<TutoringAuditLog>();
     public DbSet<TutoringStudent> Students => Set<TutoringStudent>();
     public DbSet<AcademicPeriod> AcademicPeriods => Set<AcademicPeriod>();
     public DbSet<AcademicCareer> Careers => Set<AcademicCareer>();
@@ -37,6 +38,13 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
         deliverable.Property(item => item.ReviewedAt).HasColumnName("reviewed_at");
         deliverable.Property(item => item.ReviewedBy).HasColumnName("reviewed_by");
         deliverable.Property(item => item.ReviewedIp).HasColumnName("reviewed_ip");
+        deliverable.Property(item => item.VerifiedAt).HasColumnName("verified_at");
+        deliverable.Property(item => item.VerifiedBy).HasColumnName("verified_by");
+        deliverable.Property(item => item.VerifiedIp).HasColumnName("verified_ip");
+        deliverable.Property(item => item.VerificationNotes).HasColumnName("verification_notes");
+        deliverable.Property(item => item.CoordinatorSignedAt).HasColumnName("coordinator_signed_at");
+        deliverable.Property(item => item.CoordinatorSignedBy).HasColumnName("coordinator_signed_by");
+        deliverable.Property(item => item.CoordinatorSignedIp).HasColumnName("coordinator_signed_ip");
         deliverable.Property(item => item.Id).HasColumnName("id");
         deliverable.Property(item => item.TeacherKey).HasColumnName("docente_clave");
         deliverable.Property(item => item.PeriodId).HasColumnName("periodo_id");
@@ -50,6 +58,9 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
         deliverable.Property(item => item.FormPayload).HasColumnName("form_payload").HasColumnType("jsonb");
         deliverable.Property(item => item.Version).IsRowVersion();
         deliverable.Property(item => item.IsDeleted).HasColumnName("is_deleted");
+        deliverable.Property(item => item.DeletedAt).HasColumnName("deleted_at");
+        deliverable.Property(item => item.DeletedBy).HasColumnName("deleted_by");
+        deliverable.Property(item => item.DeletedIp).HasColumnName("deleted_ip");
 
         var photo = modelBuilder.Entity<TutoringDeliverablePhoto>();
         photo.ToTable("tutoring_deliverable_photo_evidence");
@@ -260,7 +271,7 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
         var user = modelBuilder.Entity<User>();
 
         user.ToTable("users", table =>
-            table.HasCheckConstraint("ck_users_role", "role IN ('Admin', 'User', 'Pending')"));
+            table.HasCheckConstraint("ck_users_role", "role IN ('Admin', 'User', 'Reviewer', 'Pending')"));
         user.HasKey(item => item.Id).HasName("pk_users");
         user.HasIndex(item => item.Username).IsUnique().HasDatabaseName("uq_users_username");
         user.HasIndex(item => item.Email).IsUnique().HasDatabaseName("uq_users_email");
@@ -280,6 +291,9 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
             .HasColumnName("created_at")
             .HasDefaultValueSql("CURRENT_TIMESTAMP")
             .IsRequired();
+        user.Property(item => item.SignatureImage).HasColumnName("signature_image");
+        user.Property(item => item.SignatureContentType).HasColumnName("signature_content_type").HasMaxLength(32);
+        user.Property(item => item.SignatureUpdatedAt).HasColumnName("signature_updated_at");
 
         var period = modelBuilder.Entity<AcademicPeriod>();
         period.ToTable("tutoring_academic_periods");
@@ -330,5 +344,18 @@ public sealed class TecNMDbContext(DbContextOptions<TecNMDbContext> options) : D
         student.Property(item => item.DeletedIp).HasColumnName("deleted_ip");
         student.Ignore(item => item.FullName);
         student.HasOne<AcademicCareer>().WithMany().HasForeignKey(item => item.CareerId);
+
+        var auditLog = modelBuilder.Entity<TutoringAuditLog>();
+        auditLog.ToTable("tutoring_audit_log");
+        auditLog.HasKey(item => item.Id);
+        auditLog.Property(item => item.Id).HasColumnName("id").ValueGeneratedOnAdd();
+        auditLog.Property(item => item.TableName).HasColumnName("table_name").HasMaxLength(128).IsRequired();
+        auditLog.Property(item => item.RecordId).HasColumnName("record_id").HasMaxLength(128).IsRequired();
+        auditLog.Property(item => item.Action).HasColumnName("action").HasMaxLength(10).IsRequired();
+        auditLog.Property(item => item.Actor).HasColumnName("actor").HasMaxLength(254).IsRequired();
+        auditLog.Property(item => item.ChangedAt).HasColumnName("changed_at");
+        auditLog.Property(item => item.OldData).HasColumnName("old_data").HasColumnType("jsonb");
+        auditLog.Property(item => item.NewData).HasColumnName("new_data").HasColumnType("jsonb");
+        auditLog.Property(item => item.ChangedFields).HasColumnName("changed_fields").HasColumnType("text[]");
     }
 }

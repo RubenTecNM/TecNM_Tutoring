@@ -157,30 +157,162 @@ const tabReprobRows = ref([
 const tab19ARows = ref<{ listNumber: number; studentName: string; groupCount: string; individualCount: string; referredCount: string; referredArea: string }[]>([])
 const tab19AObservations = ref('')
 
-const tabIndividualRows = ref([
+interface IndividualSessionRow {
+  matricula: string
+  studentName: string
+  sessionDate: string
+  reason: string
+  attention: string
+  referred: boolean
+  referredArea: string
+  agreements: string
+  outcome: '' | 'favorable' | 'unfavorable'
+}
+
+const OUTCOME_OPTIONS = [
+  { value: '', label: 'Sin definir' },
+  { value: 'favorable', label: 'Favorable' },
+  { value: 'unfavorable', label: 'No favorable' },
+]
+
+const tabIndividualRows = ref<IndividualSessionRow[]>([
   {
     matricula: '',
     studentName: '',
     sessionDate: new Date().toISOString().slice(0, 10),
     reason: '',
-    agreements: '',
+    attention: '',
     referred: false,
+    referredArea: '',
+    agreements: '',
+    outcome: '',
   },
 ])
+const individualSearch = ref('')
+const selectedRosterStudent = ref('')
 
-const tabAttendanceRows = ref<{ listNumber: number; matricula: string; studentName: string; s1: boolean; s2: boolean; s3: boolean; s4: boolean }[]>([])
+const rosterControlSet = computed(() =>
+  new Set((task.value?.groupStudents ?? []).map((s) => s.controlNumber.trim().toUpperCase()).filter(Boolean)),
+)
+
+const filteredRosterForIndividual = computed(() => {
+  const q = individualSearch.value.trim().toLocaleLowerCase('es-MX')
+  const roster = [...(task.value?.groupStudents ?? [])].sort((a, b) =>
+    a.fullName.localeCompare(b.fullName, 'es', { sensitivity: 'base' }),
+  )
+  if (!q) return roster
+  return roster.filter((s) =>
+    `${s.controlNumber} ${s.fullName}`.toLocaleLowerCase('es-MX').includes(q),
+  )
+})
+
+const filteredIndividualRows = computed(() => {
+  const q = individualSearch.value.trim().toLocaleLowerCase('es-MX')
+  return tabIndividualRows.value
+    .map((row, originalIndex) => ({ row, originalIndex }))
+    .filter(({ row }) =>
+      !q || `${row.matricula} ${row.studentName} ${row.reason} ${row.agreements}`.toLocaleLowerCase('es-MX').includes(q),
+    )
+})
+
+const pendingSuggestedSessions = computed(() => {
+  const suggestions = task.value?.suggestedIndividualSessions ?? []
+  return suggestions.filter((sug) => !tabIndividualRows.value.some((r) =>
+    (sug.matricula && r.matricula.trim().toUpperCase() === sug.matricula.trim().toUpperCase())
+    || (sug.studentName && r.studentName.trim().toLocaleLowerCase('es-MX') === sug.studentName.trim().toLocaleLowerCase('es-MX')),
+  ))
+})
+
+function isIndividualStudentLocked(row: IndividualSessionRow): boolean {
+  const ctrl = row.matricula.trim().toUpperCase()
+  return ctrl.length > 0 && rosterControlSet.value.has(ctrl)
+}
+
+function addIndividualSessionForRoster(controlNumber?: string): void {
+  if (isReadOnly.value) return
+  const ctrl = (controlNumber ?? selectedRosterStudent.value).trim()
+  const found = (task.value?.groupStudents ?? []).find(
+    (s) => s.controlNumber.trim().toUpperCase() === ctrl.toUpperCase(),
+  )
+  const newRow: IndividualSessionRow = {
+    matricula: found?.controlNumber ?? '',
+    studentName: found?.fullName ?? '',
+    sessionDate: new Date().toISOString().slice(0, 10),
+    reason: '',
+    attention: '',
+    referred: false,
+    referredArea: '',
+    agreements: '',
+    outcome: '',
+  }
+  if (
+    tabIndividualRows.value.length === 1
+    && !toText(tabIndividualRows.value[0].matricula)
+    && !toText(tabIndividualRows.value[0].studentName)
+    && !toText(tabIndividualRows.value[0].reason)
+  ) {
+    tabIndividualRows.value[0] = newRow
+  } else {
+    tabIndividualRows.value.push(newRow)
+  }
+  selectedRosterStudent.value = ''
+  markDirty()
+}
+
+function importSuggestedSessions(onlyOne?: { matricula: string; studentName: string; sessionDate: string; reason: string; referredArea: string; referred: boolean }): void {
+  if (isReadOnly.value) return
+  const list = onlyOne ? [onlyOne] : pendingSuggestedSessions.value
+  if (!list.length) return
+  const hasSingleBlank =
+    tabIndividualRows.value.length === 1
+    && !toText(tabIndividualRows.value[0].matricula)
+    && !toText(tabIndividualRows.value[0].studentName)
+    && !toText(tabIndividualRows.value[0].reason)
+  if (hasSingleBlank) tabIndividualRows.value = []
+
+  for (const sug of list) {
+    tabIndividualRows.value.push({
+      matricula: sug.matricula,
+      studentName: sug.studentName,
+      sessionDate: sug.sessionDate || new Date().toISOString().slice(0, 10),
+      reason: sug.reason,
+      attention: '',
+      referred: sug.referred,
+      referredArea: sug.referredArea,
+      agreements: '',
+      outcome: '',
+    })
+  }
+  markDirty()
+}
+
+interface AttendanceSessionDef {
+  date: string
+}
+
+interface AttendanceStudentRow {
+  listNumber: number
+  matricula: string
+  studentName: string
+  sessions: boolean[]
+}
+
+const tabAttendanceSessions = ref<AttendanceSessionDef[]>([
+  { date: '' },
+  { date: '' },
+  { date: '' },
+  { date: '' },
+])
+const tabAttendanceRows = ref<AttendanceStudentRow[]>([])
 
 const isAdmin = computed(() => currentUser.value?.role === 'Admin')
 const isRealWorkbook = computed(() => Boolean(task.value && isPersistedTask(task.value.id)))
 const isSubmitted = computed(() => isRealWorkbook.value && task.value?.status !== 'Pending')
-const isReadOnly = computed(() =>
-  isAdmin.value || isSubmitted.value || Boolean(task.value?.blockingReport),
-)
+const isReadOnly = computed(() => isAdmin.value || isSubmitted.value)
 const canReview = computed(() => isAdmin.value && isSubmitted.value && !task.value?.reviewedAt)
 const readOnlyReason = computed(() => {
   if (isAdmin.value) return 'Vista de consulta para Coordinación (solo lectura). Puedes previsualizar, exportar .xlsx o marcar como revisado.'
   if (isSubmitted.value) return 'Este libro mensual ya fue entregado y se encuentra en modo solo lectura.'
-  if (task.value?.blockingReport) return `Completa el informe ${task.value.blockingReport.number} para habilitar la captura de este libro.`
   return ''
 })
 let defaultHeader = { ...header.value }
@@ -215,9 +347,49 @@ function calcFailurePercent(enrolled: string, failed: string): number {
   return Number(((Math.min(f, e) * 100) / e).toFixed(1))
 }
 
-function calcAttendancePercent(row: { s1: boolean; s2: boolean; s3: boolean; s4: boolean }): number {
-  const present = [row.s1, row.s2, row.s3, row.s4].filter(Boolean).length
-  return Math.round((present / 4) * 100)
+function calcAttendancePercent(row: AttendanceStudentRow): number {
+  const total = tabAttendanceSessions.value.length
+  if (total <= 0) return 0
+  const present = row.sessions.slice(0, total).filter(Boolean).length
+  return Math.round((present / total) * 100)
+}
+
+function addAttendanceSession(): void {
+  if (isReadOnly.value || tabAttendanceSessions.value.length >= 20) return
+  tabAttendanceSessions.value.push({ date: '' })
+  tabAttendanceRows.value.forEach((row) => {
+    row.sessions.push(true)
+  })
+  markDirty()
+}
+
+function removeAttendanceSession(idx: number): void {
+  if (isReadOnly.value || tabAttendanceSessions.value.length <= 1) return
+  tabAttendanceSessions.value.splice(idx, 1)
+  tabAttendanceRows.value.forEach((row) => {
+    row.sessions.splice(idx, 1)
+  })
+  markDirty()
+}
+
+function addTab15Subject(): void {
+  if (isReadOnly.value || tab15Rows.value.length >= 20) return
+  tab15Rows.value.push({
+    rowNumber: tab15Rows.value.length + 1,
+    subjectName: '',
+    topics: ['', '', '', '', '', '', '', ''],
+    observations: '',
+  })
+  markDirty()
+}
+
+function removeTab15Subject(idx: number): void {
+  if (isReadOnly.value || tab15Rows.value.length <= 1) return
+  tab15Rows.value.splice(idx, 1)
+  tab15Rows.value.forEach((r, i) => {
+    r.rowNumber = i + 1
+  })
+  markDirty()
 }
 
 function markDirty(): void {
@@ -286,15 +458,32 @@ function getTabPayload(tabKey: SeguimientoMensualTabKey): Record<string, unknown
     case 'seguimiento_individual':
       return { ...common, rows: tabIndividualRows.value }
     case 'lista_asistencia':
-      return { ...common, rows: tabAttendanceRows.value }
+      return {
+        ...common,
+        sessions: tabAttendanceSessions.value.map((s) => ({ date: toText(s.date) })),
+        rows: tabAttendanceRows.value.map((r, idx) => ({
+          listNumber: idx + 1,
+          matricula: toText(r.matricula),
+          studentName: toText(r.studentName),
+          sessions: tabAttendanceSessions.value.map((_, sIdx) => Boolean(r.sessions[sIdx])),
+        })),
+      }
   }
 }
 
 function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoMensualTabKey): void {
   const tabsMap = (loadedTask.formPayload?.tabs as Record<string, Record<string, unknown>> | undefined) ?? {}
   const saved = tabsMap[tabKey] ?? {}
+  const savedHeader = (saved.header as Partial<typeof defaultHeader> | undefined) ?? {}
 
-  header.value = { ...defaultHeader, ...(saved.header as Partial<typeof defaultHeader> | undefined) }
+  header.value = {
+    tutorName: defaultHeader.tutorName || savedHeader.tutorName || '',
+    periodLabel: defaultHeader.periodLabel || savedHeader.periodLabel || '',
+    monthLabel: defaultHeader.monthLabel || savedHeader.monthLabel || '',
+    groupName: defaultHeader.groupName || savedHeader.groupName || '',
+    career: defaultHeader.career || savedHeader.career || '',
+    shift: defaultHeader.shift || savedHeader.shift || '',
+  }
   const signature = saved.signature as Record<string, unknown> | undefined
   tutorSignatureConfirmed.value = signature?.confirmed === true
   tutorSignedAt.value = signature?.signedAt as string | undefined
@@ -356,19 +545,58 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoMens
     tab19ARows.value = readRows(realTab19A)
     tab19AObservations.value = toText(saved.observations as string)
   } else if (tabKey === 'seguimiento_individual') {
-    const emptyIndividual = [{ matricula: '', studentName: '', sessionDate: new Date().toISOString().slice(0, 10), reason: '', agreements: '', referred: false }]
-    tabIndividualRows.value = readRows(emptyIndividual)
+    const emptyIndividual: IndividualSessionRow[] = [{
+      matricula: '',
+      studentName: '',
+      sessionDate: new Date().toISOString().slice(0, 10),
+      reason: '',
+      attention: '',
+      referred: false,
+      referredArea: '',
+      agreements: '',
+      outcome: '',
+    }]
+    if (Array.isArray(saved.rows) && saved.rows.length > 0) {
+      tabIndividualRows.value = (saved.rows as Record<string, unknown>[]).map((r) => ({
+        matricula: toText(r.matricula as string),
+        studentName: toText(r.studentName as string),
+        sessionDate: toText(r.sessionDate as string) || new Date().toISOString().slice(0, 10),
+        reason: toText(r.reason as string),
+        attention: toText(r.attention as string),
+        referred: r.referred === true,
+        referredArea: toText(r.referredArea as string),
+        agreements: toText(r.agreements as string),
+        outcome: (r.outcome === 'favorable' || r.outcome === 'unfavorable') ? r.outcome : '',
+      }))
+    } else {
+      tabIndividualRows.value = emptyIndividual
+    }
   } else if (tabKey === 'lista_asistencia') {
-    const realAttendance = groupRoster.map((s, idx) => ({
-      listNumber: idx + 1,
-      matricula: s.controlNumber,
-      studentName: s.fullName,
-      s1: true,
-      s2: true,
-      s3: true,
-      s4: true,
-    }))
-    tabAttendanceRows.value = readRows(realAttendance)
+    const savedSessions = Array.isArray(saved.sessions) && saved.sessions.length > 0
+      ? (saved.sessions as { date?: string }[]).map((s) => ({ date: toText(s?.date) }))
+      : [{ date: '' }, { date: '' }, { date: '' }, { date: '' }]
+    tabAttendanceSessions.value = savedSessions
+
+    if (Array.isArray(saved.rows) && saved.rows.length > 0) {
+      tabAttendanceRows.value = (saved.rows as Record<string, unknown>[]).map((r, idx) => {
+        const marks = Array.isArray(r.sessions)
+          ? savedSessions.map((_, sIdx) => Boolean((r.sessions as unknown[])[sIdx]))
+          : savedSessions.map((_, sIdx) => Boolean(r[`s${sIdx + 1}`] ?? true))
+        return {
+          listNumber: idx + 1,
+          matricula: toText(r.matricula as string),
+          studentName: toText(r.studentName as string),
+          sessions: marks,
+        }
+      })
+    } else {
+      tabAttendanceRows.value = groupRoster.map((s, idx) => ({
+        listNumber: idx + 1,
+        matricula: s.controlNumber,
+        studentName: s.fullName,
+        sessions: savedSessions.map(() => true),
+      }))
+    }
   }
 
   isTabDirty.value = false
@@ -405,12 +633,13 @@ async function loadWorkbook(deliverableId: string): Promise<void> {
 
     const pre = loaded.prefilledData ?? {}
     const month = loaded.reportingMonth
+    const rawMonth = month
+      ? new Intl.DateTimeFormat('es-MX', { month: 'long', timeZone: 'UTC' }).format(Date.UTC(2000, month - 1))
+      : ''
     defaultHeader = {
       tutorName: String(pre.docente_nombre ?? currentUser.value?.name ?? 'Docente Tutor'),
       periodLabel: String(pre.periodo ?? `Periodo ${loaded.periodoId}`),
-      monthLabel: month
-        ? new Intl.DateTimeFormat('es-MX', { month: 'long', timeZone: 'UTC' }).format(Date.UTC(2000, month - 1))
-        : '',
+      monthLabel: rawMonth ? rawMonth.charAt(0).toUpperCase() + rawMonth.slice(1) : '',
       groupName: String(pre.grupo ?? ''),
       career: String(pre.carrera ?? ''),
       shift: String(pre.turno ?? ''),
@@ -449,8 +678,10 @@ function addRosterRow(): void {
     })
   } else if (activeTabKey.value === 'lista_asistencia') {
     tabAttendanceRows.value.push({
-      listNumber: tabAttendanceRows.value.length + 1, matricula: '', studentName: '',
-      s1: false, s2: false, s3: false, s4: false,
+      listNumber: tabAttendanceRows.value.length + 1,
+      matricula: '',
+      studentName: '',
+      sessions: tabAttendanceSessions.value.map(() => false),
     })
   }
   markDirty()
@@ -695,10 +926,10 @@ useUnsavedChangesGuard(isTabDirty)
           <div class="header-grid">
             <UiField v-model="header.tutorName" label="Tutor" :disabled="true" />
             <UiField v-model="header.periodLabel" label="Periodo" :disabled="true" />
-            <UiField v-model="header.monthLabel" label="Mes" :disabled="isReadOnly" @update:model-value="markDirty" />
-            <UiField v-model="header.groupName" label="Grupo" :disabled="isReadOnly" @update:model-value="markDirty" />
-            <UiField v-model="header.career" label="Carrera" :disabled="isReadOnly" @update:model-value="markDirty" />
-            <UiField v-model="header.shift" label="Turno" :disabled="isReadOnly" @update:model-value="markDirty" />
+            <UiField v-model="header.monthLabel" label="Mes" :disabled="true" />
+            <UiField v-model="header.groupName" label="Grupo" :disabled="isReadOnly || Boolean(task?.prefilledData?.grupo)" @update:model-value="markDirty" />
+            <UiField v-model="header.career" label="Carrera" :disabled="isReadOnly || Boolean(task?.prefilledData?.carrera)" @update:model-value="markDirty" />
+            <UiField v-model="header.shift" label="Turno" :disabled="isReadOnly || Boolean(task?.prefilledData?.turno)" @update:model-value="markDirty" />
           </div>
         </UiCard>
       </div>
@@ -776,10 +1007,11 @@ useUnsavedChangesGuard(isTabDirty)
                     <th>Asignatura</th>
                     <th v-for="t in TOPIC_HEADERS" :key="t" class="col-num-cell">{{ t }}</th>
                     <th>Observaciones</th>
+                    <th v-if="!isReadOnly" class="col-action" aria-label="Acciones" />
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="row in tab15Rows" :key="row.rowNumber" :class="{ 'row-alert': isRow15Alert(row.topics) }">
+                  <tr v-for="(row, rIdx) in tab15Rows" :key="row.rowNumber" :class="{ 'row-alert': isRow15Alert(row.topics) }">
                     <td class="col-num">{{ row.rowNumber }}</td>
                     <td>
                       <input :value="row.subjectName" type="text" class="cell-input" :disabled="isReadOnly" @input="updateStringField(row, 'subjectName', $event)" />
@@ -801,10 +1033,31 @@ useUnsavedChangesGuard(isTabDirty)
                     <td>
                       <input :value="row.observations" type="text" class="cell-input" :disabled="isReadOnly" @input="updateStringField(row, 'observations', $event)" />
                     </td>
+                    <td v-if="!isReadOnly" class="col-action">
+                      <button
+                        type="button"
+                        class="remove-row-btn"
+                        :disabled="tab15Rows.length <= 1"
+                        aria-label="Eliminar asignatura"
+                        title="Eliminar asignatura"
+                        @click="removeTab15Subject(rIdx)"
+                      >
+                        ×
+                      </button>
+                    </td>
                   </tr>
                 </tbody>
               </table>
             </div>
+            <UiButton
+              v-if="!isReadOnly"
+              variant="secondary"
+              class="btn-sm"
+              :disabled="tab15Rows.length >= 20"
+              @click="addTab15Subject"
+            >
+              + Agregar asignatura
+            </UiButton>
           </div>
 
           <!-- Pestaña 3: SEGUIMIENTO IND. REPROB. -->
@@ -897,6 +1150,87 @@ useUnsavedChangesGuard(isTabDirty)
 
           <!-- Pestaña 5: SEGUIMIENTO INDIVIDUAL -->
           <div v-else-if="activeTabKey === 'seguimiento_individual'" class="tab-panel">
+            <div class="individual-toolbar">
+              <div class="individual-search-group">
+                <input
+                  v-model="individualSearch"
+                  type="search"
+                  class="cell-input individual-search-input"
+                  placeholder="Buscar alumno por matrícula o nombre (Apellido Paterno Apellido Materno Nombre)..."
+                  aria-label="Buscar alumno en seguimiento individual"
+                />
+                <button
+                  v-if="individualSearch"
+                  type="button"
+                  class="remove-sess-btn"
+                  title="Limpiar búsqueda"
+                  @click="individualSearch = ''"
+                >
+                  ×
+                </button>
+              </div>
+              <div v-if="!isReadOnly" class="individual-quick-add">
+                <select
+                  v-model="selectedRosterStudent"
+                  class="cell-input roster-select"
+                  aria-label="Seleccionar alumno del padrón"
+                >
+                  <option value="">Seleccionar alumno del padrón ({{ filteredRosterForIndividual.length }})...</option>
+                  <option
+                    v-for="stu in filteredRosterForIndividual"
+                    :key="stu.controlNumber"
+                    :value="stu.controlNumber"
+                  >
+                    {{ stu.controlNumber }} · {{ stu.fullName }}
+                  </option>
+                </select>
+                <UiButton
+                  variant="secondary"
+                  class="btn-sm"
+                  :disabled="!selectedRosterStudent"
+                  @click="addIndividualSessionForRoster()"
+                >
+                  + Agregar ficha del alumno
+                </UiButton>
+                <UiButton
+                  variant="secondary"
+                  class="btn-sm"
+                  :loading="isExporting"
+                  @click="handleExport"
+                >
+                  Exportar fichas (.xlsx)
+                </UiButton>
+              </div>
+            </div>
+
+            <div v-if="!isReadOnly && pendingSuggestedSessions.length > 0" class="suggestions-banner">
+              <div class="suggestions-head">
+                <strong>Se detectaron {{ pendingSuggestedSessions.length }} atenciones/canalizaciones en otros anexos de este mes:</strong>
+                <UiButton variant="primary" class="btn-sm" @click="importSuggestedSessions()">
+                  Importar todas ({{ pendingSuggestedSessions.length }})
+                </UiButton>
+              </div>
+              <div class="suggestions-list">
+                <div
+                  v-for="(sug, sIdx) in pendingSuggestedSessions"
+                  :key="`sug-${sIdx}`"
+                  class="suggestion-chip"
+                >
+                  <span>
+                    <strong>{{ sug.sourceLabel }}</strong> · {{ sug.matricula ? `${sug.matricula} · ` : '' }}{{ sug.studentName }}
+                    <small v-if="sug.referredArea"> ({{ sug.referredArea }})</small>
+                  </span>
+                  <button
+                    type="button"
+                    class="import-one-btn"
+                    @click="importSuggestedSessions(sug)"
+                  >
+                    + Agregar
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
@@ -904,20 +1238,50 @@ useUnsavedChangesGuard(isTabDirty)
                     <th>Matrícula</th>
                     <th>Estudiante</th>
                     <th>Fecha</th>
-                    <th>Motivo / Problemática</th>
-                    <th>Acuerdos / Seguimiento</th>
-                    <th>Canalizado</th>
+                    <th>1. Problemática identificada</th>
+                    <th>2. Atención otorgada</th>
+                    <th>3. Canalizado</th>
+                    <th>Área canalizada</th>
+                    <th>4. Seguimiento / Acuerdos</th>
+                    <th>5. Resultado</th>
                     <th v-if="!isReadOnly" class="col-action" aria-label="Acciones" />
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="(row, idx) in tabIndividualRows" :key="idx">
-                    <td><input :value="row.matricula" type="text" class="cell-input col-code" :disabled="isReadOnly" @input="updateStringField(row, 'matricula', $event)" /></td>
-                    <td><input :value="row.studentName" type="text" class="cell-input col-wide" :disabled="isReadOnly" @input="updateStringField(row, 'studentName', $event)" /></td>
+                  <tr v-for="{ row, originalIndex } in filteredIndividualRows" :key="originalIndex">
+                    <td>
+                      <input
+                        :value="row.matricula"
+                        type="text"
+                        class="cell-input col-code"
+                        :disabled="isReadOnly || isIndividualStudentLocked(row)"
+                        @input="updateStringField(row, 'matricula', $event)"
+                      />
+                    </td>
+                    <td>
+                      <input
+                        :value="row.studentName"
+                        type="text"
+                        class="cell-input col-wide"
+                        :disabled="isReadOnly || isIndividualStudentLocked(row)"
+                        @input="updateStringField(row, 'studentName', $event)"
+                      />
+                    </td>
                     <td><input :value="row.sessionDate" type="date" class="cell-input col-date" :disabled="isReadOnly" @input="updateStringField(row, 'sessionDate', $event)" /></td>
-                    <td><input :value="row.reason" type="text" class="cell-input col-wide" :disabled="isReadOnly" @input="updateStringField(row, 'reason', $event)" /></td>
-                    <td><input :value="row.agreements" type="text" class="cell-input col-wide" :disabled="isReadOnly" @input="updateStringField(row, 'agreements', $event)" /></td>
+                    <td><input :value="row.reason" type="text" class="cell-input col-wide" placeholder="Problemática..." :disabled="isReadOnly" @input="updateStringField(row, 'reason', $event)" /></td>
+                    <td><input :value="row.attention" type="text" class="cell-input col-wide" placeholder="Atención otorgada..." :disabled="isReadOnly" @input="updateStringField(row, 'attention', $event)" /></td>
                     <td class="col-num"><input v-model="row.referred" type="checkbox" :disabled="isReadOnly" @change="markDirty" /></td>
+                    <td>
+                      <select :value="row.referredArea" class="cell-input" :disabled="isReadOnly || !row.referred" @change="updateStringField(row, 'referredArea', $event)">
+                        <option v-for="area in REFERRED_AREAS" :key="area" :value="area">{{ area || 'Ninguna' }}</option>
+                      </select>
+                    </td>
+                    <td><input :value="row.agreements" type="text" class="cell-input col-wide" placeholder="Seguimiento..." :disabled="isReadOnly" @input="updateStringField(row, 'agreements', $event)" /></td>
+                    <td>
+                      <select :value="row.outcome" class="cell-input" :disabled="isReadOnly" @change="updateStringField(row, 'outcome', $event)">
+                        <option v-for="opt in OUTCOME_OPTIONS" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+                      </select>
+                    </td>
                     <td v-if="!isReadOnly" class="col-action">
                       <button
                         type="button"
@@ -925,7 +1289,7 @@ useUnsavedChangesGuard(isTabDirty)
                         :disabled="tabIndividualRows.length <= 1"
                         aria-label="Eliminar sesión"
                         title="Eliminar sesión"
-                        @click="tabIndividualRows.splice(idx, 1); markDirty()"
+                        @click="tabIndividualRows.splice(originalIndex, 1); markDirty()"
                       >
                         ×
                       </button>
@@ -938,38 +1302,76 @@ useUnsavedChangesGuard(isTabDirty)
               v-if="!isReadOnly"
               variant="secondary"
               class="btn-sm"
-              @click="tabIndividualRows.push({ matricula: '', studentName: '', sessionDate: new Date().toISOString().slice(0, 10), reason: '', agreements: '', referred: false }); markDirty()"
+              @click="addIndividualSessionForRoster('')"
             >
-              + Agregar sesión individual
+              + Agregar sesión individual manual
             </UiButton>
           </div>
 
           <!-- Pestaña 6: LISTA DE ASISTENCIA -->
           <div v-else-if="activeTabKey === 'lista_asistencia'" class="tab-panel">
-            <div class="table-wrap">
-              <table class="data-table">
+            <div v-if="!isReadOnly" class="attendance-toolbar">
+              <span class="attendance-hint">Sesiones del mes: <strong>{{ tabAttendanceSessions.length }}</strong> (captura la fecha en cada columna)</span>
+              <UiButton
+                variant="secondary"
+                class="btn-sm"
+                :disabled="tabAttendanceSessions.length >= 20"
+                @click="addAttendanceSession"
+              >
+                + Agregar sesión
+              </UiButton>
+            </div>
+            <div class="table-wrap attendance-table-wrap">
+              <table class="data-table attendance-table">
                 <thead>
                   <tr>
-                    <th>#</th>
-                    <th>Matrícula</th>
-                    <th>Estudiante</th>
-                    <th class="col-num">S1</th>
-                    <th class="col-num">S2</th>
-                    <th class="col-num">S3</th>
-                    <th class="col-num">S4</th>
-                    <th class="col-num-cell">% Asistencia</th>
+                    <th class="att-sticky att-col-num">#</th>
+                    <th class="att-sticky att-col-ctrl">Matrícula</th>
+                    <th class="att-sticky att-col-name">Estudiante</th>
+                    <th v-for="(sess, sIdx) in tabAttendanceSessions" :key="`sess-h-${sIdx}`" class="col-sess-head">
+                      <div class="sess-head-top">
+                        <span>S{{ sIdx + 1 }}</span>
+                        <button
+                          v-if="!isReadOnly && tabAttendanceSessions.length > 1"
+                          type="button"
+                          class="remove-sess-btn"
+                          :title="`Quitar sesión ${sIdx + 1}`"
+                          @click="removeAttendanceSession(sIdx)"
+                        >
+                          ×
+                        </button>
+                      </div>
+                      <input
+                        v-model="sess.date"
+                        type="date"
+                        class="sess-date-input"
+                        :disabled="isReadOnly"
+                        :aria-label="`Fecha sesión ${sIdx + 1}`"
+                        @change="markDirty"
+                      />
+                    </th>
+                    <th class="att-col-pct">% Asistencia</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="row in tabAttendanceRows" :key="row.listNumber">
-                    <td class="col-num">{{ row.listNumber }}</td>
-                    <td><input v-model="row.matricula" aria-label="Matrícula" class="cell-input" :disabled="isReadOnly" @input="markDirty" /></td>
-                    <td><input v-model="row.studentName" aria-label="Nombre del alumno" class="cell-input" :disabled="isReadOnly" @input="markDirty" /></td>
-                    <td class="col-num"><input v-model="row.s1" type="checkbox" :disabled="isReadOnly" @change="markDirty" /></td>
-                    <td class="col-num"><input v-model="row.s2" type="checkbox" :disabled="isReadOnly" @change="markDirty" /></td>
-                    <td class="col-num"><input v-model="row.s3" type="checkbox" :disabled="isReadOnly" @change="markDirty" /></td>
-                    <td class="col-num"><input v-model="row.s4" type="checkbox" :disabled="isReadOnly" @change="markDirty" /></td>
-                    <td class="col-num-cell"><strong>{{ calcAttendancePercent(row) }}%</strong></td>
+                    <td class="col-num att-sticky att-col-num">{{ row.listNumber }}</td>
+                    <td class="att-sticky att-col-ctrl">
+                      <input v-model="row.matricula" aria-label="Matrícula" class="cell-input att-input-ctrl" :disabled="isReadOnly" @input="markDirty" />
+                    </td>
+                    <td class="att-sticky att-col-name">
+                      <input v-model="row.studentName" aria-label="Nombre del alumno" class="cell-input att-input-name" :disabled="isReadOnly" @input="markDirty" />
+                    </td>
+                    <td v-for="(_, sIdx) in tabAttendanceSessions" :key="`att-${row.listNumber}-${sIdx}`" class="att-col-sess">
+                      <input
+                        v-model="row.sessions[sIdx]"
+                        type="checkbox"
+                        :disabled="isReadOnly"
+                        :aria-label="`Asistencia fila ${row.listNumber} sesión ${sIdx + 1}`"
+                        @change="markDirty"
+                      />
+                    </td>
+                    <td class="att-col-pct"><strong>{{ calcAttendancePercent(row) }}%</strong></td>
                   </tr>
                 </tbody>
               </table>
@@ -1093,4 +1495,32 @@ useUnsavedChangesGuard(isTabDirty)
 .dialog-actions { display: flex; justify-content: flex-end; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .dialog-actions { justify-content: flex-end; }
 .btn-sm { padding: 0.3rem 0.7rem; font-size: 0.8125rem; width: fit-content; }
+.attendance-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
+.attendance-hint { font-size: 0.82rem; color: var(--color-text-muted, #64748b); }
+.attendance-table-wrap { position: relative; max-width: 100%; overflow-x: auto; }
+.attendance-table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; }
+.attendance-table th, .attendance-table td { border-top: 0; border-left: 0; border-right: 1px solid var(--color-border, #e2e8f0); border-bottom: 1px solid var(--color-border, #e2e8f0); }
+.attendance-table .att-sticky { position: sticky; z-index: 2; background-color: var(--color-surface-white, #ffffff); }
+.attendance-table thead th.att-sticky { z-index: 4; background-color: var(--color-bg-light, #f8fafc); }
+.attendance-table .att-col-num { left: 0; width: 44px; min-width: 44px; max-width: 44px; text-align: center; }
+.attendance-table .att-col-ctrl { left: 44px; width: 132px; min-width: 132px; max-width: 132px; }
+.attendance-table .att-col-name { left: 176px; width: 260px; min-width: 260px; max-width: 280px; box-shadow: 2px 0 6px -2px rgba(15, 23, 42, 0.16); }
+.att-input-ctrl { min-width: 112px; font-family: monospace; }
+.att-input-name { min-width: 240px; }
+.col-sess-head { width: 114px; min-width: 114px; max-width: 118px; text-align: center; padding: 0.35rem 0.35rem !important; }
+.att-col-sess { width: 114px; min-width: 114px; max-width: 118px; text-align: center; }
+.att-col-pct { width: 98px; min-width: 98px; text-align: center; white-space: nowrap; }
+.sess-head-top { display: flex; align-items: center; justify-content: center; gap: 0.3rem; margin-bottom: 0.2rem; }
+.remove-sess-btn { border: 1px solid var(--color-border, #cbd5e1); background: transparent; color: #dc2626; border-radius: 4px; width: 1.3rem; height: 1.3rem; line-height: 1; cursor: pointer; font-size: 0.85rem; }
+.sess-date-input { box-sizing: border-box; width: 102px; font-size: 0.72rem; padding: 0.14rem 0.2rem; border: 1px solid var(--color-border, #cbd5e1); border-radius: 4px; background: var(--input-bg, #ffffff); color: inherit; }
+.individual-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.65rem; }
+.individual-search-group { display: flex; align-items: center; gap: 0.35rem; flex: 1 1 260px; min-width: 0; }
+.individual-search-input { flex: 1; min-width: 200px; }
+.individual-quick-add { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.roster-select { min-width: 240px; max-width: 340px; }
+.suggestions-banner { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem 0.9rem; border-radius: 8px; border: 1px solid var(--color-info-border, #93c5fd); background: var(--color-info-bg, rgba(59, 130, 246, 0.08)); }
+.suggestions-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; font-size: 0.84rem; }
+.suggestions-list { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.suggestion-chip { display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.25rem 0.55rem; border-radius: 999px; border: 1px solid var(--color-border, #cbd5e1); background: var(--color-surface-white, #ffffff); font-size: 0.78rem; }
+.import-one-btn { border: none; background: var(--color-primary, #1b396a); color: #ffffff; border-radius: 999px; padding: 0.12rem 0.5rem; font-size: 0.72rem; cursor: pointer; }
 </style>

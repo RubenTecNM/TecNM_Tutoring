@@ -63,12 +63,19 @@ const content = computed(() => {
           ['Observaciones', data.observations],
           ['Fecha del reporte', data.reportDate],
         ],
-        columns: ['Núm.', 'Matrícula', 'Estudiante', ...Array.from({ length: subjects.length || 6 },
-          (_, index) => subjects[index] || `Asignatura ${index + 1}`)],
+        columns: [
+          'Núm.',
+          'Matrícula',
+          'Estudiante',
+          ...Array.from({ length: subjects.length || 1 }, (_, index) => subjects[index] || `Asignatura ${index + 1}`),
+          'Observaciones individuales',
+        ],
         rows: (Array.isArray(data.students) ? data.students : []).map((row, index) => [
-          row.listNumber ?? index + 1, row.controlNumber, row.studentName,
-          ...Array.from({ length: subjects.length || 6 },
-            (_, subject) => row.incidencesBySubject?.[subject]?.join(', ')),
+          row.listNumber ?? index + 1,
+          row.controlNumber,
+          row.studentName,
+          ...Array.from({ length: subjects.length || 1 }, (_, subject) => row.incidencesBySubject?.[subject]?.join(', ')),
+          row.observations ?? '',
         ]),
       }
     }

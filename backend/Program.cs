@@ -7,6 +7,7 @@ using TecNM.Api.Core.Entities;
 using TecNM.Api.Data;
 using TecNM.Api.Modules.AcademicPeriods;
 using TecNM.Api.Modules.Auth;
+using TecNM.Api.Modules.Backups;
 using TecNM.Api.Modules.Compliance;
 using TecNM.Api.Modules.Health;
 using TecNM.Api.Modules.Metrics;
@@ -84,6 +85,8 @@ builder.Services.AddScoped<UnitFailureTrackingService>();
 builder.Services.AddScoped<ReferralDirectory>();
 builder.Services.AddScoped<ReferralService>();
 builder.Services.AddScoped<TutorRosterService>();
+builder.Services.AddSingleton<DatabaseBackupService>();
+builder.Services.AddHostedService<DailyBackupHostedService>();
 var loginControlOptions = LoginControlOptions.FromConfiguration(configuration);
 builder.Services.AddSingleton(loginControlOptions);
 builder.Services.AddHttpClient<ILoginControlClient, LoginControlClient>(client =>

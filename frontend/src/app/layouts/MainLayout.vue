@@ -30,9 +30,9 @@ const periodOverview = computed(() =>
 
 const roleDisplayLabel = computed(() => {
   if (!currentUser.value) return ''
-  return currentUser.value.role === 'Admin'
-    ? 'Rol: Coordinador(a) Trabajo Social'
-    : 'Rol: Tutor'
+  if (currentUser.value.role === 'Admin') return 'Rol: Coordinador(a) Trabajo Social'
+  if (currentUser.value.role === 'Reviewer') return 'Rol: Revisor(a) Trabajo Social'
+  return 'Rol: Tutor'
 })
 
 const userInitials = computed(() => {

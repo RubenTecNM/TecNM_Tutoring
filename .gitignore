@@ -65,3 +65,4 @@ appsettings.Local.json
 .DS_Store
 Thumbs.db
 backups/
+!backend/Modules/Backups/

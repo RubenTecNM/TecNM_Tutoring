@@ -6,6 +6,8 @@ import { getAcademicPeriods, selectAcademicPeriod, type AcademicPeriod } from '.
 import { normalizeApiError } from '../../../shared/api/apiErrors'
 import { UiAlert, UiBadge, UiBasePage, UiButton, UiCard, UiDialog, UiText, UiToggle } from '../../../shared/components'
 import { tutorRosterApi } from '../api/tutorRosterApi'
+import AdminBackupsPanel from '../components/AdminBackupsPanel.vue'
+import DigitalSignatureCard from '../components/DigitalSignatureCard.vue'
 import type {
   CoordinatorTutorRosterResponse,
   GroupStudentRow,
@@ -757,21 +759,32 @@ async function handleDeleteManualRow(row: ManualTutorRow): Promise<void> {
   if (manualRows.value.length === 0) manualRows.value.push(createBlankManualRow())
 }
 
-async function handleAuthorizePending(pending: PendingUserRosterItem): Promise<void> {
-  if (!isEditable.value || isSubmitting.value) return
+async function handleAuthorizePending(pending: PendingUserRosterItem, role: 'User' | 'Reviewer' = 'User'): Promise<void> {
+  if (isSubmitting.value) return
+  if (role === 'User' && !isEditable.value) return
+  if (role === 'Reviewer') {
+    const ok = window.confirm(
+      `¿Autorizar a ${pending.fullName} (${pending.email}) con rol Revisor(a) de Trabajo Social?\n\nPodrá revisar y dar luz verde a los informes, pero no firmará documentos.`,
+    )
+    if (!ok) return
+  }
+
   isSubmitting.value = true
-  busyRowKey.value = `pending:${pending.userId}`
+  busyRowKey.value = `pending:${pending.userId}:${role}`
   errorMessage.value = ''
   successMessage.value = ''
   try {
-    const authorized = await tutorRosterApi.authorizePendingUser(pending.userId, selectedPeriodId.value)
-    // Quitar la fila en estado pending para sustituirla por la fila autorizada lista para completar grupo
+    const authorized = await tutorRosterApi.authorizePendingUser(pending.userId, selectedPeriodId.value, role)
     manualRows.value = manualRows.value.filter(
       r => r.userId !== pending.userId && r.email.trim().toLowerCase() !== pending.email.trim().toLowerCase(),
     )
     await loadRoster()
-    loadTutorIntoManualTable(authorized)
-    successMessage.value = `${pending.fullName} fue autorizado(a) con rol User. Completa carrera, turno, grupo y semestre en la tabla superior y haz clic en Guardar.`
+    if (role === 'Reviewer') {
+      successMessage.value = `${pending.fullName} (${pending.email}) fue autorizado(a) con rol Revisor(a) de Trabajo Social.`
+    } else {
+      loadTutorIntoManualTable(authorized)
+      successMessage.value = `${pending.fullName} fue autorizado(a) como Tutor. Completa carrera, turno, grupo y semestre en la tabla superior y haz clic en Guardar.`
+    }
   } catch (err) {
     errorMessage.value = normalizeApiError(err).message
   } finally {
@@ -1434,10 +1447,19 @@ async function handleRemoveSubject(row: GroupSubjectRow): Promise<void> {
                           variant="primary"
                           class="btn-sm"
                           :disabled="isSubmitting"
-                          :loading="busyRowKey === `pending:${pending.userId}`"
-                          @click="handleAuthorizePending(pending)"
+                          :loading="busyRowKey === `pending:${pending.userId}:User`"
+                          @click="handleAuthorizePending(pending, 'User')"
                         >
-                          Autorizar
+                          Autorizar Tutor
+                        </UiButton>
+                        <UiButton
+                          variant="secondary"
+                          class="btn-sm"
+                          :disabled="isSubmitting"
+                          :loading="busyRowKey === `pending:${pending.userId}:Reviewer`"
+                          @click="handleAuthorizePending(pending, 'Reviewer')"
+                        >
+                          Autorizar Revisor(a)
                         </UiButton>
                         <UiButton
                           variant="secondary"
@@ -1565,6 +1587,12 @@ async function handleRemoveSubject(row: GroupSubjectRow): Promise<void> {
             </UiBadge>
           </div>
         </UiCard>
+
+        <!-- Firma digital de la Coordinadora -->
+        <DigitalSignatureCard role-label="Coordinadora" />
+
+        <!-- Apartado 4 (solo Admin): Respaldos de Base de Datos (manual + automático 11:59 p.m.) -->
+        <AdminBackupsPanel />
       </template>
 
       <!-- ═══════════════════════════════════════════════════════════════════ -->
@@ -1612,6 +1640,9 @@ async function handleRemoveSubject(row: GroupSubjectRow): Promise<void> {
             </label>
           </div>
         </UiCard>
+
+        <!-- Firma digital del Tutor -->
+        <DigitalSignatureCard role-label="Tutor" />
 
         <!-- Indicador visual de conexión y prellenado hacia Informes / Formatos -->
         <UiCard v-if="tutorData.assignment">

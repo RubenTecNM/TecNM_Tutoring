@@ -34,7 +34,8 @@ public sealed class FormatComplianceService(TecNMDbContext tutoring, DeliverySch
             var assigned = snapshot.Assignments[format.FormatKey].DistinctBy(item => item.Task.DocenteClave).ToArray();
             var updated = assigned.Where(item => item.HasUpdates).Select(item => item.Task.UpdatedAt).ToArray();
             return new FormatComplianceOverview(format.FormatKey, format.Title, format.ReportingMonth, format.Optional,
-                total, assigned.Count(item => item.Task.Status == "OnTime"), assigned.Count(item => item.Task.Status == "Late"),
+                total, assigned.Count(item => item.Task.Status == "OnTime"),
+                assigned.Count(item => item.Task.Status == "Late" || (item.Task.Status == "Pending" && item.Task.DelayDays > 0)),
                 assigned.Count(item => item.Task.Status == "Pending"), total - assigned.Length, format.ScheduledTabs,
                 updated.Length, updated.Max());
         }).ToArray();
@@ -88,19 +89,33 @@ public sealed class FormatComplianceService(TecNMDbContext tutoring, DeliverySch
             .Select(task => new
             {
                 task.Id, task.TeacherKey, task.PeriodId, task.ReportType, task.ReportingMonth,
-                task.Status, task.DelayDays, task.UpdatedAt, task.ReviewedAt, task.FormPayload
+                task.Status, task.DelayDays, task.UpdatedAt, task.ReviewedAt,
+                task.VerifiedAt, task.VerifiedBy, task.VerificationNotes,
+                task.CoordinatorSignedAt, task.CoordinatorSignedBy, task.FormPayload
             })
             .ToListAsync(cancellationToken);
 
-        var captured = assignments.Select(task =>
+        var baseItems = assignments.Select(task => new DeliverableListItem(
+                task.Id, task.TeacherKey, task.PeriodId,
+                DeliveryScheduleService.FormatKey(task.ReportType), task.ReportingMonth, task.Status,
+                task.DelayDays, task.UpdatedAt, task.ReviewedAt)
+            {
+                DelayLabel = ComplianceDelayFormatter.Format(task.DelayDays),
+                HasCapture = task.Status is "OnTime" or "Late" || HasCapture(task.FormPayload),
+                VerifiedAt = task.VerifiedAt,
+                VerifiedBy = task.VerifiedBy,
+                VerificationNotes = task.VerificationNotes,
+                CoordinatorSignedAt = task.CoordinatorSignedAt,
+                CoordinatorSignedBy = task.CoordinatorSignedBy
+            })
+            .ToList();
+
+        var enrichedItems = await schedule.AddDeliveryContextAsync(periodId, baseItems, cancellationToken);
+        var captured = enrichedItems.Select((taskItem, idx) =>
         {
-            var tabKeys = ReadUpdatedTabs(task.FormPayload);
-            return new FormatAssignment(
-                new DeliverableListItem(task.Id, task.TeacherKey, task.PeriodId,
-                    DeliveryScheduleService.FormatKey(task.ReportType), task.ReportingMonth, task.Status,
-                    task.DelayDays, task.UpdatedAt, task.ReviewedAt),
-                task.Status is "OnTime" or "Late" || HasCapture(task.FormPayload),
-                tabKeys);
+            var raw = assignments[idx];
+            var tabKeys = ReadUpdatedTabs(raw.FormPayload);
+            return new FormatAssignment(taskItem, taskItem.HasCapture, tabKeys);
         });
         return new(formats, teachers, captured.ToLookup(item => item.Task.FormatKey));
     }

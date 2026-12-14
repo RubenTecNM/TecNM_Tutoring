@@ -7,11 +7,12 @@ El **Sistema de Tutorías del TecNM Campus Monclova** opera de forma **100% aut�
 ```
 ┌──────────────────────────────────────────────────────────┐
 │     BASE DE DATOS AUTÓNOMA DE TUTORÍAS                   │
-│     (tecnm_tutoring · 16 Tablas + 29 Triggers)           │
+│     (tecnm_tutoring · 18 Tablas + 33 Triggers)           │
 ├──────────────────────────────────────────────────────────┤
 │ - Catálogos nativos: periods, careers, subjects          │
 │ - Padrón maestro: tutoring_students (PK matricula)       │
-│ - Padrón por periodo: group_assignments + group_students │
+│ - Padrón por periodo: group_assignments, group_students, │
+│   group_subjects (máx. 10), pending_user_rejections      │
 │ - Cumplimiento: deliverables, photo_evidence, schedules  │
 │ - Canalizaciones: tutoring_referrals                     │
 │ - Métricas: failure_reports, unit_failure_tracking       │
@@ -32,7 +33,7 @@ El **Sistema de Tutorías del TecNM Campus Monclova** opera de forma **100% aut�
 ### Principios Fundamentales
 1. **Autonomía Total:** Todas las entidades operativas y de catálogo viven dentro de `tecnm_tutoring` (sin dependencias de bases escolares externas).
 2. **Conexión Única (con Réplica Opcional):** La API REST en .NET 10 opera vía `DefaultConnection` (`TecNMDbContext`) y soporta opcionalmente `ReadReplicaConnection` para consultas de reportes.
-3. **Auditoría Inmutable Estándar (10 Campos + Bitácora Activa):** Todas las tablas del dominio de tutorías implementan los 10 campos de auditoría/soft-delete, 14 triggers `BEFORE UPDATE` (`updated_at`) y 15 triggers `AFTER INSERT/UPDATE/DELETE` hacia `tutoring_audit_log`.
+3. **Auditoría Inmutable Estándar (10 Campos + Bitácora Activa):** Todas las tablas del dominio de tutorías implementan los 10 campos de auditoría/soft-delete, 16 triggers `BEFORE UPDATE` (`updated_at`) y 17 triggers `AFTER INSERT/UPDATE/DELETE` hacia `tutoring_audit_log`.
 
 ---
 

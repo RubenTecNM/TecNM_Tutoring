@@ -36,15 +36,23 @@
 | `GET /api/tutor-roster/tutors?periodoId=` | `Admin` | Lista tutores del periodo + estado de ventana de edición + catálogo de carreras. |
 | `POST /api/tutor-roster/tutors/import?periodoId=` | `Admin` | Importa `.xlsx` (`multipart/form-data`, campo `file`). |
 | `PUT /api/tutor-roster/tutors` | `Admin` | Crea o actualiza un tutor manualmente (promueve `Pending` → `User`). |
+| `POST /api/tutor-roster/tutors/{assignmentId}/release-group` | `Admin` | Libera/desasigna el grupo del periodo sin eliminar la cuenta ni revocar el rol del tutor. |
 | `DELETE /api/tutor-roster/tutors/{assignmentId}` | `Admin` | Soft delete de asignación; si es `User` sin otra asignación en el periodo, pasa a `Pending`. |
+| `POST /api/tutor-roster/pending/{userId}/authorize?periodoId=` | `Admin` | Promueve cuenta `Pending` → `User` y asigna clave `T0001..T9999`. |
+| `POST /api/tutor-roster/pending/{userId}/reject` | `Admin` | Rechaza solicitud `Pending` guardando motivo y auditoría en `tutoring_pending_user_rejections`. |
+| `POST /api/tutor-roster/periods/{periodId}/reset` | `Admin` | Reinicio de fin de periodo (evaluando cierre de coordinador y entregas completas). |
 | `GET /api/tutor-roster/templates/tutors` | `Admin` | Descarga plantilla oficial `Asigancion de tutores.xlsx`. |
-| `GET /api/tutor-roster/students?periodoId=` | `User` | Devuelve asignación del tutor autenticado, ventana de edición y lista de alumnos. |
+| `GET / PUT / DELETE /api/tutor-roster/signature` | `Admin,User` | Consulta, carga (PNG/JPEG/WEBP ≤ 2 MB) o elimina la firma digital almacenada en `users.signature_image` (`DigitalSignatureCard.vue`). |
+| `GET /api/tutor-roster/students?periodoId=` | `User` | Devuelve asignación (solo lectura en UI), ventana de edición, lista de alumnos (3 columnas de nombre + `isRepeatingSemester`), hasta 10 asignaturas y fuentes de copia. |
 | `PUT /api/tutor-roster/students/group` | `User` | Actualiza `careerName`, `semester`, `group`, `shift` del grupo del tutor. |
 | `POST /api/tutor-roster/students/import?periodoId=` | `User` | Importa `.xlsx` de alumnos (`multipart/form-data`, campo `file`). |
-| `PUT /api/tutor-roster/students` | `User` | Agrega o edita un alumno individual en `tutoring_group_students`. |
-| `DELETE /api/tutor-roster/students/{studentId}` | `User` | Soft delete de un alumno del grupo del tutor. |
+| `PUT /api/tutor-roster/students` | `User` | Agrega o edita un alumno individual (matrícula normalizada sin espacios, 3 columnas de nombre, sexo y recursamiento), ordena A–Z y hace upsert en `tutoring_students`. |
+| `DELETE /api/tutor-roster/students/{studentId}` | `User` | Soft delete de un alumno del grupo del tutor (conserva registro maestro en `tutoring_students`). |
+| `PUT /api/tutor-roster/subjects` | `User` | Agrega o edita una asignatura del grupo (máx. 10, clave única activa, nombre y docente). |
+| `POST /api/tutor-roster/subjects/copy` | `User` | Copia rápida de asignaturas desde periodos/grupos previos respetando el límite de 10. |
+| `DELETE /api/tutor-roster/subjects/{subjectId}` | `User` | Soft delete de una asignatura del grupo. |
 | `GET /api/tutor-roster/templates/students` | `User` | Descarga plantilla oficial `Lista de alumnos del tutor.xlsx`. |
 
 ## 3. Persistencia
 
-- Tabla `tutoring_group_students` (ver `docs/database/23_tutor_group_students.sql` y `02_tutoring.sql`) con los 10 campos de auditoría, trigger `BEFORE UPDATE` (`update_updated_at_column()`) y trigger `AFTER` (`fn_audit_trigger()`).
+- `tutoring_group_students` (Migraciones `23` y `28`: `first_names`, `paternal_last_name`, `maternal_last_name`, `full_name` canónico, `is_repeating_semester`), `tutoring_students` (Migración `25`), `tutoring_pending_user_rejections` (Migración `27`), `tutoring_group_subjects` (Migración `29`) y `users.signature_*` (Migración `30`). Todas con auditoría y triggers `BEFORE UPDATE` + `AFTER I/U/D`.

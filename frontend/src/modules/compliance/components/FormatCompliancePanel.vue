@@ -4,9 +4,10 @@ import { UiAlert, UiBadge, UiButton, UiCard, UiField, UiTable, UiText } from '..
 import { normalizeApiError } from '../../../shared/api/apiErrors'
 import { complianceApi, getFormatTabs } from '../api/complianceApi'
 import DeliverableStatusBadge from './DeliverableStatusBadge.vue'
-import type { FormatComplianceOverview, FormatKey, FormatTaskAction, FormatTutorEntry } from '../types/compliance'
+import { formatDelayDuration, type FormatComplianceOverview, type FormatKey, type FormatTaskAction, type FormatTutorEntry } from '../types/compliance'
+import type { UserRole } from '../../auth/types/auth'
 
-const props = defineProps<{ periodoId: number; busy: boolean; refreshVersion: number }>()
+const props = defineProps<{ periodoId: number; busy: boolean; refreshVersion: number; userRole?: UserRole }>()
 const emit = defineEmits<{ taskAction: [action: FormatTaskAction, taskId: string, tabKey?: string] }>()
 interface TutorRow extends FormatTutorEntry {
   id: string
@@ -114,10 +115,15 @@ const rows = computed<TutorRow[]>(() => {
       const label = tutor.task.status === 'Pending' ? 'Borrador' : 'Entregado'
       workbookSummary = `${label} (${savedTabs}/${workbookTabs.length} hojas)`
     }
+    const effectiveStatus: TutorRow['status'] = !tutor.task
+      ? 'Unassigned'
+      : tutor.task.status === 'Pending' && tutor.task.delayDays > 0
+        ? 'Late'
+        : tutor.task.status
     return {
       ...tutor,
       id: tutor.docenteClave,
-      status: tutor.task?.status ?? 'Unassigned',
+      status: effectiveStatus,
       effectiveHasUpdates,
       workbookSummary,
       delayDays: tutor.task?.delayDays,
@@ -198,17 +204,43 @@ watch([formatKey, refresh], async ([selected], _, onCleanup) => {
   }
 })
 
+const isAdminRole = computed(() => (props.userRole ?? 'Admin') === 'Admin')
+const isReviewerRole = computed(() => props.userRole === 'Reviewer')
+const verifyingTask = ref('')
+
+async function verifyTask(taskId: string): Promise<void> {
+  if (verifyingTask.value) return
+  verifyingTask.value = taskId
+  errorMessage.value = ''
+  successMessage.value = ''
+  try {
+    const verified = await complianceApi.verifyDeliverable(taskId)
+    const entry = tutors.value.find(row => row.task?.id === taskId)
+    if (entry?.task) {
+      entry.task.verifiedAt = verified.verifiedAt
+      entry.task.verifiedBy = verified.verifiedBy
+      successMessage.value = 'Entrega verificada con luz verde para firma de Coordinación.'
+    }
+  } catch (error) {
+    errorMessage.value = normalizeApiError(error).message
+  } finally {
+    verifyingTask.value = ''
+  }
+}
+
 async function reviewTask(taskId: string): Promise<void> {
   if (reviewingTask.value) return
   reviewingTask.value = taskId
   errorMessage.value = ''
   successMessage.value = ''
   try {
-    const reviewed = await complianceApi.reviewDeliverable(taskId)
+    const reviewed = await complianceApi.authorizeSignDeliverable(taskId)
     const entry = tutors.value.find(row => row.task?.id === taskId)
     if (entry?.task) {
       entry.task.reviewedAt = reviewed.reviewedAt
-      successMessage.value = 'Entrega marcada como revisada.'
+      entry.task.coordinatorSignedAt = reviewed.coordinatorSignedAt
+      entry.task.coordinatorSignedBy = reviewed.coordinatorSignedBy
+      successMessage.value = 'Documento autorizado y firmado por Coordinación.'
     }
   } catch (error) {
     errorMessage.value = normalizeApiError(error).message
@@ -319,22 +351,40 @@ async function reviewTask(taskId: string): Promise<void> {
       <template #cell-status="{ row }">
         <UiBadge v-if="row.status === 'Unassigned'" tone="info">Sin asignar</UiBadge>
         <DeliverableStatusBadge v-else :status="row.status" />
-        <UiBadge v-if="row.task?.reviewedAt" tone="success">Revisado</UiBadge>
+        <UiBadge v-if="row.task?.coordinatorSignedAt || row.task?.reviewedAt" tone="success">Autorizado y firmado</UiBadge>
+        <UiBadge v-else-if="row.task?.verifiedAt" tone="info">Verificado (luz verde)</UiBadge>
       </template>
-      <template #cell-delayDays="{ row }">{{ row.task ? row.task.delayDays : '—' }}</template>
+      <template #cell-delayDays="{ row }">
+        <template v-if="row.task">
+          <UiBadge v-if="row.task.delayDays > 0" tone="danger">
+            {{ formatDelayDuration(row.task.delayDays, row.task.delayLabel) }}
+          </UiBadge>
+          <span v-else>Sin retraso</span>
+        </template>
+        <span v-else>—</span>
+      </template>
       <template #cell-actions="{ row }">
         <div v-if="row.task" class="format-actions">
           <UiButton variant="secondary" :disabled="busy" @click="emit('taskAction', 'open', row.task.id, selectedTab || undefined)">Abrir formulario</UiButton>
           <UiButton variant="secondary" :disabled="busy" @click="emit('taskAction', 'preview', row.task.id, selectedTab || undefined)">Vista previa</UiButton>
           <UiButton variant="secondary" :disabled="busy" @click="emit('taskAction', 'export', row.task.id, selectedTab || undefined)">Exportar</UiButton>
           <UiButton
-            v-if="row.task.status !== 'Pending' && !row.task.reviewedAt"
+            v-if="isReviewerRole && row.task.status !== 'Pending' && !row.task.verifiedAt && !row.task.coordinatorSignedAt && !row.task.reviewedAt"
+            variant="primary"
+            :disabled="Boolean(verifyingTask)"
+            :loading="verifyingTask === row.task.id"
+            @click="verifyTask(row.task.id)"
+          >
+            Dar luz verde
+          </UiButton>
+          <UiButton
+            v-if="isAdminRole && row.task.status !== 'Pending' && !row.task.coordinatorSignedAt && !row.task.reviewedAt"
             variant="primary"
             :disabled="Boolean(reviewingTask)"
             :loading="reviewingTask === row.task.id"
             @click="reviewTask(row.task.id)"
           >
-            Marcar como revisado
+            Autorizar y firmar
           </UiButton>
         </div>
       </template>

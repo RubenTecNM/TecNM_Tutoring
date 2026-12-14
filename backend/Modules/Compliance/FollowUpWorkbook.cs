@@ -62,8 +62,28 @@ internal static class FollowUpWorkbook
             "informe_final_tutores" => IsValidFinalReport(sheet),
             "caracteristicas_gpo" => HasOnlyTextFields(sheet, "groupDescription", "strengths",
                 "opportunityAreas", "recommendations"),
+            "lista_asistencia" => IsValidAttendanceSheet(sheet),
             _ => HasValidRows(sheet, "rows", row => IsValidRow(key, row))
         });
+
+    private static bool IsValidAttendanceSheet(JsonElement sheet)
+    {
+        if (sheet.TryGetProperty("sessions", out var sessions))
+        {
+            if (sessions.ValueKind != JsonValueKind.Array)
+                return false;
+            var count = sessions.GetArrayLength();
+            if (count < 1 || count > 31)
+                return false;
+            if (!sessions.EnumerateArray().All(s => s.ValueKind == JsonValueKind.Object
+                && (!s.TryGetProperty("date", out var d) || d.ValueKind == JsonValueKind.String)))
+                return false;
+        }
+        return HasValidRows(sheet, "rows", row =>
+            !row.TryGetProperty("sessions", out var marks)
+            || (marks.ValueKind == JsonValueKind.Array
+                && marks.EnumerateArray().All(m => m.ValueKind is JsonValueKind.True or JsonValueKind.False)));
+    }
 
     private static bool HasValidRows(JsonElement sheet, string key, Func<JsonElement, bool> isValidRow) =>
         sheet.TryGetProperty(key, out var rows) && rows.ValueKind == JsonValueKind.Array

@@ -170,11 +170,11 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
   const pre = loadedTask.prefilledData ?? {}
   const saved = (loadedTask.formPayload ?? {}) as Partial<Anexo19APayload>
 
-  instituteName.value = saved.instituteName || String(pre.plantel ?? 'Instituto Tecnológico Superior de Monclova')
-  tutorName.value = saved.tutorName || String(pre.docente_nombre ?? '') || user?.name || 'Docente Tutor'
+  instituteName.value = String(pre.plantel || saved.instituteName || 'Instituto Tecnológico Superior de Monclova')
+  tutorName.value = String(pre.docente_nombre || user?.name || saved.tutorName || 'Docente Tutor')
   reportDate.value = saved.reportDate || new Date().toISOString().slice(0, 10)
-  educationalProgram.value = saved.educationalProgram || String(pre.carrera ?? '')
-  groupName.value = saved.groupName || String(pre.grupo ?? '')
+  educationalProgram.value = String(pre.carrera || saved.educationalProgram || '')
+  groupName.value = String(pre.grupo || saved.groupName || '')
   scheduleHour.value = saved.scheduleHour || String(pre.hora ?? '')
 
   if (Array.isArray(saved.students) && saved.students.length > 0) {
@@ -513,18 +513,18 @@ onMounted(() => {
           </div>
 
           <div class="header-grid">
-            <UiField v-model="instituteName" label="Instituto Tecnológico *" :disabled="isReadOnly" @update:model-value="markDirty" />
-            <UiField v-model="tutorName" label="Nombre del Tutor *" :disabled="isReadOnly" @update:model-value="markDirty" />
+            <UiField v-model="instituteName" label="Instituto Tecnológico *" :disabled="true" />
+            <UiField v-model="tutorName" label="Nombre del Tutor *" :disabled="true" />
             <UiField v-model="reportDate" label="Fecha *" type="date" :disabled="isReadOnly" @update:model-value="markDirty" />
             <UiField
               v-model="educationalProgram"
               label="Programa educativo *"
               as="select"
-              :options="PROGRAM_OPTIONS"
-              :disabled="isReadOnly"
+              :options="PROGRAM_OPTIONS.some((o) => o.value === educationalProgram) || !educationalProgram ? PROGRAM_OPTIONS : [...PROGRAM_OPTIONS, { value: educationalProgram, label: educationalProgram }]"
+              :disabled="isReadOnly || Boolean(task?.prefilledData?.carrera)"
               @update:model-value="markDirty"
             />
-            <UiField v-model="groupName" label="Grupo *" placeholder="Ej. 1°A" :disabled="isReadOnly" @update:model-value="markDirty" />
+            <UiField v-model="groupName" label="Grupo *" placeholder="Ej. 1°A" :disabled="isReadOnly || Boolean(task?.prefilledData?.grupo)" @update:model-value="markDirty" />
             <UiField v-model="scheduleHour" label="Hora *" placeholder="Ej. 10:00 - 11:00" :disabled="isReadOnly" @update:model-value="markDirty" />
           </div>
         </UiCard>

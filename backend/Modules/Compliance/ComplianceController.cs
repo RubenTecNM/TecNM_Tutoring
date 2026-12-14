@@ -5,11 +5,11 @@ using Microsoft.AspNetCore.Mvc;
 namespace TecNM.Api.Modules.Compliance;
 
 [ApiController]
-[Authorize(Roles = "Admin,User")]
+[Authorize(Roles = "Admin,Reviewer,User")]
 [Route("api/compliance")]
 public sealed class ComplianceController(ComplianceService service, PhotoEvidenceService photoEvidence) : ControllerBase
 {
-    [Authorize(Roles = "Admin")]
+    [Authorize(Roles = "Admin,Reviewer")]
     [HttpGet("summary")]
     public async Task<ActionResult<ComplianceSummaryPage>> GetSummary(
         [FromQuery] ComplianceSummaryQuery query, CancellationToken cancellationToken)
@@ -27,8 +27,9 @@ public sealed class ComplianceController(ComplianceService service, PhotoEvidenc
     {
         var currentTeacher = User.FindFirst("docente_clave")?.Value;
         var teacherKey = docenteClave == "me" ? currentTeacher : docenteClave.Trim().ToUpperInvariant();
+        var isStaff = User.IsInRole("Admin") || User.IsInRole("Reviewer");
         if (string.IsNullOrWhiteSpace(teacherKey)
-            || (!User.IsInRole("Admin") && teacherKey != currentTeacher))
+            || (!isStaff && teacherKey != currentTeacher))
         {
             return Forbid();
         }
@@ -44,16 +45,16 @@ public sealed class ComplianceController(ComplianceService service, PhotoEvidenc
     public async Task<ActionResult<DeliverableFormTask>> GetTask(Guid id, CancellationToken cancellationToken)
     {
         var teacherKey = User.FindFirst("docente_clave")?.Value;
-        var isAdmin = User.IsInRole("Admin");
-        if (!isAdmin && string.IsNullOrWhiteSpace(teacherKey))
+        var isStaff = User.IsInRole("Admin") || User.IsInRole("Reviewer");
+        if (!isStaff && string.IsNullOrWhiteSpace(teacherKey))
             return Forbid();
 
-        var result = await service.GetTaskAsync(id, isAdmin ? null : teacherKey, cancellationToken);
+        var result = await service.GetTaskAsync(id, isStaff ? null : teacherKey, cancellationToken);
         return result is null ? NotFound() : Ok(result);
     }
 
     [HttpGet("tasks/{id:guid}/export")]
-    public async Task<IActionResult> ExportTask(Guid id, [FromQuery] string? tabKey,
+    public async Task<IActionResult> ExportTask(Guid id, [FromQuery] string? tabKey, [FromQuery] string? format,
         [FromServices] ComplianceDocumentExport exporter, CancellationToken cancellationToken)
     {
         var result = await GetTask(id, cancellationToken);
@@ -66,7 +67,7 @@ public sealed class ComplianceController(ComplianceService service, PhotoEvidenc
         if (tabKey is not null && task.Tabs?.Any(tab => tab.TabKey == tabKey) != true)
             return BadRequest(new { message = "La hoja seleccionada no pertenece a este formato." });
 
-        var document = await exporter.ExportAsync(task, cancellationToken, preview: false, tabKey: tabKey);
+        var document = await exporter.ExportAsync(task, cancellationToken, preview: false, tabKey: tabKey, preferredFormat: format);
         return document is null
             ? StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "La plantilla no está disponible." })
             : File(document.Content, document.ContentType, document.FileName);
@@ -139,11 +140,11 @@ public sealed class ComplianceController(ComplianceService service, PhotoEvidenc
     public async Task<IActionResult> GetEvidence(Guid id, Guid evidenceId, CancellationToken cancellationToken)
     {
         var teacherKey = User.FindFirst("docente_clave")?.Value;
-        var isAdmin = User.IsInRole("Admin");
-        if (!isAdmin && string.IsNullOrWhiteSpace(teacherKey))
+        var isStaff = User.IsInRole("Admin") || User.IsInRole("Reviewer");
+        if (!isStaff && string.IsNullOrWhiteSpace(teacherKey))
             return Forbid();
 
-        var photo = await photoEvidence.ReadAsync(id, evidenceId, isAdmin ? null : teacherKey, cancellationToken);
+        var photo = await photoEvidence.ReadAsync(id, evidenceId, isStaff ? null : teacherKey, cancellationToken);
         Response.Headers.CacheControl = "private, no-store";
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         return photo is null ? NotFound() : File(photo.Content, photo.ContentType);
@@ -208,6 +209,11 @@ public sealed class ComplianceController(ComplianceService service, PhotoEvidenc
                 new { message = "Cada fotografía puede pesar hasta 5 MB." }),
             DeliverableSaveOutcome.EvidenceType => StatusCode(StatusCodes.Status415UnsupportedMediaType,
                 new { message = "Cada archivo debe ser una imagen JPG, PNG o WEBP válida." }),
+            DeliverableSaveOutcome.SignatureRequired => UnprocessableEntity(new
+            {
+                code = "TUTOR_SIGNATURE_REQUIRED",
+                message = "Debes cargar tu firma digital en 'Asignación y listas' (/roster) antes de firmar y entregar el Anexo 14."
+            }),
             DeliverableSaveOutcome.Invalid => UnprocessableEntity(new { message = "Revisa los campos del formulario antes de guardar o entregar." }),
             DeliverableSaveOutcome.Conflict => Conflict(new { message = "El entregable ya fue enviado o cambió. Recarga el formulario." }),
             _ => NotFound()
@@ -241,7 +247,62 @@ public sealed class ComplianceController(ComplianceService service, PhotoEvidenc
     }
 
     [Authorize(Roles = "Admin")]
+    [HttpPost("assignments/report")]
+    public async Task<ActionResult<AssignReportDeliverablesResponse>> AssignReportDeliverables(
+        AssignReportDeliverablesRequest request, CancellationToken cancellationToken)
+    {
+        var email = User.FindFirst("email")?.Value;
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        if (string.IsNullOrWhiteSpace(email) || ip is null)
+            return Forbid();
+
+        var result = await service.AssignReportDeliverablesAsync(request, email, ip, cancellationToken);
+        return result is null
+            ? UnprocessableEntity(new { message = "Selecciona un docente activo, periodo e informe válido (1 al 4)." })
+            : Ok(result);
+    }
+
+    [Authorize(Roles = "Admin")]
+    [HttpDelete("assignments/{id:guid}")]
+    public async Task<IActionResult> UnassignDeliverable(Guid id, CancellationToken cancellationToken)
+    {
+        var email = User.FindFirst("email")?.Value;
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        if (string.IsNullOrWhiteSpace(email) || ip is null)
+            return Forbid();
+
+        var outcome = await service.UnassignDeliverableAsync(id, email, ip, cancellationToken);
+        return outcome switch
+        {
+            DeliverableUnassignOutcome.Deleted => NoContent(),
+            DeliverableUnassignOutcome.Conflict => Conflict(new { message = "No se puede desasignar un formato que ya fue elaborado, enviado o firmado." }),
+            _ => NotFound()
+        };
+    }
+
+    [Authorize(Roles = "Reviewer,Admin")]
+    [HttpPost("tasks/{id:guid}/verify")]
+    [HttpPut("tasks/{id:guid}/verify")]
+    public async Task<ActionResult<DeliverableFormTask>> VerifyTask(
+        Guid id, [FromBody] VerifyDeliverableRequest? request, CancellationToken cancellationToken)
+    {
+        var email = User.FindFirst("email")?.Value;
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+        if (string.IsNullOrWhiteSpace(email) || ip is null)
+            return Forbid();
+
+        var result = await service.VerifyTaskAsync(id, email, ip, request?.Notes, cancellationToken);
+        return result.Outcome switch
+        {
+            DeliverableSaveOutcome.Saved => Ok(result.Task),
+            DeliverableSaveOutcome.Conflict => Conflict(new { message = "Solo se puede dar luz verde a un entregable enviado." }),
+            _ => NotFound()
+        };
+    }
+
+    [Authorize(Roles = "Admin")]
     [HttpPut("tasks/{id:guid}/review")]
+    [HttpPost("tasks/{id:guid}/authorize-sign")]
     public async Task<ActionResult<DeliverableFormTask>> ReviewTask(Guid id, CancellationToken cancellationToken)
     {
         var email = User.FindFirst("email")?.Value;
@@ -253,7 +314,7 @@ public sealed class ComplianceController(ComplianceService service, PhotoEvidenc
         return result.Outcome switch
         {
             DeliverableSaveOutcome.Saved => Ok(result.Task),
-            DeliverableSaveOutcome.Conflict => Conflict(new { message = "Solo se puede revisar un entregable enviado. Actualiza la vista." }),
+            DeliverableSaveOutcome.Conflict => Conflict(new { message = "Solo se puede autorizar y firmar un entregable enviado. Actualiza la vista." }),
             _ => NotFound()
         };
     }

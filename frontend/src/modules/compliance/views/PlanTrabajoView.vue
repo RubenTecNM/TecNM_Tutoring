@@ -305,8 +305,9 @@ function openPreview(): void {
 async function handleExport(): Promise<void> {
   if (!task.value || isExporting.value) return
 
-  if (isDirty.value && !window.confirm('Hay cambios sin guardar. ¿Deseas exportar la última versión guardada?')) {
-    return
+  if (!isReadOnly.value && isDirty.value) {
+    await handleSave(false)
+    if (isDirty.value) return
   }
 
   isExporting.value = true
@@ -426,22 +427,22 @@ onMounted(() => {
               v-model="form.semesterLabel"
               label="Periodo / duración del semestre *"
               placeholder="Ej. Enero - Junio 2026"
-              :disabled="isReadOnly"
+              :disabled="isReadOnly || Boolean(task?.prefilledData?.periodo)"
               @update:model-value="markDirty"
             />
             <UiField
               v-model="form.groupSemester"
               label="Grupo (indicando semestre) *"
               placeholder="Ej. 4°A (4to Semestre)"
-              :disabled="isReadOnly"
+              :disabled="isReadOnly || Boolean(task?.prefilledData?.grupo || task?.prefilledData?.semestre)"
               @update:model-value="markDirty"
             />
             <UiField
               v-model="form.career"
               label="Carrera *"
               as="select"
-              :options="CAREER_OPTIONS"
-              :disabled="isReadOnly"
+              :options="CAREER_OPTIONS.some((o) => o.value === form.career) || !form.career ? CAREER_OPTIONS : [...CAREER_OPTIONS, { value: form.career, label: form.career }]"
+              :disabled="isReadOnly || Boolean(task?.prefilledData?.carrera)"
               @update:model-value="markDirty"
             />
             <UiField
@@ -449,7 +450,7 @@ onMounted(() => {
               label="Turno *"
               as="select"
               :options="SHIFT_OPTIONS"
-              :disabled="isReadOnly"
+              :disabled="isReadOnly || Boolean(task?.prefilledData?.turno)"
               @update:model-value="markDirty"
             />
           </div>

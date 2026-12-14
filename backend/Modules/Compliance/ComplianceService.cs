@@ -42,20 +42,51 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
             .Skip((int)Offset(query)).Take(query.Limit)
             .ToList();
 
-        var optionalTypes = DeliveryScheduleService.AlwaysOptionalFormatKeys.Select(ToReportType).OfType<string>().ToArray();
-        var counts = await FilterDeliverables(query).Where(item => keys.Contains(item.TeacherKey))
-            .GroupBy(item => item.TeacherKey)
-            .Select(group => new
+        var rawDeliverables = await FilterDeliverables(query, includeStatusFilter: false)
+            .Where(item => keys.Contains(item.TeacherKey))
+            .Select(item => new
             {
-                Key = group.Key,
-                Total = group.Count(),
-                Pending = group.Count(item => item.Status == "Pending"),
-                PendingRequired = group.Count(item => item.Status == "Pending" && !optionalTypes.Contains(item.ReportType)),
-                OnTime = group.Count(item => item.Status == "OnTime"),
-                Late = group.Count(item => item.Status == "Late"),
-                Delay = group.Sum(item => item.DelayDays)
+                item.Id, item.TeacherKey, item.PeriodId, item.ReportType, item.ReportingMonth,
+                item.Status, item.DelayDays, item.UpdatedAt, item.ReviewedAt
             })
-            .ToDictionaryAsync(item => item.Key, cancellationToken);
+            .ToListAsync(cancellationToken);
+
+        var itemsWithContext = await schedule.AddDeliveryContextAsync(
+            query.PeriodoId,
+            rawDeliverables.Select(item => new DeliverableListItem(
+                item.Id, item.TeacherKey, item.PeriodId,
+                DeliveryScheduleService.FormatKey(item.ReportType),
+                item.ReportingMonth, item.Status, item.DelayDays, item.UpdatedAt, item.ReviewedAt)).ToList(),
+            cancellationToken);
+
+        IEnumerable<DeliverableListItem> scopedItems = itemsWithContext;
+        if (query.Status is { } statusFilter)
+        {
+            scopedItems = statusFilter switch
+            {
+                "Late" => scopedItems.Where(item => item.Status == "Late" || (item.Status == "Pending" && item.DelayDays > 0)),
+                "Pending" => scopedItems.Where(item => item.Status == "Pending"),
+                _ => scopedItems.Where(item => item.Status == statusFilter)
+            };
+        }
+
+        var counts = scopedItems
+            .GroupBy(item => item.DocenteClave)
+            .ToDictionary(
+                group => group.Key,
+                group =>
+                {
+                    var list = group.ToArray();
+                    var totalCount = list.Length;
+                    var pending = list.Count(item => item.Status == "Pending");
+                    var pendingReq = list.Count(item => item.Status == "Pending"
+                        && !DeliveryScheduleService.AlwaysOptionalFormatKeys.Contains(item.FormatKey)
+                        && item.DeliveryReport?.Optional != true);
+                    var onTime = list.Count(item => item.Status == "OnTime");
+                    var late = list.Count(item => item.Status == "Late" || (item.Status == "Pending" && item.DelayDays > 0));
+                    var delay = list.Sum(item => item.DelayDays);
+                    return new { Total = totalCount, Pending = pending, PendingRequired = pendingReq, OnTime = onTime, Late = late, Delay = delay };
+                });
 
         var rows = page.Select(teacher =>
         {
@@ -87,14 +118,32 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
 
         var deliverables = FilterDeliverables(query).Where(item => item.TeacherKey == teacherKey);
         var total = await deliverables.CountAsync(cancellationToken);
-        var page = await deliverables.OrderBy(item => item.ReportingMonth)
+        var rawPage = await deliverables.OrderBy(item => item.ReportingMonth)
             .ThenBy(item => item.ReportType).ThenBy(item => item.Id)
             .Skip((int)Offset(query)).Take(query.Limit)
-            .Select(item => new DeliverableListItem(item.Id, item.TeacherKey, item.PeriodId,
+            .Select(item => new
+            {
+                item.Id, item.TeacherKey, item.PeriodId, item.ReportType, item.ReportingMonth,
+                item.Status, item.DelayDays, item.UpdatedAt, item.ReviewedAt,
+                item.VerifiedAt, item.VerifiedBy, item.VerificationNotes,
+                item.CoordinatorSignedAt, item.CoordinatorSignedBy, item.FormPayload
+            })
+            .ToListAsync(cancellationToken);
+
+        var page = rawPage.Select(item => new DeliverableListItem(item.Id, item.TeacherKey, item.PeriodId,
                 item.ReportType == "Asistencia" ? "SeguimientoMensual"
                     : item.ReportType == "Anexo19Final" ? "SeguimientoFinal" : item.ReportType,
-                item.ReportingMonth, item.Status, item.DelayDays, item.UpdatedAt, item.ReviewedAt))
-            .ToListAsync(cancellationToken);
+                item.ReportingMonth, item.Status, item.DelayDays, item.UpdatedAt, item.ReviewedAt)
+            {
+                DelayLabel = ComplianceDelayFormatter.Format(item.DelayDays),
+                HasCapture = item.Status is "OnTime" or "Late" || !IsPayloadEmpty(item.FormPayload),
+                VerifiedAt = item.VerifiedAt,
+                VerifiedBy = item.VerifiedBy,
+                VerificationNotes = item.VerificationNotes,
+                CoordinatorSignedAt = item.CoordinatorSignedAt,
+                CoordinatorSignedBy = item.CoordinatorSignedBy
+            })
+            .ToList();
 
         var tasks = await schedule.AddDeliveryContextAsync(query.PeriodoId, page, cancellationToken);
         return new DeliverableListPage(tasks, query.Page, query.Limit, total);
@@ -106,10 +155,7 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
         if (item is null)
             return null;
 
-        var result = await ToTaskAsync(item, cancellationToken);
-        return teacherKey is not null && item.Status == "Pending"
-            ? result with { BlockingReport = await schedule.GetBlockingReportAsync(item, cancellationToken) }
-            : result;
+        return await ToTaskAsync(item, cancellationToken);
     }
 
     public async Task<DeliverableSaveResult> SaveTaskAsync(Guid id, string teacherKey, string email,
@@ -119,9 +165,7 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
         if (item is null)
             return new(DeliverableSaveOutcome.NotFound);
 
-        if (item.Status == "Pending"
-            && await schedule.GetBlockingReportAsync(item, cancellationToken) is { } blocker)
-            return new(DeliverableSaveOutcome.Blocked, BlockingReport: blocker);
+        // Sin bloqueo secuencial: el tutor puede trabajar y entregar reportes posteriores aunque tenga previos pendientes.
 
         var existingPayload = item.FormPayload;
         var newPayload = item.ReportType is FollowUpWorkbook.MonthlyReportType or FollowUpWorkbook.FinalReportType
@@ -171,11 +215,21 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
         item.FormPayload = newPayload.Value;
         item.UpdatedBy = email;
         item.UpdatedIp = ip;
+        if (request.Submit && item.ReportType == "Anexo14")
+        {
+            var hasTutorSignature = await tutoring.Users.AsNoTracking()
+                .AnyAsync(u => u.DocenteClave == teacherKey && u.IsActive && u.SignatureImage != null, cancellationToken);
+            if (!hasTutorSignature)
+                return new(DeliverableSaveOutcome.SignatureRequired);
+        }
+
         if (request.Submit)
         {
             var submittedDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), CampusTimeZone).DateTime);
             var deadline = await schedule.GetDeadlineAsync(item, cancellationToken);
-            item.DelayDays = deadline is { } due ? Math.Max(0, submittedDate.DayNumber - due.DayNumber) : 0;
+            // 5 días naturales de tolerancia sobre la fecha límite asignada por Coordinación
+            var graceDeadline = deadline?.AddDays(ComplianceDelayFormatter.GraceToleranceDays);
+            item.DelayDays = graceDeadline is { } due ? Math.Max(0, submittedDate.DayNumber - due.DayNumber) : 0;
             item.Status = item.DelayDays > 0 ? "Late" : "OnTime";
         }
 
@@ -254,11 +308,90 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
         return new(DeliverableAssignmentOutcome.Created, await ToTaskAsync(item, cancellationToken));
     }
 
+    public async Task<AssignReportDeliverablesResponse?> AssignReportDeliverablesAsync(
+        AssignReportDeliverablesRequest request, string email, string ip, CancellationToken cancellationToken)
+    {
+        var options = await schedule.GetFormatOptionsAsync(request.PeriodoId, request.EntregaNumero, cancellationToken);
+        if (options is null || options.Count == 0 || string.IsNullOrWhiteSpace(request.DocenteClave))
+            return null;
+
+        var assignedCount = 0;
+        var existingCount = 0;
+        var tasks = new List<DeliverableFormTask>();
+
+        foreach (var opt in options)
+        {
+            var result = await AssignDeliverableAsync(
+                new AssignDeliverableRequest(request.DocenteClave, request.PeriodoId, (short)opt.ReportingMonth, opt.FormatKey),
+                email, ip, cancellationToken);
+            if (result.Outcome == DeliverableAssignmentOutcome.Created && result.Task is not null)
+            {
+                assignedCount++;
+                tasks.Add(result.Task);
+            }
+            else if (result.Outcome == DeliverableAssignmentOutcome.Existing && result.Task is not null)
+            {
+                existingCount++;
+                tasks.Add(result.Task);
+            }
+        }
+
+        return new AssignReportDeliverablesResponse(assignedCount, existingCount, tasks);
+    }
+
+    public async Task<DeliverableUnassignOutcome> UnassignDeliverableAsync(
+        Guid id, string email, string ip, CancellationToken cancellationToken)
+    {
+        var item = await FindTask(id, null).SingleOrDefaultAsync(cancellationToken);
+        if (item is null)
+            return DeliverableUnassignOutcome.NotFound;
+
+        if (item.Status != "Pending"
+            || item.ReviewedAt is not null
+            || item.CoordinatorSignedAt is not null
+            || !IsPayloadEmpty(item.FormPayload))
+        {
+            return DeliverableUnassignOutcome.Conflict;
+        }
+
+        item.IsDeleted = true;
+        item.DeletedAt = clock.GetUtcNow();
+        item.DeletedBy = email;
+        item.DeletedIp = ip;
+        item.UpdatedBy = email;
+        item.UpdatedIp = ip;
+        await tutoring.SaveChangesAsync(cancellationToken);
+        return DeliverableUnassignOutcome.Deleted;
+    }
+
     private async Task<DeliverableAssignmentResult> ExistingAssignmentAsync(
         TutoringDeliverable item, short month, CancellationToken cancellationToken) =>
         item.ReportingMonth == month
             ? new(DeliverableAssignmentOutcome.Existing, await ToTaskAsync(item, cancellationToken))
             : new(DeliverableAssignmentOutcome.Conflict);
+
+    public async Task<DeliverableSaveResult> VerifyTaskAsync(
+        Guid id, string email, string ip, string? notes, CancellationToken cancellationToken)
+    {
+        var item = await FindTask(id, null).SingleOrDefaultAsync(cancellationToken);
+        if (item is null)
+            return new(DeliverableSaveOutcome.NotFound);
+        if (item.Status == "Pending")
+            return new(DeliverableSaveOutcome.Conflict);
+
+        var now = clock.GetUtcNow();
+        var trimmedNotes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
+        item.VerifiedAt ??= now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
+        item.VerifiedBy = email;
+        item.VerifiedIp = ip;
+        if (trimmedNotes is not null)
+            item.VerificationNotes = trimmedNotes.Length > 500 ? trimmedNotes[..500] : trimmedNotes;
+        item.UpdatedBy = email;
+        item.UpdatedIp = ip;
+
+        await tutoring.SaveChangesAsync(cancellationToken);
+        return new(DeliverableSaveOutcome.Saved, await ToTaskAsync(item, cancellationToken));
+    }
 
     public async Task<DeliverableSaveResult> ReviewTaskAsync(
         Guid id, string email, string ip, CancellationToken cancellationToken)
@@ -269,12 +402,18 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
         if (item.Status == "Pending")
             return new(DeliverableSaveOutcome.Conflict);
 
-        if (item.ReviewedAt is null)
+        if (item.ReviewedAt is null || item.CoordinatorSignedAt is null)
         {
-            var reviewedAt = DateTimeOffset.UtcNow;
-            item.ReviewedAt = reviewedAt.AddTicks(-(reviewedAt.Ticks % TimeSpan.TicksPerMicrosecond));
-            item.ReviewedBy = item.UpdatedBy = email;
-            item.ReviewedIp = item.UpdatedIp = ip;
+            var now = clock.GetUtcNow();
+            var stamped = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
+            item.ReviewedAt ??= stamped;
+            item.ReviewedBy ??= email;
+            item.ReviewedIp ??= ip;
+            item.CoordinatorSignedAt ??= stamped;
+            item.CoordinatorSignedBy = email;
+            item.CoordinatorSignedIp = ip;
+            item.UpdatedBy = email;
+            item.UpdatedIp = ip;
             try
             {
                 await tutoring.SaveChangesAsync(cancellationToken);
@@ -284,7 +423,7 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
                 var current = await FindTask(id, null).AsNoTracking().SingleOrDefaultAsync(cancellationToken);
                 if (current is null)
                     return new(DeliverableSaveOutcome.NotFound);
-                if (current.ReviewedAt is null)
+                if (current.ReviewedAt is null && current.CoordinatorSignedAt is null)
                     return new(DeliverableSaveOutcome.Conflict);
                 item = current;
             }
@@ -302,13 +441,25 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
 
     private async Task<DeliverableFormTask> ToTaskAsync(TutoringDeliverable item, CancellationToken cancellationToken)
     {
-        var teacherName = await tutoring.Users.AsNoTracking()
+        var teacherRow = await tutoring.Users.AsNoTracking()
             .Where(user => user.DocenteClave == item.TeacherKey)
-            .Select(user => user.Name)
+            .Select(user => new { user.Name, user.SignatureImage, user.SignatureContentType })
             .SingleOrDefaultAsync(cancellationToken);
         var prefilledData = new Dictionary<string, string>();
-        if (teacherName is not null)
-            prefilledData["docente_nombre"] = teacherName;
+        if (teacherRow?.Name is not null)
+            prefilledData["docente_nombre"] = teacherRow.Name;
+
+        var coordEmail = item.CoordinatorSignedBy ?? item.ReviewedBy;
+        var coordRow = !string.IsNullOrWhiteSpace(coordEmail)
+            ? await tutoring.Users.AsNoTracking()
+                .Where(user => user.Email == coordEmail)
+                .Select(user => new { user.Name, user.SignatureImage, user.SignatureContentType })
+                .FirstOrDefaultAsync(cancellationToken)
+            : await tutoring.Users.AsNoTracking()
+                .Where(user => user.Role == "Admin" && user.IsActive && user.SignatureImage != null)
+                .OrderBy(user => user.CreatedAt)
+                .Select(user => new { user.Name, user.SignatureImage, user.SignatureContentType })
+                .FirstOrDefaultAsync(cancellationToken);
 
         var period = await tutoring.AcademicPeriods.AsNoTracking()
             .Where(period => !period.IsDeleted && period.Id == item.PeriodId)
@@ -320,16 +471,222 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
         var formatKey = DeliveryScheduleService.FormatKey(item.ReportType);
         var deliveryReport = DeliveryScheduleService.ResolveReportContext(item.PeriodId, period, formatKey, item.ReportingMonth);
 
+        var dueDate = await schedule.GetDeadlineAsync(item, cancellationToken);
+        var graceDate = dueDate?.AddDays(ComplianceDelayFormatter.GraceToleranceDays);
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), CampusTimeZone).DateTime);
+        var effectiveDelay = item.Status == "Pending" && graceDate is { } g && today > g
+            ? today.DayNumber - g.DayNumber
+            : item.DelayDays;
+        var refDate = item.Status == "Pending"
+            ? today
+            : (item.UpdatedAt is { } upd ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(upd, CampusTimeZone).DateTime) : today);
+        var rawTotalDelay = dueDate is { } d
+            ? Math.Max(effectiveDelay, Math.Max(0, refDate.DayNumber - d.DayNumber))
+            : effectiveDelay;
+
+        // Cada corte mensual inicia limpio sin arrastrar capturas/incidencias/asistencias de meses anteriores
+        var effectivePayload = item.FormPayload;
+        short? carriedOverFromMonth = null;
+
+        var tutorSigUrl = ToDataUrl(teacherRow?.SignatureImage, teacherRow?.SignatureContentType);
+        var coordSigUrl = item.CoordinatorSignedAt is not null
+            ? ToDataUrl(coordRow?.SignatureImage, coordRow?.SignatureContentType)
+            : null;
+
         return new DeliverableFormTask(item.Id, item.TeacherKey, item.PeriodId, item.ReportingMonth, item.Status,
-            item.DelayDays, item.UpdatedAt, prefilledData, item.FormPayload, item.ReviewedAt, formatKey)
+            effectiveDelay, item.UpdatedAt, prefilledData, effectivePayload, item.ReviewedAt, formatKey)
         {
             DeliveryReport = deliveryReport,
+            DueDate = dueDate,
+            GraceDeadlineDate = graceDate,
+            ToleranceDays = ComplianceDelayFormatter.GraceToleranceDays,
+            TotalDelayDays = rawTotalDelay,
+            DelayLabel = ComplianceDelayFormatter.Format(effectiveDelay),
+            CarriedOverFromMonth = carriedOverFromMonth,
+            VerifiedAt = item.VerifiedAt,
+            VerifiedBy = item.VerifiedBy,
+            VerificationNotes = item.VerificationNotes,
+            CoordinatorSignedAt = item.CoordinatorSignedAt,
+            CoordinatorSignedBy = item.CoordinatorSignedBy,
+            HasTutorDigitalSignature = tutorSigUrl is not null,
+            HasCoordinatorDigitalSignature = coordSigUrl is not null,
+            TutorDigitalSignatureDataUrl = tutorSigUrl,
+            CoordinatorDigitalSignatureDataUrl = coordSigUrl,
+            CoordinatorSignerName = coordRow?.Name,
             GroupStudents = roster,
             GroupSubjects = subjects,
+            SuggestedIndividualSessions = item.ReportType == FollowUpWorkbook.MonthlyReportType
+                ? await LoadSuggestedIndividualSessionsAsync(item.TeacherKey, item.PeriodId, item.ReportingMonth, roster, cancellationToken)
+                : [],
             PhotoEvidence = item.ReportType == FollowUpWorkbook.FinalReportType
                 ? await photoEvidence.ListAsync(item.Id, cancellationToken)
                 : []
         };
+    }
+
+    private async Task<IReadOnlyList<SuggestedIndividualSession>> LoadSuggestedIndividualSessionsAsync(
+        string teacherKey, int periodId, short reportingMonth,
+        IReadOnlyList<GroupStudentItem> roster, CancellationToken cancellationToken)
+    {
+        var results = new List<SuggestedIndividualSession>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var byName = roster.ToDictionary(s => s.FullName.Trim(), s => s.ControlNumber, SpanishNameComparer);
+        var byCtrl = roster.ToDictionary(s => s.ControlNumber.Trim(), s => s.FullName, StringComparer.OrdinalIgnoreCase);
+
+        void TryAdd(string matricula, string studentName, string date, string reason, string area, bool referred, string source)
+        {
+            var ctrl = matricula.Trim();
+            var name = studentName.Trim();
+            if (string.IsNullOrWhiteSpace(ctrl) && !string.IsNullOrWhiteSpace(name) && byName.TryGetValue(name, out var foundCtrl))
+                ctrl = foundCtrl;
+            if (string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(ctrl) && byCtrl.TryGetValue(ctrl, out var foundName))
+                name = foundName;
+            if (string.IsNullOrWhiteSpace(ctrl) && string.IsNullOrWhiteSpace(name))
+                return;
+            var key = $"{ctrl}|{name}|{source}";
+            if (!seen.Add(key))
+                return;
+            results.Add(new SuggestedIndividualSession(ctrl, name, date, reason.Trim(), area.Trim(), referred, source));
+        }
+
+        var siblingDeliverables = await tutoring.Deliverables.AsNoTracking()
+            .Where(d => !d.IsDeleted && d.TeacherKey == teacherKey && d.PeriodId == periodId
+                && d.ReportingMonth == reportingMonth
+                && (d.ReportType == "Anexo19AMensual" || d.ReportType == "Anexo14"))
+            .Select(d => new { d.ReportType, d.FormPayload, d.UpdatedAt })
+            .ToListAsync(cancellationToken);
+
+        foreach (var d in siblingDeliverables)
+        {
+            if (d.FormPayload.ValueKind != JsonValueKind.Object)
+                continue;
+            var fallbackDate = (d.UpdatedAt?.Date ?? DateTime.UtcNow.Date).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var reportDate = d.FormPayload.TryGetProperty("reportDate", out var rd) && rd.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(rd.GetString())
+                ? rd.GetString()!
+                : fallbackDate;
+
+            if (d.ReportType == "Anexo19AMensual"
+                && d.FormPayload.TryGetProperty("students", out var stu19) && stu19.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var row in stu19.EnumerateArray())
+                {
+                    if (row.ValueKind != JsonValueKind.Object) continue;
+                    var sName = row.TryGetProperty("studentName", out var sn) && sn.ValueKind == JsonValueKind.String ? sn.GetString() ?? "" : "";
+                    var indCount = FollowUpWorkbook.TryCount(row, "individualTutoringCount", out var ic) ? ic : 0;
+                    var refCount = FollowUpWorkbook.TryCount(row, "referredCount", out var rc) ? rc : 0;
+                    var refArea = row.TryGetProperty("referredArea", out var ra) && ra.ValueKind == JsonValueKind.String ? ra.GetString() ?? "" : "";
+                    if (indCount > 0 || refCount > 0)
+                    {
+                        var reason = refCount > 0
+                            ? $"Atención individual ({indCount}) y canalización ({refCount}) registrada en Anexo 19-A."
+                            : $"Sesión individual ({indCount}) registrada en Anexo 19-A.";
+                        TryAdd("", sName, reportDate, reason, refArea, refCount > 0, "Anexo 19-A");
+                    }
+                }
+            }
+            else if (d.ReportType == "Anexo14"
+                && d.FormPayload.TryGetProperty("students", out var stu14) && stu14.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var row in stu14.EnumerateArray())
+                {
+                    if (row.ValueKind != JsonValueKind.Object) continue;
+                    var ctrl = row.TryGetProperty("controlNumber", out var cn) && cn.ValueKind == JsonValueKind.String ? cn.GetString() ?? "" : "";
+                    var sName = row.TryGetProperty("studentName", out var sn) && sn.ValueKind == JsonValueKind.String ? sn.GetString() ?? "" : "";
+                    var obs = row.TryGetProperty("observations", out var ob) && ob.ValueKind == JsonValueKind.String ? ob.GetString() ?? "" : "";
+                    var hasPsychOrEcon = false;
+                    var hasAnyInc = false;
+                    if (row.TryGetProperty("incidencesBySubject", out var incObj) && incObj.ValueKind == JsonValueKind.Object)
+                    {
+                        foreach (var prop in incObj.EnumerateObject())
+                        {
+                            if (prop.Value.ValueKind != JsonValueKind.Array) continue;
+                            foreach (var codeEl in prop.Value.EnumerateArray())
+                            {
+                                if (codeEl.ValueKind == JsonValueKind.Number && codeEl.TryGetInt32(out var code))
+                                {
+                                    hasAnyInc = true;
+                                    if (code is 5 or 6) hasPsychOrEcon = true;
+                                }
+                            }
+                        }
+                    }
+                    if (hasAnyInc || !string.IsNullOrWhiteSpace(obs))
+                    {
+                        var reason = !string.IsNullOrWhiteSpace(obs) ? obs : "Incidencia académica detectada en Anexo 14.";
+                        TryAdd(ctrl, sName, reportDate, reason, hasPsychOrEcon ? "Psicología" : "", hasPsychOrEcon, "Anexo 14");
+                    }
+                }
+            }
+        }
+
+        var referrals = await tutoring.Referrals.AsNoTracking()
+            .Where(r => !r.IsDeleted && r.TutorKey == teacherKey && r.PeriodId == periodId)
+            .OrderByDescending(r => r.CreatedAt)
+            .Select(r => new { r.EnrollmentNumber, r.SupportArea, r.ReferralReason, r.CreatedAt })
+            .ToListAsync(cancellationToken);
+
+        foreach (var r in referrals)
+        {
+            var localDate = TimeZoneInfo.ConvertTime(r.CreatedAt, CampusTimeZone).Date;
+            if (localDate.Month != reportingMonth)
+                continue;
+            TryAdd(r.EnrollmentNumber, "", localDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                r.ReferralReason, r.SupportArea, true, "Canalizaciones");
+        }
+
+        return results;
+    }
+
+    private static string? ToDataUrl(byte[]? bytes, string? contentType) =>
+        bytes is { Length: > 0 } && !string.IsNullOrWhiteSpace(contentType)
+            ? $"data:{contentType};base64,{Convert.ToBase64String(bytes)}"
+            : null;
+
+    private static bool IsPayloadEmpty(JsonElement payload)
+    {
+        if (payload.ValueKind != JsonValueKind.Object) return true;
+        var props = payload.EnumerateObject().ToArray();
+        if (props.Length == 0) return true;
+        if (props.Length == 1 && props[0].Name == "tabs" && props[0].Value.ValueKind == JsonValueKind.Object)
+            return !props[0].Value.EnumerateObject().Any();
+        return false;
+    }
+
+    private static JsonElement StripSignaturesForCarryOver(JsonElement source)
+    {
+        if (source.ValueKind != JsonValueKind.Object) return source;
+        var dict = new Dictionary<string, JsonElement>();
+        foreach (var prop in source.EnumerateObject())
+        {
+            if (prop.Name is "tutorSignatureConfirmed" or "tutorSignedAt")
+                continue;
+            if (prop.Name == "tabs" && prop.Value.ValueKind == JsonValueKind.Object)
+            {
+                var tabsDict = new Dictionary<string, JsonElement>();
+                foreach (var tab in prop.Value.EnumerateObject())
+                {
+                    if (tab.Value.ValueKind != JsonValueKind.Object)
+                    {
+                        tabsDict[tab.Name] = tab.Value;
+                        continue;
+                    }
+                    var inner = new Dictionary<string, JsonElement>();
+                    foreach (var field in tab.Value.EnumerateObject())
+                    {
+                        if (field.Name == "signature") continue;
+                        inner[field.Name] = field.Value;
+                    }
+                    tabsDict[tab.Name] = JsonSerializer.SerializeToElement(inner);
+                }
+                dict["tabs"] = JsonSerializer.SerializeToElement(tabsDict);
+            }
+            else
+            {
+                dict[prop.Name] = prop.Value;
+            }
+        }
+        return JsonSerializer.SerializeToElement(dict);
     }
 
     private static JsonElement? ValidateSingleForm(string reportType, SaveDeliverableRequest request)
@@ -421,7 +778,7 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
                 && value.ValueKind == JsonValueKind.True));
     }
 
-    private IQueryable<TutoringDeliverable> FilterDeliverables(ComplianceSummaryQuery query)
+    private IQueryable<TutoringDeliverable> FilterDeliverables(ComplianceSummaryQuery query, bool includeStatusFilter = true)
     {
         var deliverables = tutoring.Deliverables.AsNoTracking().Where(item =>
             !item.IsDeleted && item.PeriodId == query.PeriodoId);
@@ -432,7 +789,7 @@ public sealed class ComplianceService(TecNMDbContext tutoring, DeliveryScheduleS
         if (ToReportType(query.FormatKey) is { } reportType)
             deliverables = deliverables.Where(item => item.ReportType == reportType);
 
-        if (query.Status is { } status)
+        if (includeStatusFilter && query.Status is { } status)
             deliverables = deliverables.Where(item => item.Status == status);
 
         return deliverables;

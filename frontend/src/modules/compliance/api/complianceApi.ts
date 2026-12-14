@@ -18,8 +18,10 @@ import type {
 export type AssignableFormatKey = FormatKey
 
 type DeliverableListItem = Pick<DeliverableTask,
-  'id' | 'docenteClave' | 'periodoId' | 'formatKey' | 'reportingMonth' | 'status' | 'delayDays' | 'reviewedAt'
-  | 'scheduledTabs' | 'deliveryReport'> & { updatedAt: string | null }
+  'id' | 'docenteClave' | 'periodoId' | 'formatKey' | 'reportingMonth' | 'status' | 'delayDays' | 'totalDelayDays'
+  | 'delayLabel' | 'hasCapture' | 'dueDate' | 'graceDeadlineDate' | 'toleranceDays' | 'reviewedAt' | 'verifiedAt'
+  | 'verifiedBy' | 'verificationNotes' | 'coordinatorSignedAt' | 'coordinatorSignedBy' | 'scheduledTabs' | 'deliveryReport'
+> & { updatedAt: string | null }
 
 // Los ID generados por PostgreSQL se atienden exclusivamente en la API.
 export const isPersistedTask = (id: string): boolean =>
@@ -171,6 +173,34 @@ export const complianceApi = {
     return data
   },
 
+  async assignReportDeliverables(
+    docenteClave: string,
+    periodoId: number,
+    entregaNumero: number,
+  ): Promise<{ assignedCount: number; existingCount: number; tasks: DeliverableTask[] }> {
+    const { data } = await http.post<{ assignedCount: number; existingCount: number; tasks: DeliverableTask[] }>(
+      '/compliance/assignments/report',
+      { docenteClave, periodoId, entregaNumero },
+    )
+    return data
+  },
+
+  async unassignDeliverable(deliverableId: string): Promise<void> {
+    await http.delete(`/compliance/assignments/${deliverableId}`)
+  },
+
+  async verifyDeliverable(deliverableId: string, notes?: string): Promise<DeliverableTask> {
+    const { data } = await http.post<DeliverableTask>(`/compliance/tasks/${deliverableId}/verify`, {
+      notes: notes?.trim() || null,
+    })
+    return data
+  },
+
+  async authorizeSignDeliverable(deliverableId: string): Promise<DeliverableTask> {
+    const { data } = await http.post<DeliverableTask>(`/compliance/tasks/${deliverableId}/authorize-sign`)
+    return data
+  },
+
   async reviewDeliverable(deliverableId: string): Promise<DeliverableTask> {
     const { data } = await http.put<DeliverableTask>(`/compliance/tasks/${deliverableId}/review`)
     return data
@@ -261,10 +291,14 @@ export const complianceApi = {
     return data
   },
 
-  async exportDeliverableTemplate(deliverableId: string, tabKey?: string): Promise<Blob> {
+  async exportDeliverableTemplate(
+    deliverableId: string,
+    tabKey?: string,
+    format?: 'docx' | 'xlsx',
+  ): Promise<Blob> {
     const normalizedTab = tabKey === 'informe_del_diagnostico' ? undefined : tabKey
     const { data } = await http.get<Blob>(`/compliance/tasks/${deliverableId}/export`, {
-      params: { tabKey: normalizedTab },
+      params: { tabKey: normalizedTab, format },
       responseType: 'blob',
     })
     return data
@@ -274,10 +308,11 @@ export const complianceApi = {
     task: Pick<DeliverableTask, 'id' | 'formatKey' | 'hasTabs' | 'docenteClave' | 'periodoId' | 'reportingMonth' | 'deliveryReport' | 'prefilledData'>,
     tabKey?: string,
     fallbackPeriodLabel?: string,
+    format?: 'docx' | 'xlsx',
   ): Promise<string> {
     const normalizedTab = tabKey === 'informe_del_diagnostico' ? undefined : tabKey
     const response = await http.get<Blob>(`/compliance/tasks/${task.id}/export`, {
-      params: { tabKey: normalizedTab },
+      params: { tabKey: normalizedTab, format },
       responseType: 'blob',
     })
     const disposition = String(response.headers['content-disposition'] ?? '')
@@ -286,7 +321,10 @@ export const complianceApi = {
     const headerName = utf8Match?.[1]
       ? decodeURIComponent(utf8Match[1])
       : plainMatch?.[1]?.trim()
-    const fileName = headerName || buildDeliverableDownloadName(task, normalizedTab, fallbackPeriodLabel)
+    let fileName = headerName || buildDeliverableDownloadName(task, normalizedTab, fallbackPeriodLabel)
+    if (format && !fileName.toLowerCase().endsWith(`.${format}`)) {
+      fileName = fileName.replace(/\.(docx|xlsx)$/i, `.${format}`)
+    }
 
     const url = URL.createObjectURL(response.data)
     const link = document.createElement('a')

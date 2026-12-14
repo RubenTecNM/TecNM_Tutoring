@@ -756,14 +756,14 @@ useUnsavedChangesGuard(isTabDirty)
             <UiBadge v-if="isTabDirty" tone="warning">Cambios sin guardar en esta pestaña</UiBadge>
           </div>
           <div class="header-grid">
-            <UiField v-model="header.instituteName" label="Instituto Tecnológico" :disabled="isReadOnly" @update:model-value="markDirty" />
+            <UiField v-model="header.instituteName" label="Instituto Tecnológico" :disabled="true" />
             <UiField v-model="header.tutorName" label="Nombre del Tutor" :disabled="true" />
             <UiField v-model="header.periodLabel" label="Periodo" :disabled="true" />
             <UiField v-model="header.reportDate" label="Fecha" type="date" :disabled="isReadOnly" @update:model-value="markDirty" />
-            <UiField v-model="header.educationalProgram" label="Programa educativo / Carrera" :disabled="isReadOnly" @update:model-value="markDirty" />
-            <UiField v-model="header.semester" label="Semestre" :disabled="isReadOnly" @update:model-value="markDirty" />
-            <UiField v-model="header.groupName" label="Grupo" :disabled="isReadOnly" @update:model-value="markDirty" />
-            <UiField v-model="header.shift" label="Turno" :disabled="isReadOnly" @update:model-value="markDirty" />
+            <UiField v-model="header.educationalProgram" label="Programa educativo / Carrera" :disabled="isReadOnly || Boolean(task?.prefilledData?.carrera)" @update:model-value="markDirty" />
+            <UiField v-model="header.semester" label="Semestre" :disabled="isReadOnly || Boolean(task?.prefilledData?.semestre)" @update:model-value="markDirty" />
+            <UiField v-model="header.groupName" label="Grupo" :disabled="isReadOnly || Boolean(task?.prefilledData?.grupo)" @update:model-value="markDirty" />
+            <UiField v-model="header.shift" label="Turno" :disabled="isReadOnly || Boolean(task?.prefilledData?.turno)" @update:model-value="markDirty" />
             <UiField v-model="header.scheduleHour" label="Hora" :disabled="isReadOnly" @update:model-value="markDirty" />
           </div>
         </UiCard>
