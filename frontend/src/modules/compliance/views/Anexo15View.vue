@@ -63,9 +63,7 @@ const subjects = ref<Anexo15SubjectRow[]>(buildDefaultSubjects())
 const isAdmin = computed(() => currentUser.value?.role === 'Admin')
 const isSubmitted = computed(() => Boolean(task.value && isPersistedTask(task.value.id)
   && task.value.status !== 'Pending'))
-const isReadOnly = computed(() =>
-  isAdmin.value || isSubmitted.value || Boolean(task.value?.blockingReport),
-)
+const isReadOnly = computed(() => isAdmin.value || isSubmitted.value)
 const canReview = computed(() => isAdmin.value && isSubmitted.value && !task.value?.reviewedAt)
 
 function markDirty(): void {
@@ -155,11 +153,31 @@ function onStudentNameInput(val: string): void {
   markDirty()
 }
 
+function addSubjectRow(): void {
+  if (isReadOnly.value || subjects.value.length >= 20) return
+  subjects.value.push({
+    rowNumber: subjects.value.length + 1,
+    subjectName: '',
+    topics: ['', '', '', '', '', '', '', ''],
+    observations: '',
+  })
+  markDirty()
+}
+
+function removeSubjectRow(idx: number): void {
+  if (isReadOnly.value || subjects.value.length <= 1) return
+  subjects.value.splice(idx, 1)
+  subjects.value.forEach((row, i) => {
+    row.rowNumber = i + 1
+  })
+  markDirty()
+}
+
 function hydrateForm(loadedTask: DeliverableTask): void {
   const pre = loadedTask.prefilledData ?? {}
   const saved = (loadedTask.formPayload ?? {}) as Partial<Anexo15Payload>
 
-  semester.value = saved.semester ?? String(pre.semestre ?? '')
+  semester.value = String(pre.semestre || saved.semester || '')
   studentName.value = saved.studentName || String(pre.alumno_nombre ?? '')
   const available = (loadedTask.groupStudents ?? []).map((s) => ({ value: s.fullName, controlNumber: s.controlNumber }))
   const matchedPreset = available.find((p) => p.value === studentName.value)
@@ -300,8 +318,14 @@ function openPreview(): void {
 async function handleExport(): Promise<void> {
   if (!task.value || isExporting.value) return
 
-  if (isDirty.value && !window.confirm('Hay cambios sin guardar. ¿Deseas exportar la última versión guardada?')) {
-    return
+  if (!isReadOnly.value && isDirty.value) {
+    const err = validateForm(false)
+    if (err) {
+      errorMessage.value = err
+      return
+    }
+    await handleSave(false)
+    if (isDirty.value) return
   }
 
   isExporting.value = true
@@ -438,7 +462,7 @@ onMounted(() => {
               v-model="semester"
               label="Semestre *"
               placeholder="Ej. 1er Semestre"
-              :disabled="isReadOnly"
+              :disabled="isReadOnly || Boolean(task?.prefilledData?.semestre)"
               @update:model-value="markDirty"
             />
             <UiField
@@ -460,12 +484,21 @@ onMounted(() => {
         </UiCard>
       </div>
 
-      <!-- 2. Tabla de Asignaturas (1 a 7), Temas (I a VIII) y Observaciones -->
+      <!-- 2. Tabla de Asignaturas Dinámicas, Temas (I a VIII) y Observaciones -->
       <div class="anexo-block">
         <UiCard
-          title="2. Registro de Calificaciones por Asignatura y Tema (I a VIII)"
-          description="Calificaciones menores a 70 se resaltan en rojo automáticamente. Más de 1 tema reprobado activa foco de alerta."
+          :title="`2. Registro de Calificaciones por Asignatura (${subjects.length}) y Tema (I a VIII)`"
+          description="Agrega o quita asignaturas dinámicamente (4, 6, 7, 8, 10+). Calificaciones menores a 70 se resaltan en rojo automáticamente."
         >
+          <div v-if="!isReadOnly" class="subjects-actions-bar">
+            <UiButton
+              variant="secondary"
+              :disabled="subjects.length >= 20"
+              @click="addSubjectRow"
+            >
+              + Agregar asignatura
+            </UiButton>
+          </div>
           <div class="grades-wrap">
             <table class="grades-table" aria-label="Registro de desempeño académico por tema">
               <thead>
@@ -476,11 +509,12 @@ onMounted(() => {
                     {{ topic }}
                   </th>
                   <th scope="col" class="col-obs">Observaciones</th>
+                  <th v-if="!isReadOnly" scope="col" class="col-del">Quitar</th>
                 </tr>
               </thead>
               <tbody>
                 <tr
-                  v-for="row in subjects"
+                  v-for="(row, rIdx) in subjects"
                   :key="row.rowNumber"
                   :class="{ 'row-alert': isRowAlert(row) }"
                 >
@@ -529,6 +563,17 @@ onMounted(() => {
                       :aria-label="`Observaciones asignatura ${row.rowNumber}`"
                       @input="markDirty"
                     />
+                  </td>
+                  <td v-if="!isReadOnly" class="col-del">
+                    <button
+                      type="button"
+                      class="remove-row-btn"
+                      :disabled="subjects.length <= 1"
+                      :title="`Quitar asignatura ${row.rowNumber}`"
+                      @click="removeSubjectRow(rIdx)"
+                    >
+                      ✕
+                    </button>
                   </td>
                 </tr>
               </tbody>
@@ -841,5 +886,31 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   gap: 0.5rem;
+}
+
+.subjects-actions-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 0.625rem;
+}
+
+.col-del {
+  width: 3.25rem;
+  text-align: center;
+}
+
+.remove-row-btn {
+  border: 1px solid var(--border-subtle, #cbd5e1);
+  background: transparent;
+  color: #dc2626;
+  border-radius: 0.375rem;
+  width: 1.75rem;
+  height: 1.75rem;
+  cursor: pointer;
+}
+
+.remove-row-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 </style>

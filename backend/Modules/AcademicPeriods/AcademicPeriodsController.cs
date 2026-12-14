@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace TecNM.Api.Modules.AcademicPeriods;
 
 [ApiController]
-[Authorize(Roles = "Admin,User")]
+[Authorize(Roles = "Admin,Reviewer,User")]
 [Route("api/academic-periods")]
 public sealed class AcademicPeriodsController(AcademicPeriodService service) : ControllerBase
 {

@@ -4,14 +4,14 @@ using Microsoft.AspNetCore.Mvc;
 namespace TecNM.Api.Modules.Compliance;
 
 [ApiController]
-[Authorize(Roles = "Admin,User")]
+[Authorize(Roles = "Admin,Reviewer,User")]
 [Route("api/compliance/schedule/{periodId:int}")]
 public sealed class DeliveryScheduleController(DeliveryScheduleService service) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<DeliveryScheduleResponse>> Get(int periodId, CancellationToken cancellationToken)
     {
-        var schedule = await service.GetAsync(periodId, User.IsInRole("Admin"), cancellationToken);
+        var schedule = await service.GetAsync(periodId, User.IsInRole("Admin") || User.IsInRole("Reviewer"), cancellationToken);
         return schedule is null
             ? UnprocessableEntity(new { message = "El periodo no tiene un calendario institucional disponible." })
             : Ok(schedule);

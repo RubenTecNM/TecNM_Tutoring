@@ -9,8 +9,16 @@ public sealed class ComplianceDocumentExport(
     PlanWordExport plan, AnnexWordExport annex, ComplianceWorkbookExport spreadsheet)
 {
     public async Task<ComplianceDocument?> ExportAsync(DeliverableFormTask task, CancellationToken cancellationToken,
-        bool preview = false, string? tabKey = null)
+        bool preview = false, string? tabKey = null, string? preferredFormat = null)
     {
+        if (task.FormatKey == "Anexo14" && string.Equals(preferredFormat, "xlsx", StringComparison.OrdinalIgnoreCase))
+        {
+            var xlsx = await spreadsheet.ExportAnexo14DynamicAsync(task, cancellationToken);
+            var xlsxName = BuildFileName(task, null, "xlsx");
+            return xlsx is null ? null : new(xlsx,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xlsxName);
+        }
+
         if (task.FormatKey is "PlanTrabajo" or "Anexo14" or "Anexo15" or "Anexo19AMensual")
         {
             var isPlan = task.FormatKey == "PlanTrabajo";
@@ -29,6 +37,16 @@ public sealed class ComplianceDocumentExport(
 
     internal static string BuildFileName(DeliverableFormTask task, string? tabKey, string extension)
     {
+        if (task.FormatKey == "SeguimientoMensual"
+            && string.Equals(tabKey, "seguimiento_individual", StringComparison.OrdinalIgnoreCase))
+        {
+            var studentTag = ResolveIndividualStudentTag(task);
+            var safeTag = SanitizeReadableFileNameSegment(studentTag);
+            return string.IsNullOrWhiteSpace(safeTag)
+                ? $"Seguimiento individual.{extension}"
+                : $"Seguimiento individual - {safeTag}.{extension}";
+        }
+
         var formatSlug = task.FormatKey switch
         {
             "PlanTrabajo" => "Plan-de-Trabajo",
@@ -76,5 +94,58 @@ public sealed class ComplianceDocumentExport(
             }
         }
         return builder.ToString().Trim('-');
+    }
+
+    private static string ResolveIndividualStudentTag(DeliverableFormTask task)
+    {
+        if (task.FormPayload.ValueKind == System.Text.Json.JsonValueKind.Object
+            && task.FormPayload.TryGetProperty("tabs", out var tabs) && tabs.ValueKind == System.Text.Json.JsonValueKind.Object
+            && tabs.TryGetProperty("seguimiento_individual", out var sheet) && sheet.ValueKind == System.Text.Json.JsonValueKind.Object
+            && sheet.TryGetProperty("rows", out var rows) && rows.ValueKind == System.Text.Json.JsonValueKind.Array)
+        {
+            var names = new List<string>();
+            foreach (var row in rows.EnumerateArray())
+            {
+                if (row.ValueKind != System.Text.Json.JsonValueKind.Object) continue;
+                var name = row.TryGetProperty("studentName", out var sn) && sn.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? sn.GetString()?.Trim() ?? ""
+                    : "";
+                var ctrl = row.TryGetProperty("matricula", out var mn) && mn.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? mn.GetString()?.Trim() ?? ""
+                    : "";
+                var candidate = !string.IsNullOrWhiteSpace(name) ? name : ctrl;
+                if (!string.IsNullOrWhiteSpace(candidate) && !names.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+                    names.Add(candidate);
+            }
+            if (names.Count == 1) return names[0];
+            if (names.Count > 1) return $"{names[0]} y otros";
+        }
+        return task.DocenteClave;
+    }
+
+    private static string SanitizeReadableFileNameSegment(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var invalid = Path.GetInvalidFileNameChars();
+        var sb = new StringBuilder(raw.Length);
+        var prevSpace = false;
+        foreach (var ch in raw.Trim())
+        {
+            if (Array.IndexOf(invalid, ch) >= 0 || ch is '/' or '\\' or ':' or '*' or '?' or '"' or '<' or '>' or '|')
+                continue;
+            if (char.IsWhiteSpace(ch))
+            {
+                if (!prevSpace && sb.Length > 0)
+                {
+                    sb.Append(' ');
+                    prevSpace = true;
+                }
+                continue;
+            }
+            sb.Append(ch);
+            prevSpace = false;
+        }
+        var clean = sb.ToString().Trim();
+        return clean.Length > 80 ? clean[..80].Trim() : clean;
     }
 }

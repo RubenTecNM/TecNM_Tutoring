@@ -13,21 +13,32 @@ internal static class StandaloneAnnex
             _ => false
         });
 
-    private static bool IsValidTrajectory(JsonElement form, bool submit) =>
-        HasNonnegativeInteger(form, "individualSessions") && HasNonnegativeInteger(form, "groupSessions")
-        && HasTextTypes(form, "instituteName", "career", "semester", "monthLabel", "tutorName", "groupName",
+    private static bool IsValidTrajectory(JsonElement form, bool submit)
+    {
+        if (!HasNonnegativeInteger(form, "individualSessions") || !HasNonnegativeInteger(form, "groupSessions"))
+            return false;
+        if (!HasTextTypes(form, "instituteName", "career", "semester", "monthLabel", "tutorName", "groupName",
             "classroom", "partialEvaluation", "observations", "reportDate", "signatureMode", "signatureDataUrl",
-            "coordinatorName")
-        && form.TryGetProperty("subjects", out var subjects) && subjects.ValueKind == JsonValueKind.Array
-        && subjects.EnumerateArray().All(subject => subject.ValueKind == JsonValueKind.String)
-        && HasRows(form, "students", row =>
-            HasTextTypes(row, "controlNumber", "studentName")
+            "coordinatorName"))
+            return false;
+        if (!form.TryGetProperty("subjects", out var subjects) || subjects.ValueKind != JsonValueKind.Array)
+            return false;
+        var subjectCount = subjects.GetArrayLength();
+        if (subjectCount == 0 || subjectCount > 30
+            || !subjects.EnumerateArray().All(subject => subject.ValueKind == JsonValueKind.String))
+            return false;
+
+        var studentsValid = HasRows(form, "students", row =>
+            HasTextTypes(row, "controlNumber", "studentName", "observations")
             && row.TryGetProperty("incidencesBySubject", out var codes) && codes.ValueKind == JsonValueKind.Object
-            && codes.EnumerateObject().All(field => int.TryParse(field.Name, out var index) && index is >= 0 and <= 5
+            && codes.EnumerateObject().All(field => int.TryParse(field.Name, out var index) && index >= 0 && index < subjectCount
                 && field.Value.ValueKind == JsonValueKind.Array && field.Value.EnumerateArray().All(code =>
                     code.ValueKind == JsonValueKind.Number && code.TryGetInt32(out var number) && number is >= 1 and <= 7))
-            && (!submit || HasText(row, "controlNumber", "studentName")))
-        && (!submit || (HasText(form, "instituteName", "career", "semester", "groupName", "observations") && IsSigned(form)));
+            && (!submit || HasText(row, "controlNumber", "studentName")));
+
+        return studentsValid
+            && (!submit || (HasText(form, "instituteName", "career", "semester", "groupName", "observations") && IsSigned(form)));
+    }
 
     private static bool IsValidPerformance(JsonElement form, bool submit) =>
         HasTextTypes(form, "semester", "studentName", "studentControlNumber") && HasRows(form, "subjects", row =>

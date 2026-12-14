@@ -114,6 +114,13 @@ public sealed class TutorRosterService(
             .Select(u => new PendingUserRosterItemResponse(u.Id, u.Email, u.Name, u.Role, u.CreatedAt))
             .ToArray();
 
+        var reviewers = allActiveUsers
+            .Where(u => u.Role == "Reviewer")
+            .OrderBy(u => u.Name, SpanishNameComparer)
+            .ThenBy(u => u.Email, StringComparer.OrdinalIgnoreCase)
+            .Select(u => new PendingUserRosterItemResponse(u.Id, u.Email, u.Name, u.Role, u.CreatedAt))
+            .ToArray();
+
         var rejectionHistory = await tutoring.PendingUserRejections.AsNoTracking()
             .Where(r => !r.IsDeleted)
             .OrderByDescending(r => r.RejectedAt)
@@ -126,7 +133,7 @@ public sealed class TutorRosterService(
         var resetStatus = await EvaluatePeriodResetStatusAsync(period, assignments.Count, cancellationToken);
 
         return new(RosterOperationStatus.Ok, new CoordinatorTutorRosterResponse(
-            period.Id, period.Label, parity, allowedSemesters, window, orderedTutors, pendingUsers, rejectionHistory, careers, resetStatus));
+            period.Id, period.Label, parity, allowedSemesters, window, orderedTutors, reviewers, pendingUsers, rejectionHistory, careers, resetStatus));
     }
 
     public async Task<RosterOperationResult<RosterImportResponse>> ImportTutorsExcelAsync(
@@ -331,25 +338,51 @@ public sealed class TutorRosterService(
     }
 
     public async Task<RosterOperationResult<TutorRosterItemResponse>> AuthorizePendingUserAsync(
-        Guid userId, int periodId, CancellationToken cancellationToken)
+        Guid userId, int periodId, string? targetRole, string actorEmail, string actorIp, CancellationToken cancellationToken)
     {
         var period = await FindPeriodAsync(periodId, cancellationToken);
         if (period is null)
             return new(RosterOperationStatus.NotFound, Message: "El periodo académico solicitado no existe.");
 
-        var window = EvaluateEditWindow(period.Id, period.Label);
-        if (!window.IsEditable)
-            return new(RosterOperationStatus.Forbidden, Message: window.Message);
+        var resolvedRole = string.IsNullOrWhiteSpace(targetRole) ? "User" : targetRole.Trim();
+        if (resolvedRole is not ("User" or "Reviewer"))
+            return new(RosterOperationStatus.BadRequest, Message: "El rol a asignar debe ser Tutor (User) o Revisor(a) (Reviewer).");
+
+        if (resolvedRole == "User")
+        {
+            var window = EvaluateEditWindow(period.Id, period.Label);
+            if (!window.IsEditable)
+                return new(RosterOperationStatus.Forbidden, Message: window.Message);
+        }
 
         var user = await tutoring.Users.FirstOrDefaultAsync(u => u.Id == userId && u.IsActive, cancellationToken);
         if (user is null)
             return new(RosterOperationStatus.NotFound, Message: "La cuenta solicitada no existe o está inactiva.");
 
-        if (string.Equals(user.Role, AuthService.DefaultRole, StringComparison.Ordinal))
-            user.Role = "User";
+        var previousRole = user.Role;
+        user.Role = resolvedRole;
 
-        if (string.IsNullOrWhiteSpace(user.DocenteClave))
-            user.DocenteClave = await ResolveOrGenerateTeacherKeyAsync(user.Email, user.Name, cancellationToken);
+        if (resolvedRole == "User")
+        {
+            if (string.IsNullOrWhiteSpace(user.DocenteClave))
+                user.DocenteClave = await ResolveOrGenerateTeacherKeyAsync(user.Email, user.Name, cancellationToken);
+        }
+        else
+        {
+            user.DocenteClave = null;
+        }
+
+        tutoring.AuditLogs.Add(new TutoringAuditLog
+        {
+            TableName = "users",
+            RecordId = user.Id.ToString(),
+            Action = "UPDATE",
+            Actor = actorEmail,
+            ChangedAt = clock.GetUtcNow(),
+            OldData = System.Text.Json.JsonSerializer.Serialize(new { role = previousRole }),
+            NewData = System.Text.Json.JsonSerializer.Serialize(new { role = resolvedRole, email = user.Email, ip = actorIp }),
+            ChangedFields = ["role"]
+        });
 
         await tutoring.SaveChangesAsync(cancellationToken);
 
@@ -357,7 +390,7 @@ public sealed class TutorRosterService(
             user.Id,
             null,
             periodId,
-            user.DocenteClave,
+            user.DocenteClave ?? "",
             user.Email,
             user.Name,
             user.Role,
@@ -369,6 +402,105 @@ public sealed class TutorRosterService(
             0,
             HasGroupAssigned: false,
             user.CreatedAt));
+    }
+
+    public async Task<RosterOperationResult<UserSignatureResponse>> GetUserSignatureAsync(
+        Guid userId, CancellationToken cancellationToken)
+    {
+        var user = await tutoring.Users.AsNoTracking()
+            .Where(u => u.Id == userId && u.IsActive)
+            .Select(u => new { u.Role, u.SignatureImage, u.SignatureContentType, u.SignatureUpdatedAt })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (user is null)
+            return new(RosterOperationStatus.NotFound, Message: "Usuario no encontrado.");
+        if (user.Role is not ("Admin" or "User"))
+            return new(RosterOperationStatus.Forbidden, Message: "El rol de Revisor(a) no requiere carga de firma digital.");
+
+        var hasSig = user.SignatureImage is { Length: > 0 } && !string.IsNullOrWhiteSpace(user.SignatureContentType);
+        var dataUrl = hasSig
+            ? $"data:{user.SignatureContentType};base64,{Convert.ToBase64String(user.SignatureImage!)}"
+            : null;
+        return new(RosterOperationStatus.Ok, new UserSignatureResponse(hasSig, user.SignatureContentType, user.SignatureUpdatedAt, dataUrl));
+    }
+
+    public async Task<RosterOperationResult<UserSignatureResponse>> SaveUserSignatureAsync(
+        Guid userId, Stream stream, string? declaredContentType, string actorEmail, string actorIp, CancellationToken cancellationToken)
+    {
+        var user = await tutoring.Users.FirstOrDefaultAsync(u => u.Id == userId && u.IsActive, cancellationToken);
+        if (user is null)
+            return new(RosterOperationStatus.NotFound, Message: "Usuario no encontrado.");
+        if (user.Role is not ("Admin" or "User"))
+            return new(RosterOperationStatus.Forbidden, Message: "El rol de Revisor(a) no puede registrar firma digital.");
+
+        using var ms = new MemoryStream();
+        await stream.CopyToAsync(ms, cancellationToken);
+        var bytes = ms.ToArray();
+        if (bytes.Length == 0 || bytes.Length > 2 * 1024 * 1024)
+            return new(RosterOperationStatus.BadRequest, Message: "La imagen de firma debe pesar máximo 2 MB.");
+
+        var detected = DetectSignatureMimeType(bytes);
+        if (detected is null)
+            return new(RosterOperationStatus.BadRequest, Message: "Formato no compatible. Sube una imagen PNG, JPG o WEBP válida.");
+
+        var now = clock.GetUtcNow();
+        user.SignatureImage = bytes;
+        user.SignatureContentType = detected;
+        user.SignatureUpdatedAt = now;
+
+        tutoring.AuditLogs.Add(new TutoringAuditLog
+        {
+            TableName = "users",
+            RecordId = user.Id.ToString(),
+            Action = "UPDATE",
+            Actor = actorEmail,
+            ChangedAt = now,
+            NewData = System.Text.Json.JsonSerializer.Serialize(new { @event = "signature_uploaded", contentType = detected, sizeBytes = bytes.Length, ip = actorIp }),
+            ChangedFields = ["signature_image", "signature_content_type", "signature_updated_at"]
+        });
+
+        await tutoring.SaveChangesAsync(cancellationToken);
+
+        var dataUrl = $"data:{detected};base64,{Convert.ToBase64String(bytes)}";
+        return new(RosterOperationStatus.Ok, new UserSignatureResponse(true, detected, now, dataUrl));
+    }
+
+    public async Task<RosterOperationResult<object>> DeleteUserSignatureAsync(
+        Guid userId, string actorEmail, string actorIp, CancellationToken cancellationToken)
+    {
+        var user = await tutoring.Users.FirstOrDefaultAsync(u => u.Id == userId && u.IsActive, cancellationToken);
+        if (user is null)
+            return new(RosterOperationStatus.NotFound, Message: "Usuario no encontrado.");
+        if (user.Role is not ("Admin" or "User"))
+            return new(RosterOperationStatus.Forbidden, Message: "El rol de Revisor(a) no cuenta con firma digital.");
+
+        user.SignatureImage = null;
+        user.SignatureContentType = null;
+        user.SignatureUpdatedAt = null;
+
+        tutoring.AuditLogs.Add(new TutoringAuditLog
+        {
+            TableName = "users",
+            RecordId = user.Id.ToString(),
+            Action = "UPDATE",
+            Actor = actorEmail,
+            ChangedAt = clock.GetUtcNow(),
+            NewData = System.Text.Json.JsonSerializer.Serialize(new { @event = "signature_deleted", ip = actorIp }),
+            ChangedFields = ["signature_image", "signature_content_type", "signature_updated_at"]
+        });
+
+        await tutoring.SaveChangesAsync(cancellationToken);
+        return new(RosterOperationStatus.Ok);
+    }
+
+    private static string? DetectSignatureMimeType(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length >= 8 && bytes[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
+            return "image/png";
+        if (bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+            return "image/jpeg";
+        if (bytes.Length >= 12 && bytes[..4].SequenceEqual("RIFF"u8) && bytes.Slice(8, 4).SequenceEqual("WEBP"u8))
+            return "image/webp";
+        return null;
     }
 
     public async Task<RosterOperationResult<PendingUserRejectionItemResponse>> RejectPendingUserAsync(
@@ -1048,7 +1180,6 @@ public sealed class TutorRosterService(
     {
         var months = AcademicPeriodService.GetReportMonths(periodId, periodLabel);
         var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
-
 
         if (months.Length == 0)
             return new(true, today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),

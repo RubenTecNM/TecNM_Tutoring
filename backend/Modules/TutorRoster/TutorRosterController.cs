@@ -61,8 +61,8 @@ public sealed class TutorRosterController(TutorRosterService service) : Controll
     [Authorize(Roles = "Admin")]
     [HttpPost("pending/{userId:guid}/authorize")]
     public async Task<IActionResult> AuthorizePendingUser(
-        Guid userId, [FromQuery] int periodoId, CancellationToken cancellationToken) =>
-        ToActionResult(await service.AuthorizePendingUserAsync(userId, periodoId, cancellationToken));
+        Guid userId, [FromQuery] int periodoId, [FromQuery] string? role, CancellationToken cancellationToken) =>
+        ToActionResult(await service.AuthorizePendingUserAsync(userId, periodoId, role, ActorEmail, ActorIp, cancellationToken));
 
     [Authorize(Roles = "Admin")]
     [HttpPost("pending/{userId:guid}/reject")]
@@ -91,6 +91,45 @@ public sealed class TutorRosterController(TutorRosterService service) : Controll
         return file is null
             ? NotFound(new { message = "La plantilla de asignación de tutores no está disponible." })
             : File(file.Value.Content, XlsxContentType, file.Value.FileName);
+    }
+
+    // ── Firma digital (Tutor y Coordinadora; Revisor no carga firma) ─────────
+
+    [Authorize(Roles = "Admin,User")]
+    [HttpGet("signature")]
+    public async Task<IActionResult> GetOwnSignature(CancellationToken cancellationToken)
+    {
+        var userIdClaim = User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
+        if (!Guid.TryParse(userIdClaim, out var userId))
+            return Forbid();
+        return ToActionResult(await service.GetUserSignatureAsync(userId, cancellationToken));
+    }
+
+    [Authorize(Roles = "Admin,User")]
+    [HttpPut("signature")]
+    [RequestSizeLimit(3 * 1024 * 1024)]
+    public async Task<IActionResult> UploadOwnSignature(IFormFile? file, CancellationToken cancellationToken)
+    {
+        var userIdClaim = User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
+        if (!Guid.TryParse(userIdClaim, out var userId))
+            return Forbid();
+        if (file is null || file.Length == 0)
+            return BadRequest(new { message = "Selecciona una imagen de firma válida (PNG, JPG o WEBP)." });
+
+        await using var stream = file.OpenReadStream();
+        return ToActionResult(await service.SaveUserSignatureAsync(
+            userId, stream, file.ContentType, ActorEmail, ActorIp, cancellationToken));
+    }
+
+    [Authorize(Roles = "Admin,User")]
+    [HttpDelete("signature")]
+    public async Task<IActionResult> DeleteOwnSignature(CancellationToken cancellationToken)
+    {
+        var userIdClaim = User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
+        if (!Guid.TryParse(userIdClaim, out var userId))
+            return Forbid();
+        var result = await service.DeleteUserSignatureAsync(userId, ActorEmail, ActorIp, cancellationToken);
+        return result.Status == RosterOperationStatus.Ok ? NoContent() : ToActionResult(result);
     }
 
     // ── Tutor (User) ─────────────────────────────────────────────────────────

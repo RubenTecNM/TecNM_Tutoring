@@ -67,7 +67,7 @@ internal static class WordTemplateDocument
         Property(form, key) is { ValueKind: JsonValueKind.Number } value ? value.GetRawText() : "";
 
     internal static void WriteSignature(ZipArchive archive, XDocument document,
-        XElement confirmation, XElement imageParagraph, JsonElement form)
+        XElement confirmation, XElement imageParagraph, JsonElement form, string? fallbackDataUrl = null)
     {
         if (Property(form, "tutorSignatureConfirmed").ValueKind != JsonValueKind.True)
             return;
@@ -75,18 +75,40 @@ internal static class WordTemplateDocument
         SetText(confirmation, "Firma del tutor confirmada.");
         var dataUrl = Text(form, "signatureDataUrl");
         if (string.IsNullOrWhiteSpace(dataUrl))
+            dataUrl = fallbackDataUrl ?? "";
+        if (string.IsNullOrWhiteSpace(dataUrl))
             return;
 
         var image = ReadSignature(dataUrl);
         if (image is null)
             SetText(imageParagraph, "La imagen de firma está disponible en la captura de la aplicación.");
         else
-            AddSignature(archive, document, imageParagraph, image);
+            AddSignature(archive, document, imageParagraph, image, "rIdTutoringSignature", "firma-tutor", "Firma del tutor");
     }
 
-    private sealed record SignatureImage(byte[] Bytes, string Extension, int Width, int Height);
+    internal static void WriteCoordinatorSignature(ZipArchive archive, XDocument document,
+        XElement anchor, string? coordinatorName, string? dataUrl)
+    {
+        if (string.IsNullOrWhiteSpace(dataUrl))
+            return;
 
-    private static SignatureImage? ReadSignature(string dataUrl)
+        var image = ReadSignature(dataUrl);
+        if (image is null)
+            return;
+
+        var confirmation = new XElement(Word + "p");
+        var imageParagraph = new XElement(Word + "p");
+        anchor.AddAfterSelf(confirmation, imageParagraph);
+        var label = string.IsNullOrWhiteSpace(coordinatorName)
+            ? "Autorizado y firmado por Coordinación de Tutorías."
+            : $"Autorizado y firmado por Coordinación: {coordinatorName}";
+        SetText(confirmation, label);
+        AddSignature(archive, document, imageParagraph, image, "rIdCoordinatorSignature", "firma-coordinador", "Firma del Coordinador");
+    }
+
+    internal sealed record SignatureImage(byte[] Bytes, string Extension, int Width, int Height);
+
+    internal static SignatureImage? ReadSignature(string dataUrl)
     {
         var comma = dataUrl.IndexOf(',');
         if (comma < 0 || dataUrl.Length > 3 * 1024 * 1024)
@@ -146,12 +168,12 @@ internal static class WordTemplateDocument
         return null;
     }
 
-    private static void AddSignature(ZipArchive archive, XDocument document, XElement paragraph, SignatureImage image)
+    private static void AddSignature(ZipArchive archive, XDocument document, XElement paragraph,
+        SignatureImage image, string relationshipId, string mediaStem, string altName)
     {
-        const string relationshipId = "rIdTutoringSignature";
         const string relationshipsPath = "word/_rels/document.xml.rels";
         const string contentTypesPath = "[Content_Types].xml";
-        var media = $"media/firma-tutor.{image.Extension}";
+        var media = $"media/{mediaStem}.{image.Extension}";
         using (var stream = archive.CreateEntry("word/" + media).Open())
             stream.Write(image.Bytes);
 
@@ -177,7 +199,7 @@ internal static class WordTemplateDocument
 
         var picture = new XElement(Picture + "pic",
             new XElement(Picture + "nvPicPr",
-                new XElement(Picture + "cNvPr", new XAttribute("id", 0), new XAttribute("name", "Firma del tutor")),
+                new XElement(Picture + "cNvPr", new XAttribute("id", 0), new XAttribute("name", altName)),
                 new XElement(Picture + "cNvPicPr")),
             new XElement(Picture + "blipFill",
                 new XElement(Drawing + "blip", new XAttribute(OfficeRelations + "embed", relationshipId)),
@@ -189,7 +211,7 @@ internal static class WordTemplateDocument
                 new XElement(Drawing + "prstGeom", new XAttribute("prst", "rect"), new XElement(Drawing + "avLst"))));
         var inline = new XElement(WordDrawing + "inline",
             new XElement(WordDrawing + "extent", new XAttribute("cx", width), new XAttribute("cy", height)),
-            new XElement(WordDrawing + "docPr", new XAttribute("id", id), new XAttribute("name", "Firma del tutor")),
+            new XElement(WordDrawing + "docPr", new XAttribute("id", id), new XAttribute("name", altName)),
             new XElement(Drawing + "graphic",
                 new XElement(Drawing + "graphicData", new XAttribute("uri", Picture.NamespaceName), picture)));
         paragraph.Add(new XElement(Word + "r", new XElement(Word + "drawing", inline)));

@@ -14,7 +14,7 @@ internal static class OfficeTemplatePackage
         if (!File.Exists(path))
             return null;
 
-        await using var input = File.OpenRead(path);
+        await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         var output = new MemoryStream();
         try
         {

@@ -362,8 +362,7 @@ onMounted(() => {
             <UiField
               v-model="tutorName"
               label="Tutor *"
-              :disabled="isReadOnly"
-              @update:model-value="markDirty"
+              :disabled="true"
             />
             <UiField
               v-model="reportDate"
@@ -376,7 +375,7 @@ onMounted(() => {
               v-model="groupName"
               label="Grupo *"
               placeholder="Ej. 1°A / 4°B"
-              :disabled="isReadOnly"
+              :disabled="isReadOnly || Boolean(task?.prefilledData?.grupo)"
               @update:model-value="markDirty"
             />
             <UiField
@@ -384,14 +383,14 @@ onMounted(() => {
               label="Turno *"
               as="select"
               :options="SHIFT_OPTIONS"
-              :disabled="isReadOnly"
+              :disabled="isReadOnly || Boolean(task?.prefilledData?.turno)"
               @update:model-value="markDirty"
             />
             <UiField
               v-model="periodLabel"
               label="Período *"
               placeholder="Ej. Enero - Junio 2026"
-              :disabled="isReadOnly"
+              :disabled="isReadOnly || Boolean(task?.prefilledData?.periodo)"
               @update:model-value="markDirty"
             />
           </div>

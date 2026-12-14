@@ -74,9 +74,24 @@ export interface DeliverableTask {
   status: DeliverableStatus
   blockingReport?: DeliveryBlockingReport | null
   delayDays: number
+  totalDelayDays?: number
+  delayLabel?: string | null
+  hasCapture?: boolean
+  dueDate?: string | null
+  graceDeadlineDate?: string | null
+  toleranceDays?: number
+  carriedOverFromMonth?: number | null
+  verifiedAt?: string | null
+  verifiedBy?: string | null
+  verificationNotes?: string | null
+  coordinatorSignedAt?: string | null
+  coordinatorSignedBy?: string | null
+  hasTutorDigitalSignature?: boolean
+  hasCoordinatorDigitalSignature?: boolean
   requiresPhotoEvidence: boolean
   photoEvidenceUrls?: string[]
   photoEvidence?: DeliverablePhoto[]
+  suggestedIndividualSessions?: SuggestedIndividualSession[]
   prefilledData: Record<string, unknown>
   formPayload: Record<string, unknown>
   updatedAt?: string
@@ -85,6 +100,16 @@ export interface DeliverableTask {
   fileId?: number
   fileName?: string
   uploadedAt?: string
+}
+
+export interface SuggestedIndividualSession {
+  matricula: string
+  studentName: string
+  sessionDate: string
+  reason: string
+  referredArea: string
+  referred: boolean
+  sourceLabel: string
 }
 
 /** Alias de compatibilidad para código existente */
@@ -175,8 +200,10 @@ export interface Anexo14StudentRow {
   listNumber: number
   controlNumber: string
   studentName: string
-  /** Mapa índice de asignatura (0..5) -> lista de códigos de incidencia marcados (1..7) */
+  /** Mapa índice de asignatura (0..N-1) -> lista de códigos de incidencia marcados (1..7) */
   incidencesBySubject: Record<number, Anexo14IncidenceCode[]>
+  /** Observaciones individuales por estudiante */
+  observations?: string
 }
 
 export interface Anexo14Payload {
@@ -315,9 +342,40 @@ export interface FormatComplianceOverview {
 export interface FormatTutorEntry {
   docenteClave: string
   docenteName: string
-  task: Pick<DeliverableTask, 'id' | 'status' | 'delayDays' | 'reviewedAt' | 'updatedAt'> | null
+  task: Pick<
+    DeliverableTask,
+    | 'id'
+    | 'status'
+    | 'delayDays'
+    | 'delayLabel'
+    | 'reviewedAt'
+    | 'verifiedAt'
+    | 'verifiedBy'
+    | 'coordinatorSignedAt'
+    | 'coordinatorSignedBy'
+    | 'updatedAt'
+  > | null
   hasUpdates: boolean
   updatedTabKeys?: string[]
+}
+
+export function formatDelayDuration(delayDays?: number | null, serverLabel?: string | null): string {
+  if (serverLabel) return serverLabel
+  const days = delayDays ?? 0
+  if (days <= 0) return 'Sin retraso'
+  if (days < 7) return days === 1 ? '1 día' : `${days} días`
+  if (days < 30) {
+    const weeks = Math.floor(days / 7)
+    const rem = days % 7
+    const w = weeks === 1 ? '1 semana' : `${weeks} semanas`
+    return rem === 0 ? w : `${w} y ${rem === 1 ? '1 día' : `${rem} días`}`
+  }
+  const months = Math.floor(days / 30)
+  const rem = days % 30
+  const m = months === 1 ? '1 mes' : `${months} meses`
+  if (rem < 7) return rem === 0 ? m : `${m} y ${rem === 1 ? '1 día' : `${rem} días`}`
+  const remWeeks = Math.floor(rem / 7)
+  return `${m} y ${remWeeks === 1 ? '1 semana' : `${remWeeks} semanas`}`
 }
 
 export type FormatTaskAction = 'open' | 'preview' | 'export'

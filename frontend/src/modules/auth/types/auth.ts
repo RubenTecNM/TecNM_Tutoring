@@ -1,4 +1,4 @@
-export type UserRole = 'Admin' | 'User' | 'Pending'
+export type UserRole = 'Admin' | 'User' | 'Reviewer' | 'Pending'
 
 export interface LoginRequest {
   username: string

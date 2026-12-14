@@ -60,6 +60,12 @@ public sealed record PeriodResetResultResponse(
 
 public sealed record TutorRosterCareerOption(int Id, string Name);
 
+public sealed record UserSignatureResponse(
+    bool HasSignature,
+    string? ContentType,
+    DateTimeOffset? UpdatedAt,
+    string? DataUrl);
+
 public sealed record CoordinatorTutorRosterResponse(
     int PeriodId,
     string PeriodLabel,
@@ -67,6 +73,7 @@ public sealed record CoordinatorTutorRosterResponse(
     IReadOnlyList<short> AllowedSemesters,
     RosterEditWindowResponse EditWindow,
     IReadOnlyList<TutorRosterItemResponse> Tutors,
+    IReadOnlyList<PendingUserRosterItemResponse> Reviewers,
     IReadOnlyList<PendingUserRosterItemResponse> PendingUsers,
     IReadOnlyList<PendingUserRejectionItemResponse> RejectionHistory,
     IReadOnlyList<TutorRosterCareerOption> Careers,

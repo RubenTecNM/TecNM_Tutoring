@@ -24,11 +24,13 @@
 
 ---
 
-## 3. Política de Respaldos Automatizados (`docs/database/scripts/`)
+## 3. Política de Respaldos Automatizados (Módulo `Backups` + `docs/database/scripts/`)
 
-| Tipo | Script | Frecuencia recomendada | Retención | Verificación |
+| Tipo | Mecanismo / Script | Frecuencia | Retención | Verificación |
 | :--- | :--- | :--- | :--- | :--- |
-| **Completo lógico (`pg_dump -Fc -Z 6`)** | `backup_full.sh` / `backup_full.ps1` | Diario `02:00` (cron / Task Scheduler) | `7 días` (`RETENTION_DAYS`) | `pg_restore --list` automático sobre cada `.dump`. |
+| **Automático integrado (.NET 10)** | `backend/Modules/Backups/DailyBackupHostedService.cs` + `DatabaseBackupService.cs` (`pg_dump -Fc`) | Diario `23:59` (`America/Monterrey`) | Configurable (rotación automática) | `pg_restore --list` + registro en `tutoring_audit_log`. |
+| **Manual desde UI / API (`Admin`)** | `AdminBackupsPanel.vue` → `GET /api/backups`, `POST /api/backups/run`, `GET /api/backups/{file}/download` | Bajo demanda por Coordinación | Misma política de retención | `pg_restore --list` + control de concurrencia (`409` si hay uno en curso). |
+| **Completo lógico CLI (`pg_dump -Fc -Z 6`)** | `backup_full.sh` / `backup_full.ps1` | Diario / previo a despliegue | `7 días` (`RETENTION_DAYS`) | `pg_restore --list` automático sobre cada `.dump`. |
 | **Físico base / Incremental PG 19 (`pg_basebackup`)** | `backup_incremental.sh` / `backup_incremental.ps1` | Base semanal (domingo) + incremental cada 6 h | `14 días` | `backup_manifest` con checksums `SHA256`. |
 
 > **Nota PostgreSQL 19 (Incrementales nativos):** con `summarize_wal = on` y `wal_level = replica`, `backup_incremental` ejecuta `pg_basebackup --incremental=<manifest_previo>` (respaldo incremental por bloque nativo de PG 19). Sin `summarize_wal = on`, cae automáticamente a respaldo físico base con WAL embebido (`-X stream`).

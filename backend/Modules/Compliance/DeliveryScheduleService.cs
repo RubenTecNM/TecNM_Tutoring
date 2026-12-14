@@ -101,17 +101,43 @@ public sealed class DeliveryScheduleService(TecNMDbContext tutoring)
         if (period is null)
             return tasks;
 
+        var schedule = await ReadScheduleAsync(periodId, cancellationToken);
+        var days = ReadDays(schedule);
+        var today = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(-6));
+
         return tasks.Select(task =>
         {
             var report = FindReport(period, task.FormatKey, task.ReportingMonth);
             if (report == 0)
-                return task;
+                return task with { DelayLabel = ComplianceDelayFormatter.Format(task.DelayDays) };
 
             var month = period.Months[report - 1];
             var optional = Catalog.Where(doc => doc.Report == report && doc.FormatKey == task.FormatKey)
                 .All(doc => doc.Optional);
+            var isWorkbook = task.FormatKey is "SeguimientoMensual" or "SeguimientoFinal";
+            var dueDate = Catalog.Where(doc => doc.Report == report && doc.FormatKey == task.FormatKey && (!isWorkbook || !doc.Optional))
+                .Select(doc => ResolveDueDate(month, days, doc.StorageKey))
+                .DefaultIfEmpty()
+                .Max();
+            DateOnly? resolvedDue = dueDate == default ? null : dueDate;
+            DateOnly? graceDue = resolvedDue?.AddDays(ComplianceDelayFormatter.GraceToleranceDays);
+            var effectiveDelay = task.Status == "Pending" && graceDue is { } g && today > g
+                ? today.DayNumber - g.DayNumber
+                : task.DelayDays;
+            var referenceDate = task.Status == "Pending"
+                ? today
+                : (task.UpdatedAt is { } upd ? DateOnly.FromDateTime(upd.UtcDateTime.AddHours(-6)) : today);
+            var rawTotalDelay = resolvedDue is { } d
+                ? Math.Max(effectiveDelay, Math.Max(0, referenceDate.DayNumber - d.DayNumber))
+                : effectiveDelay;
             return task with
             {
+                DelayDays = effectiveDelay,
+                TotalDelayDays = rawTotalDelay,
+                DelayLabel = ComplianceDelayFormatter.Format(effectiveDelay),
+                DueDate = resolvedDue,
+                GraceDeadlineDate = graceDue,
+                ToleranceDays = ComplianceDelayFormatter.GraceToleranceDays,
                 ScheduledTabs = WorkbookTabs(report, task.FormatKey),
                 DeliveryReport = new(report, month.Month, month.Year, optional)
             };
@@ -154,20 +180,9 @@ public sealed class DeliveryScheduleService(TecNMDbContext tutoring)
         return period is null ? null : await ReadProgressAsync(period, periodId, teacherKey, cancellationToken);
     }
 
-    public async Task<DeliveryBlockingReport?> GetBlockingReportAsync(
-        TutoringDeliverable item, CancellationToken cancellationToken)
-    {
-        var period = await FindPeriodAsync(item.PeriodId, cancellationToken);
-        if (period is null)
-            return null;
-
-        var number = FindReport(period, FormatKey(item.ReportType), item.ReportingMonth);
-        if (number <= 1)
-            return null;
-
-        var reports = await ReadProgressAsync(period, item.PeriodId, item.TeacherKey, cancellationToken);
-        return reports[number - 1].BlockingReport;
-    }
+    public Task<DeliveryBlockingReport?> GetBlockingReportAsync(
+        TutoringDeliverable item, CancellationToken cancellationToken) =>
+        Task.FromResult<DeliveryBlockingReport?>(null);
 
     public async Task<IReadOnlyList<TutorDeliveryGroup>?> GetTutorDeliveryGroupsAsync(
         int periodId, string teacherKey, TutorDeliveryQuery query, CancellationToken cancellationToken)
@@ -179,6 +194,7 @@ public sealed class DeliveryScheduleService(TecNMDbContext tutoring)
 
         var period = await FindPeriodAsync(periodId, cancellationToken);
         var tasks = await ReadAssignmentsAsync(periodId, teacherKey, cancellationToken);
+        tasks = (await AddDeliveryContextAsync(periodId, tasks, cancellationToken)).ToArray();
         var grouped = tasks.ToLookup(task => period is null ? 0 : FindReport(period, task.FormatKey, task.ReportingMonth));
         var progress = period is null ? [] : BuildProgress(grouped);
         var result = new List<TutorDeliveryGroup>();
@@ -217,11 +233,21 @@ public sealed class DeliveryScheduleService(TecNMDbContext tutoring)
             .Select(task => new
             {
                 task.Id, task.TeacherKey, task.PeriodId, task.ReportType, task.ReportingMonth,
-                task.Status, task.DelayDays, task.UpdatedAt, task.ReviewedAt
+                task.Status, task.DelayDays, task.UpdatedAt, task.ReviewedAt,
+                task.VerifiedAt, task.VerifiedBy, task.VerificationNotes,
+                task.CoordinatorSignedAt, task.CoordinatorSignedBy
             }).ToListAsync(cancellationToken);
         return tasks.Select(task => new DeliverableListItem(task.Id, task.TeacherKey, task.PeriodId,
             FormatKey(task.ReportType), task.ReportingMonth, task.Status, task.DelayDays,
-            task.UpdatedAt, task.ReviewedAt)).ToArray();
+            task.UpdatedAt, task.ReviewedAt)
+        {
+            DelayLabel = ComplianceDelayFormatter.Format(task.DelayDays),
+            VerifiedAt = task.VerifiedAt,
+            VerifiedBy = task.VerifiedBy,
+            VerificationNotes = task.VerificationNotes,
+            CoordinatorSignedAt = task.CoordinatorSignedAt,
+            CoordinatorSignedBy = task.CoordinatorSignedBy
+        }).ToArray();
     }
 
     internal async Task<DeliveryCompletion?> GetCompletionAsync(int periodId, string? teacherKey,
@@ -232,6 +258,7 @@ public sealed class DeliveryScheduleService(TecNMDbContext tutoring)
             return null;
 
         var tasks = await ReadAssignmentsAsync(periodId, teacherKey, cancellationToken);
+        tasks = (await AddDeliveryContextAsync(periodId, tasks, cancellationToken)).ToArray();
         var byTutor = tasks.Select(task => (Task: task, Report: FindReport(period, task.FormatKey, task.ReportingMonth)))
             .Where(item => item.Report > 0).ToLookup(item => item.Task.DocenteClave);
         var keys = byTutor.Select(tutor => tutor.Key).ToArray();
@@ -255,13 +282,13 @@ public sealed class DeliveryScheduleService(TecNMDbContext tutoring)
         Period period, int periodId, string teacherKey, CancellationToken cancellationToken)
     {
         var tasks = await ReadAssignmentsAsync(periodId, teacherKey, cancellationToken);
+        tasks = (await AddDeliveryContextAsync(periodId, tasks, cancellationToken)).ToArray();
         return BuildProgress(tasks.ToLookup(task => FindReport(period, task.FormatKey, task.ReportingMonth)));
     }
 
     private static IReadOnlyList<DeliveryReportProgress> BuildProgress(ILookup<int, DeliverableListItem> assignments)
     {
         var reports = new List<DeliveryReportProgress>(4);
-        DeliveryBlockingReport? blocker = null;
         for (var number = 1; number <= 4; number++)
         {
             var required = Catalog.Where(doc => doc.Report == number && !doc.Optional)
@@ -276,9 +303,8 @@ public sealed class DeliveryScheduleService(TecNMDbContext tutoring)
                 pending.Add(new(FormatTitle(format.Key, format.First().Title), related.Any()));
             }
 
-            reports.Add(new(number, required.Length, pending, blocker));
-            if (blocker is null && pending.Count > 0)
-                blocker = new(number, pending);
+            // Sin bloqueo secuencial: el tutor puede avanzar en reportes posteriores aun con pendientes previos.
+            reports.Add(new(number, required.Length, pending, null));
         }
 
         return reports;

@@ -18,13 +18,15 @@ import { me } from '../../auth/api/authApi'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi, isPersistedTask } from '../api/complianceApi'
 import { DeliverableStatusBadge } from '../components'
-import { readWordSignature } from '../wordSignature'
-import type {
-  Anexo14IncidenceCode,
-  Anexo14Payload,
-  Anexo14StudentRow,
-  DeliverableTask,
-  PlanTrabajoSignatureMode,
+import { tutorRosterApi } from '../../tutor-roster/api/tutorRosterApi'
+import type { UserSignatureResponse } from '../../tutor-roster/types/tutorRoster'
+import {
+  formatDelayDuration,
+  type Anexo14IncidenceCode,
+  type Anexo14Payload,
+  type Anexo14StudentRow,
+  type DeliverableTask,
+  type PlanTrabajoSignatureMode,
 } from '../types/compliance'
 import DeliverablePreviewPane from '../components/DeliverablePreviewPane.vue'
 
@@ -45,9 +47,9 @@ const successMessage = ref('')
 const isPreviewOpen = ref(false)
 const previewError = ref('')
 
-// Firma canvas opcional
-const signatureCanvas = ref<HTMLCanvasElement | null>(null)
-const isDrawing = ref(false)
+// Firma digital registrada en "Asignación y listas" (/roster)
+const rosterSignature = ref<UserSignatureResponse | null>(null)
+const isVerifying = ref(false)
 
 const INCIDENCE_CATALOG: { code: Anexo14IncidenceCode; short: string; label: string }[] = [
   { code: 1, short: '1', label: '1. Competencia no alcanzada' },
@@ -60,13 +62,14 @@ const INCIDENCE_CATALOG: { code: Anexo14IncidenceCode; short: string; label: str
 ]
 
 const CAREER_OPTIONS = [
-  { value: 'Ingeniería en Sistemas Computacionales', label: 'Ingeniería en Sistemas Computacionales' },
-  { value: 'Ingeniería Industrial', label: 'Ingeniería Industrial' },
-  { value: 'Ingeniería Mecánica', label: 'Ingeniería Mecánica' },
-  { value: 'Ingeniería Electrónica', label: 'Ingeniería Electrónica' },
-  { value: 'Ingeniería en Gestión Empresarial', label: 'Ingeniería en Gestión Empresarial' },
-  { value: 'Ingeniería en Energías Renovables', label: 'Ingeniería en Energías Renovables' },
   { value: 'Ingeniería Informática', label: 'Ingeniería Informática' },
+  { value: 'Ingeniería Industrial', label: 'Ingeniería Industrial' },
+  { value: 'Ingeniería Electrónica', label: 'Ingeniería Electrónica' },
+  { value: 'Ingeniería en Energías Renovables', label: 'Ingeniería en Energías Renovables' },
+  { value: 'Ingeniería Mecánica', label: 'Ingeniería Mecánica' },
+  { value: 'Ingeniería en Gestión Empresarial', label: 'Ingeniería en Gestión Empresarial' },
+  { value: 'Ingeniería Mecatrónica', label: 'Ingeniería Mecatrónica' },
+  { value: 'Ingeniería en Sistemas Computacionales', label: 'Ingeniería en Sistemas Computacionales' },
 ]
 
 const MONTH_OPTIONS = [
@@ -86,12 +89,6 @@ const EVALUATION_OPTIONS = [
   { value: '2da Evaluación Parcial', label: '2da Evaluación Parcial' },
   { value: '3ra Evaluación Parcial', label: '3ra Evaluación Parcial' },
   { value: 'Evaluación Final / Ordinaria', label: 'Evaluación Final / Ordinaria' },
-]
-
-const SIGNATURE_MODE_OPTIONS: { value: PlanTrabajoSignatureMode; label: string }[] = [
-  { value: 'name_confirmation', label: 'Confirmación con nombre del tutor' },
-  { value: 'canvas', label: 'Firma dibujada en pantalla (canvas)' },
-  { value: 'image', label: 'Cargar imagen de firma (PNG/JPG)' },
 ]
 
 const EMPTY_SUBJECTS = ['', '', '', '', '', '']
@@ -116,12 +113,21 @@ const signatureDataUrl = ref<string | undefined>(undefined)
 const coordinatorName = ref('')
 
 const isAdmin = computed(() => currentUser.value?.role === 'Admin')
+const isReviewer = computed(() => currentUser.value?.role === 'Reviewer')
 const isSubmitted = computed(() => Boolean(task.value && isPersistedTask(task.value.id)
   && task.value.status !== 'Pending'))
 const isReadOnly = computed(() =>
-  isAdmin.value || isSubmitted.value || Boolean(task.value?.blockingReport),
+  isAdmin.value || isReviewer.value || isSubmitted.value,
 )
-const canReview = computed(() => isAdmin.value && isSubmitted.value && !task.value?.reviewedAt)
+const canVerify = computed(() =>
+  isReviewer.value && isSubmitted.value && !task.value?.verifiedAt && !task.value?.coordinatorSignedAt && !task.value?.reviewedAt,
+)
+const canAuthorizeSign = computed(() =>
+  isAdmin.value && isSubmitted.value && !task.value?.coordinatorSignedAt && !task.value?.reviewedAt,
+)
+const hasTutorDigitalSignature = computed(() =>
+  Boolean(rosterSignature.value?.hasSignature || task.value?.hasTutorDigitalSignature),
+)
 
 const totalMarkedIncidences = computed(() =>
   students.value.reduce((acc, row) => {
@@ -160,13 +166,44 @@ function toggleIncidence(
   markDirty()
 }
 
+function buildEmptyIncidences(count: number): Record<number, Anexo14IncidenceCode[]> {
+  const map: Record<number, Anexo14IncidenceCode[]> = {}
+  for (let i = 0; i < count; i++) map[i] = []
+  return map
+}
+
+function addSubjectColumn(): void {
+  if (isReadOnly.value || subjects.value.length >= 20) return
+  const nextIdx = subjects.value.length
+  subjects.value.push('')
+  students.value.forEach(s => {
+    s.incidencesBySubject[nextIdx] = []
+  })
+  markDirty()
+}
+
+function removeSubjectColumn(idx: number): void {
+  if (isReadOnly.value || subjects.value.length <= 1) return
+  subjects.value.splice(idx, 1)
+  students.value.forEach(s => {
+    const nextMap: Record<number, Anexo14IncidenceCode[]> = {}
+    for (let i = 0; i < subjects.value.length; i++) {
+      const sourceIdx = i < idx ? i : i + 1
+      nextMap[i] = [...(s.incidencesBySubject[sourceIdx] ?? [])]
+    }
+    s.incidencesBySubject = nextMap
+  })
+  markDirty()
+}
+
 function addStudentRow(): void {
   if (isReadOnly.value) return
   students.value.push({
     listNumber: students.value.length + 1,
     controlNumber: '',
     studentName: '',
-    incidencesBySubject: { 0: [], 1: [], 2: [], 3: [], 4: [], 5: [] },
+    incidencesBySubject: buildEmptyIncidences(subjects.value.length),
+    observations: '',
   })
   markDirty()
 }
@@ -180,53 +217,73 @@ function removeStudentRow(idx: number): void {
   markDirty()
 }
 
+const careerOptions = computed(() =>
+  !career.value || CAREER_OPTIONS.some((o) => o.value === career.value)
+    ? CAREER_OPTIONS
+    : [...CAREER_OPTIONS, { value: career.value, label: career.value }],
+)
+
+const rosterControlNumbers = computed(() =>
+  new Set((task.value?.groupStudents ?? []).map((s) => s.controlNumber.trim().toUpperCase()).filter(Boolean)),
+)
+
+function isPrefilledStudent(row: Anexo14StudentRow): boolean {
+  const ctrl = row.controlNumber.trim().toUpperCase()
+  return ctrl.length > 0 && rosterControlNumbers.value.has(ctrl)
+}
+
 function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): void {
   const pre = loadedTask.prefilledData ?? {}
   const saved = (loadedTask.formPayload ?? {}) as Partial<Anexo14Payload>
 
-  instituteName.value = saved.instituteName || String(pre.plantel ?? 'Instituto Tecnológico Superior de Monclova')
-  career.value = saved.career || String(pre.carrera ?? '')
-  semester.value = saved.semester || String(pre.semestre ?? '')
+  instituteName.value = String(pre.plantel || saved.instituteName || 'Instituto Tecnológico Superior de Monclova')
+  career.value = String(pre.carrera || saved.career || '')
+  semester.value = String(pre.semestre || saved.semester || '')
   const month = loadedTask.reportingMonth
   const monthName = month
     ? new Intl.DateTimeFormat('es-MX', { month: 'long', timeZone: 'UTC' }).format(Date.UTC(2000, month - 1))
     : ''
-  monthLabel.value = saved.monthLabel ?? (monthName
+  const expectedMonth = monthName
     ? monthName.charAt(0).toUpperCase() + monthName.slice(1)
-    : '')
-  tutorName.value = saved.tutorName || String(pre.docente_nombre ?? '') || user?.name || 'Docente Tutor'
-  groupName.value = saved.groupName || String(pre.grupo ?? '')
+    : ''
+  monthLabel.value = expectedMonth || saved.monthLabel || ''
+  tutorName.value = String(pre.docente_nombre || user?.name || saved.tutorName || 'Docente Tutor')
+  groupName.value = String(pre.grupo || saved.groupName || '')
   classroom.value = saved.classroom || String(pre.aula ?? '')
   partialEvaluation.value = saved.partialEvaluation || '1ra Evaluación Parcial'
 
-  const prefilledSubjects = (loadedTask.groupSubjects ?? []).slice(0, 6).map((s) => s.subjectName)
+  const prefilledSubjects = (loadedTask.groupSubjects ?? []).map((s) => s.subjectName).filter(Boolean)
   subjects.value =
-    Array.isArray(saved.subjects) && saved.subjects.length === 6
+    Array.isArray(saved.subjects) && saved.subjects.length > 0
       ? [...saved.subjects]
-      : Array.from({ length: 6 }, (_, idx) => prefilledSubjects[idx] ?? '')
+      : prefilledSubjects.length > 0
+        ? [...prefilledSubjects]
+        : [...EMPTY_SUBJECTS]
 
+  const subjectCount = subjects.value.length
   const rosterFallback: Anexo14StudentRow[] = (loadedTask.groupStudents ?? []).map((s, idx) => ({
     listNumber: idx + 1,
     controlNumber: s.controlNumber,
     studentName: s.fullName,
-    incidencesBySubject: { 0: [], 1: [], 2: [], 3: [], 4: [], 5: [] },
+    incidencesBySubject: buildEmptyIncidences(subjectCount),
+    observations: '',
   }))
 
   students.value =
     Array.isArray(saved.students) && saved.students.length > 0
-      ? saved.students.map((s, idx) => ({
-          listNumber: idx + 1,
-          controlNumber: s.controlNumber ?? '',
-          studentName: s.studentName ?? '',
-          incidencesBySubject: {
-            0: [...(s.incidencesBySubject?.[0] ?? [])],
-            1: [...(s.incidencesBySubject?.[1] ?? [])],
-            2: [...(s.incidencesBySubject?.[2] ?? [])],
-            3: [...(s.incidencesBySubject?.[3] ?? [])],
-            4: [...(s.incidencesBySubject?.[4] ?? [])],
-            5: [...(s.incidencesBySubject?.[5] ?? [])],
-          },
-        }))
+      ? saved.students.map((s, idx) => {
+          const incMap: Record<number, Anexo14IncidenceCode[]> = {}
+          for (let i = 0; i < subjectCount; i++) {
+            incMap[i] = [...(s.incidencesBySubject?.[i] ?? [])]
+          }
+          return {
+            listNumber: idx + 1,
+            controlNumber: s.controlNumber ?? '',
+            studentName: s.studentName ?? '',
+            incidencesBySubject: incMap,
+            observations: s.observations ?? '',
+          }
+        })
       : rosterFallback
 
   individualSessionsInput.value = String(saved.individualSessions ?? 0)
@@ -256,6 +313,7 @@ function buildPayload(): Anexo14Payload {
       controlNumber: s.controlNumber.trim().toUpperCase(),
       studentName: s.studentName.trim(),
       incidencesBySubject: s.incidencesBySubject,
+      observations: (s.observations ?? '').trim(),
     })),
     individualSessions: Number(individualSessionsInput.value),
     groupSessions: Number(groupSessionsInput.value),
@@ -287,6 +345,9 @@ function validateForm(strictSubmit: boolean): string | null {
   if (!observations.value.trim()) {
     return 'Captura las Observaciones de la sesión y estrategias utilizadas.'
   }
+  if (!hasTutorDigitalSignature.value) {
+    return 'Debes cargar tu firma digital en "Asignación y listas" (/roster) antes de firmar y entregar el Anexo 14.'
+  }
   if (!tutorSignatureConfirmed.value) {
     return 'Confirma la firma del tutor antes de entregar el Anexo 14.'
   }
@@ -300,9 +361,19 @@ async function loadAnexo14(): Promise<void> {
   try {
     currentUser.value = await me()
     const deliverableId = String(route.params.deliverableId ?? '')
-    const loaded = await complianceApi.getDeliverableForm(deliverableId)
+    const [loaded, sig] = await Promise.all([
+      complianceApi.getDeliverableForm(deliverableId),
+      currentUser.value.role === 'User' || currentUser.value.role === 'Admin'
+        ? tutorRosterApi.getOwnSignature().catch(() => null)
+        : Promise.resolve(null),
+    ])
+    rosterSignature.value = sig
     task.value = loaded
     hydrateForm(loaded, currentUser.value)
+    if (sig?.hasSignature && sig.dataUrl && !signatureDataUrl.value && currentUser.value.role === 'User') {
+      signatureMode.value = 'image'
+      signatureDataUrl.value = sig.dataUrl
+    }
   } catch (error) {
     errorMessage.value = normalizeApiError(error).message
   } finally {
@@ -310,14 +381,29 @@ async function loadAnexo14(): Promise<void> {
   }
 }
 
+async function handleVerify(): Promise<void> {
+  if (!canVerify.value || !task.value || isVerifying.value) return
+  isVerifying.value = true
+  errorMessage.value = ''
+  successMessage.value = ''
+  try {
+    task.value = await complianceApi.verifyDeliverable(task.value.id)
+    successMessage.value = 'Anexo 14 verificado con luz verde para autorización y firma de Coordinación.'
+  } catch (error) {
+    errorMessage.value = normalizeApiError(error).message
+  } finally {
+    isVerifying.value = false
+  }
+}
+
 async function handleReview(): Promise<void> {
-  if (!canReview.value || !task.value || isReviewing.value) return
+  if (!canAuthorizeSign.value || !task.value || isReviewing.value) return
   isReviewing.value = true
   errorMessage.value = ''
   successMessage.value = ''
   try {
-    task.value = await complianceApi.reviewDeliverable(task.value.id)
-    successMessage.value = 'Entregable marcado como revisado.'
+    task.value = await complianceApi.authorizeSignDeliverable(task.value.id)
+    successMessage.value = 'Anexo 14 autorizado y firmado por Coordinación.'
   } catch (error) {
     errorMessage.value = normalizeApiError(error).message
   } finally {
@@ -355,67 +441,14 @@ async function handleSave(submit: boolean): Promise<void> {
   }
 }
 
-// Firma en canvas HTML5
-function startDrawing(event: PointerEvent): void {
-  const canvas = signatureCanvas.value
-  if (!canvas || isReadOnly.value) return
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
-  const rect = canvas.getBoundingClientRect()
-  isDrawing.value = true
-  ctx.lineWidth = 2
-  ctx.lineCap = 'round'
-  ctx.strokeStyle = '#1b396a'
-  ctx.beginPath()
-  ctx.moveTo(event.clientX - rect.left, event.clientY - rect.top)
-}
-
-function drawMove(event: PointerEvent): void {
-  if (!isDrawing.value || !signatureCanvas.value) return
-  const ctx = signatureCanvas.value.getContext('2d')
-  if (!ctx) return
-  const rect = signatureCanvas.value.getBoundingClientRect()
-  ctx.lineTo(event.clientX - rect.left, event.clientY - rect.top)
-  ctx.stroke()
-}
-
-function endDrawing(): void {
-  if (!isDrawing.value || !signatureCanvas.value) return
-  isDrawing.value = false
-  signatureDataUrl.value = signatureCanvas.value.toDataURL('image/png')
-  markDirty()
-}
-
-function clearCanvas(): void {
-  const canvas = signatureCanvas.value
-  if (canvas) {
-    canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
-  }
-  signatureDataUrl.value = undefined
-  markDirty()
-}
-
-async function handleSignatureImageUpload(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (!file) return
-
-  input.value = ''
-  try {
-    signatureDataUrl.value = await readWordSignature(file)
-    markDirty()
-  } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : 'No se pudo leer la firma.'
-  }
-}
-// Vista previa y exportación .docx
+// Vista previa y exportación .docx / .xlsx
 function openPreview(): void {
   if (!task.value) return
   previewError.value = ''
   isPreviewOpen.value = true
 }
 
-async function handleExport(): Promise<void> {
+async function handleExport(format: 'docx' | 'xlsx' = 'docx'): Promise<void> {
   if (!task.value || isExporting.value) return
 
   if (isDirty.value && !window.confirm('Hay cambios sin guardar. ¿Deseas exportar la última versión guardada?')) {
@@ -427,15 +460,17 @@ async function handleExport(): Promise<void> {
   previewError.value = ''
 
   try {
-    await complianceApi.downloadDeliverableTemplate(task.value)
-    successMessage.value = 'Anexo 14 exportado desde la plantilla oficial (.docx).'
+    await complianceApi.downloadDeliverableTemplate(task.value, undefined, undefined, format)
+    successMessage.value = format === 'xlsx'
+      ? 'Anexo 14 exportado a Excel (.xlsx) con asignaturas dinámicas y firmas.'
+      : 'Anexo 14 exportado a Word (.docx) con asignaturas dinámicas y firmas.'
   } catch (error) {
     const normalized = normalizeApiError(error)
     const msg =
       normalized.status === 404
         ? 'No se encontró el anexo para exportar.'
         : normalized.status === 503
-          ? 'La plantilla de Word no está disponible.'
+          ? 'La plantilla de exportación no está disponible.'
           : normalized.message
     if (isPreviewOpen.value) {
       previewError.value = msg
@@ -466,8 +501,11 @@ onMounted(() => {
   >
     <template #actions>
       <div class="top-actions">
-        <UiButton v-if="canReview" variant="primary" :loading="isReviewing" @click="handleReview">
-          Marcar como revisado
+        <UiButton v-if="canVerify" variant="primary" :loading="isVerifying" @click="handleVerify">
+          Dar luz verde
+        </UiButton>
+        <UiButton v-if="canAuthorizeSign" variant="primary" :loading="isReviewing" @click="handleReview">
+          Autorizar y firmar
         </UiButton>
         <UiButton variant="secondary" @click="goBack">
           ← Volver a Cumplimiento
@@ -475,8 +513,11 @@ onMounted(() => {
         <UiButton variant="secondary" :disabled="isLoading" @click="openPreview">
           Vista previa
         </UiButton>
-        <UiButton variant="secondary" :loading="isExporting" :disabled="isLoading" @click="handleExport">
+        <UiButton variant="secondary" :loading="isExporting" :disabled="isLoading" @click="handleExport('docx')">
           Exportar .docx
+        </UiButton>
+        <UiButton variant="secondary" :loading="isExporting" :disabled="isLoading" @click="handleExport('xlsx')">
+          Exportar .xlsx
         </UiButton>
         <UiButton
           v-if="!isReadOnly"
@@ -491,7 +532,7 @@ onMounted(() => {
           v-if="!isReadOnly"
           variant="primary"
           :loading="isSaving"
-          :disabled="isLoading"
+          :disabled="isLoading || !hasTutorDigitalSignature"
           @click="handleSave(true)"
         >
           Guardar y entregar
@@ -522,12 +563,17 @@ onMounted(() => {
       <div class="anexo-block">
         <UiCard
           title="1. Encabezado y Datos Generales"
-          description="Programa Institucional de Tutoría — Datos pre-rellenados del grupo y evaluación parcial."
+          description="Programa Institucional de Tutoría — Los campos institucionales y de asignación vienen prellenados y bloqueados; captura aula y evaluación parcial."
         >
           <div class="status-strip">
             <div class="status-meta">
               <DeliverableStatusBadge :status="task.status" />
-              <UiBadge v-if="task.reviewedAt" tone="success">Revisado</UiBadge>
+              <UiBadge v-if="task.coordinatorSignedAt || task.reviewedAt" tone="success">Autorizado y firmado</UiBadge>
+              <UiBadge v-else-if="task.verifiedAt" tone="info">Verificado (luz verde)</UiBadge>
+              <UiBadge v-if="task.delayDays > 0" tone="danger">
+                Con retraso: {{ formatDelayDuration(task.delayDays, task.delayLabel) }}
+              </UiBadge>
+              <UiBadge tone="info">Asignaturas: {{ subjects.length }}</UiBadge>
               <UiBadge tone="info">Estudiantes: {{ students.length }}</UiBadge>
               <UiBadge :tone="totalMarkedIncidences > 0 ? 'warning' : 'success'">
                 Incidencias marcadas: {{ totalMarkedIncidences }}
@@ -537,13 +583,13 @@ onMounted(() => {
           </div>
 
           <div class="header-grid">
-            <UiField v-model="instituteName" label="Instituto Tecnológico *" :disabled="isReadOnly" @update:model-value="markDirty" />
-            <UiField v-model="career" label="Carrera *" as="select" :options="CAREER_OPTIONS" :disabled="isReadOnly" @update:model-value="markDirty" />
-            <UiField v-model="semester" label="Semestre *" placeholder="Ej. 1er Semestre" :disabled="isReadOnly" @update:model-value="markDirty" />
+            <UiField v-model="instituteName" label="Instituto Tecnológico *" :disabled="true" />
+            <UiField v-model="career" label="Carrera *" as="select" :options="careerOptions" :disabled="true" />
+            <UiField v-model="semester" label="Semestre *" placeholder="Ej. 1er Semestre" :disabled="true" />
             <UiField v-model="monthLabel" label="Mes *" as="select" :options="MONTH_OPTIONS.some((option) => option.value === monthLabel) || !monthLabel
-              ? MONTH_OPTIONS : [...MONTH_OPTIONS, { value: monthLabel, label: monthLabel }]" :disabled="isReadOnly" @update:model-value="markDirty" />
-            <UiField v-model="tutorName" label="Tutor *" :disabled="isReadOnly" @update:model-value="markDirty" />
-            <UiField v-model="groupName" label="Grupo *" placeholder="Ej. 1°A" :disabled="isReadOnly" @update:model-value="markDirty" />
+              ? MONTH_OPTIONS : [...MONTH_OPTIONS, { value: monthLabel, label: monthLabel }]" :disabled="true" />
+            <UiField v-model="tutorName" label="Tutor *" :disabled="true" />
+            <UiField v-model="groupName" label="Grupo *" placeholder="Ej. 1°A" :disabled="true" />
             <UiField v-model="classroom" label="Aula *" placeholder="Ej. A-102" :disabled="isReadOnly" @update:model-value="markDirty" />
             <UiField
               v-model="partialEvaluation"
@@ -557,11 +603,11 @@ onMounted(() => {
         </UiCard>
       </div>
 
-      <!-- 2. Matriz de Estudiantes, Asignaturas (1-6) e Incidencias (1-7) -->
+      <!-- 2. Matriz de Estudiantes, Asignaturas Dinámicas e Incidencias (1-7) -->
       <div class="anexo-block">
         <UiCard
-          title="2. Matriz de Estudiantes, Asignaturas (1 a 6) e Incidencias (1 a 7)"
-          description="Marca los códigos de incidencia (1 a 7) que apliquen a cada estudiante por asignatura."
+          :title="`2. Matriz de Estudiantes, Asignaturas (${subjects.length}) e Incidencias (1 a 7)`"
+          description="Agrega o quita asignaturas dinámicamente (4, 6, 8, 10...) y marca los códigos de incidencia (1 a 7) más observaciones individuales por estudiante."
         >
           <div class="legend-bar" aria-label="Catálogo de incidencias">
             <span v-for="inc in INCIDENCE_CATALOG" :key="inc.code" class="legend-chip">
@@ -569,15 +615,31 @@ onMounted(() => {
             </span>
           </div>
 
-          <div class="subjects-grid">
-            <UiField
-              v-for="(_, idx) in subjects"
-              :key="`subj-${idx}`"
-              v-model="subjects[idx]"
-              :label="`Asignatura ${idx + 1}`"
-              :disabled="isReadOnly"
-              @update:model-value="markDirty"
-            />
+          <div class="subjects-toolbar">
+            <div class="subjects-grid">
+              <div v-for="(_, idx) in subjects" :key="`subj-${idx}`" class="subject-input-item">
+                <UiField
+                  v-model="subjects[idx]"
+                  :label="`Asignatura ${idx + 1}`"
+                  :disabled="isReadOnly"
+                  @update:model-value="markDirty"
+                />
+                <button
+                  v-if="!isReadOnly && subjects.length > 1"
+                  type="button"
+                  class="remove-subj-btn"
+                  :title="`Quitar asignatura ${idx + 1}`"
+                  @click="removeSubjectColumn(idx)"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+            <div v-if="!isReadOnly" class="subjects-actions">
+              <UiButton variant="secondary" class="btn-sm" :disabled="subjects.length >= 20" @click="addSubjectColumn">
+                + Agregar asignatura
+              </UiButton>
+            </div>
           </div>
 
           <div class="matrix-wrap">
@@ -591,6 +653,7 @@ onMounted(() => {
                     <span class="subj-head-idx">Asig. {{ sIdx + 1 }}</span>
                     <span class="subj-head-name">{{ subj || `Asignatura ${sIdx + 1}` }}</span>
                   </th>
+                  <th scope="col" class="col-obs">Observaciones individuales</th>
                   <th v-if="!isReadOnly" scope="col" class="col-del">Quitar</th>
                 </tr>
               </thead>
@@ -603,7 +666,7 @@ onMounted(() => {
                       type="text"
                       class="cell-input mono"
                       placeholder="I12345678"
-                      :disabled="isReadOnly"
+                      :disabled="isReadOnly || isPrefilledStudent(row)"
                       :aria-label="`No. de control fila ${row.listNumber}`"
                       @input="markDirty"
                     />
@@ -613,8 +676,8 @@ onMounted(() => {
                       v-model="row.studentName"
                       type="text"
                       class="cell-input"
-                      placeholder="Nombre completo del estudiante"
-                      :disabled="isReadOnly"
+                      placeholder="Apellido Paterno Apellido Materno Nombre(s)"
+                      :disabled="isReadOnly || isPrefilledStudent(row)"
                       :aria-label="`Nombre fila ${row.listNumber}`"
                       @input="markDirty"
                     />
@@ -635,6 +698,17 @@ onMounted(() => {
                         {{ inc.short }}
                       </button>
                     </div>
+                  </td>
+                  <td class="col-obs">
+                    <input
+                      v-model="row.observations"
+                      type="text"
+                      class="cell-input"
+                      placeholder="Observación individual..."
+                      :disabled="isReadOnly"
+                      :aria-label="`Observaciones individuales fila ${row.listNumber}`"
+                      @input="markDirty"
+                    />
                   </td>
                   <td v-if="!isReadOnly" class="col-del">
                     <button
@@ -708,59 +782,66 @@ onMounted(() => {
 
           <div class="signatures-grid">
             <div class="sign-box">
-              <span class="sign-heading">Firma del Tutor</span>
-              <UiField
-                :model-value="signatureMode"
-                label="Modalidad de firma"
-                as="select"
-                :options="SIGNATURE_MODE_OPTIONS"
-                :disabled="isReadOnly"
-                @update:model-value="(val) => { signatureMode = val as PlanTrabajoSignatureMode; markDirty() }"
-              />
+              <span class="sign-heading">Firma electrónica del Tutor (desde Asignación y listas)</span>
 
-              <div v-if="signatureMode === 'canvas' && !isReadOnly" class="canvas-wrap">
-                <canvas
-                  ref="signatureCanvas"
-                  width="360"
-                  height="110"
-                  class="signature-canvas"
-                  @pointerdown="startDrawing"
-                  @pointermove="drawMove"
-                  @pointerup="endDrawing"
-                  @pointerleave="endDrawing"
+              <UiAlert
+                v-if="!hasTutorDigitalSignature && !isReadOnly"
+                tone="warning"
+                title="Firma digital pendiente de cargar"
+              >
+                <UiText>
+                  Para firmar y entregar el Anexo 14 debes subir primero tu firma digital en el módulo de
+                  <strong>Asignación y listas</strong>.
+                </UiText>
+                <div class="mt-8">
+                  <UiButton variant="primary" class="btn-sm" @click="router.push('/roster')">
+                    Ir a Asignación y listas (/roster)
+                  </UiButton>
+                </div>
+              </UiAlert>
+
+              <template v-else>
+                <UiBadge tone="success">Firma digital institucional registrada</UiBadge>
+                <img
+                  v-if="rosterSignature?.dataUrl || signatureDataUrl"
+                  :src="rosterSignature?.dataUrl || signatureDataUrl"
+                  alt="Firma digital del tutor"
+                  class="signature-img"
                 />
-                <UiButton variant="secondary" class="btn-sm" @click="clearCanvas">
-                  Limpiar firma
-                </UiButton>
-              </div>
-
-              <div v-if="signatureMode === 'image' && !isReadOnly" class="image-wrap">
-                <input type="file" accept="image/png,image/jpeg,image/webp" @change="handleSignatureImageUpload" />
-              </div>
-
-              <img v-if="signatureDataUrl" :src="signatureDataUrl" alt="Firma del tutor" class="signature-img" />
+              </template>
 
               <label class="confirm-checkbox">
                 <input
                   v-model="tutorSignatureConfirmed"
                   type="checkbox"
-                  :disabled="isReadOnly"
+                  :disabled="isReadOnly || !hasTutorDigitalSignature"
                   @change="markDirty"
                 />
-                <span>Confirmo y firmo como Tutor: <strong>{{ tutorName }}</strong></span>
+                <span>Confirmo y firmo electrónicamente como Tutor: <strong>{{ tutorName }}</strong></span>
               </label>
             </div>
 
             <div class="sign-box">
-              <span class="sign-heading">Firma del Coordinador de Tutoría del Departamento Académico</span>
+              <span class="sign-heading">Autorización y Firma de Coordinación de Tutorías</span>
               <UiField
                 v-model="coordinatorName"
-                label="Nombre del Coordinador de Tutoría"
+                label="Nombre de la Coordinadora de Tutoría"
                 :disabled="!isReadOnly"
                 @update:model-value="markDirty"
               />
+              <div class="status-meta">
+                <UiBadge v-if="task.coordinatorSignedAt || task.reviewedAt" tone="success">
+                  Autorizado y firmado por Coordinación
+                </UiBadge>
+                <UiBadge v-else-if="task.verifiedAt" tone="info">
+                  Verificado por Revisor(a) · Listo para firma
+                </UiBadge>
+                <UiBadge v-else tone="warning">
+                  Pendiente de autorización/firma
+                </UiBadge>
+              </div>
               <span class="hint-text">
-                Se entrega al Coordinador de Tutoría del Departamento Académico con copia para el tutor.
+                La firma digital de Coordinación se incrusta automáticamente al exportar en Word (.docx) y Excel (.xlsx) una vez autorizado.
               </span>
             </div>
           </div>
@@ -790,7 +871,8 @@ onMounted(() => {
                   <th>#</th>
                   <th>No. Control</th>
                   <th>Estudiante</th>
-                  <th v-for="(s, idx) in subjects" :key="`p-${idx}`">{{ s }}</th>
+                  <th v-for="(s, idx) in subjects" :key="`p-${idx}`">{{ s || `Asignatura ${idx + 1}` }}</th>
+                  <th>Observaciones individuales</th>
                 </tr>
               </thead>
               <tbody>
@@ -801,6 +883,7 @@ onMounted(() => {
                   <td v-for="(_, sIdx) in subjects" :key="`pc-${row.listNumber}-${sIdx}`">
                     {{ (row.incidencesBySubject[sIdx] ?? []).join(', ') || '—' }}
                   </td>
+                  <td>{{ row.observations || '—' }}</td>
                 </tr>
               </tbody>
             </table>
@@ -814,7 +897,8 @@ onMounted(() => {
         </DeliverablePreviewPane>
         <div class="dialog-actions">
           <UiButton variant="secondary" @click="isPreviewOpen = false">Cerrar</UiButton>
-          <UiButton variant="primary" :loading="isExporting" @click="handleExport">Exportar .docx</UiButton>
+          <UiButton variant="secondary" :loading="isExporting" @click="handleExport('xlsx')">Exportar .xlsx</UiButton>
+          <UiButton variant="primary" :loading="isExporting" @click="handleExport('docx')">Exportar .docx</UiButton>
         </div>
       </div>
     </UiDialog>
@@ -1133,5 +1217,48 @@ onMounted(() => {
 .btn-sm {
   padding: 0.3rem 0.7rem;
   font-size: 0.8125rem;
+}
+
+.subjects-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+}
+
+.subject-input-item {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.35rem;
+}
+
+.subject-input-item > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.remove-subj-btn {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-white);
+  color: var(--color-danger-strong, #dc2626);
+  border-radius: 6px;
+  height: 36px;
+  width: 32px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.subjects-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.col-obs {
+  min-width: 190px;
+}
+
+.mt-8 {
+  margin-top: 0.5rem;
 }
 </style>

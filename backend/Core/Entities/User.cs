@@ -12,4 +12,7 @@ public sealed class User
     public string? DocenteClave { get; set; }
     public bool IsActive { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+    public byte[]? SignatureImage { get; set; }
+    public string? SignatureContentType { get; set; }
+    public DateTimeOffset? SignatureUpdatedAt { get; set; }
 }

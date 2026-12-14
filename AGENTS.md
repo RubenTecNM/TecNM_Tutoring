@@ -13,7 +13,7 @@
 2. **Referrals** — Canalizaciones de alumnos a Psicología, Trabajo Social, Enfermería y Tutorías.
 3. **Metrics** — Alertas de reprobación por materia/grupo con niveles de riesgo.
 
-**Estado actual:** Fase de implementación. Auth local funcional (backend + frontend). Módulos de dominio en diseño de specs.
+**Estado actual:** En producción/despliegue. Base de datos 100% autónoma (`tecnm_tutoring` en PostgreSQL 19), SSO con `TecNM_LoginControl`, roles `Admin`/`Reviewer`/`User`/`Pending`, firmas digitales, exportadores `.docx`/`.xlsx`/PDF y módulo de respaldos automatizados.
 
 ---
 
@@ -70,10 +70,11 @@ BD Principal (Legacy, Read-Only)          BD Tutorías (Read/Write)
 | :--- | :--- | :--- | :--- |
 | `Auth` | `users` | [`Modules/Auth/specs/`](./backend/Modules/Auth/specs/) | ✅ Implementado |
 | `Health` | — | [`Modules/Health/specs/`](./backend/Modules/Health/specs/) | ✅ Implementado |
-| `Compliance` | `tutoring_deliverables` | [`Modules/Compliance/specs/`](./backend/Modules/Compliance/specs/) | 🔧 Spec lista, pendiente código |
+| `Compliance` | `tutoring_deliverables` · `tutoring_deliverable_photo_evidence` · `tutoring_delivery_schedules` | [`Modules/Compliance/specs/`](./backend/Modules/Compliance/specs/) | ✅ Implementado (5 informes, tolerancia 5 días, Reviewer/Firma, export `.docx`/`.xlsx`/PDF) |
 | `Referrals` | `tutoring_referrals` | [`Modules/Referrals/specs/`](./backend/Modules/Referrals/specs/) | ✅ Implementado |
-| `Metrics` | `tutoring_failure_reports` | [`Modules/Metrics/specs/`](./backend/Modules/Metrics/specs/) | 🔧 Captura de reprobación implementada |
-| `TutorRoster` | `tutoring_group_assignments` · `tutoring_group_students` | [`Modules/TutorRoster/specs/`](./backend/Modules/TutorRoster/specs/) | ✅ Implementado |
+| `Metrics` | `tutoring_failure_reports` · `tutoring_unit_failure_tracking` · `tutoring_semester_reports` · `tutoring_coordinator_matrix_tabs` | [`Modules/Metrics/specs/`](./backend/Modules/Metrics/specs/) | ✅ Implementado |
+| `TutorRoster` | `tutoring_group_assignments` · `tutoring_group_students` · `tutoring_group_subjects` · `tutoring_students` · `tutoring_pending_user_rejections` | [`Modules/TutorRoster/specs/`](./backend/Modules/TutorRoster/specs/) | ✅ Implementado (padrón, firmas digitales, rechazos, asignaturas) |
+| `Backups` | `tutoring_audit_log` (auditoría de respaldos) | [`Modules/Backups/`](./backend/Modules/Backups/) | ✅ Implementado (respaldo diario 23:59 + manual/descarga Admin) |
 
 **Patrón por módulo:**
 ```text
@@ -91,10 +92,10 @@ Modules/<Feature>/
 | Módulo | Ruta SPA | Spec | Estado |
 | :--- | :--- | :--- | :--- |
 | `auth` | `/login` · `/` | [`src/modules/auth/specs/`](./frontend/src/modules/auth/specs/) | ✅ Implementado |
-| `compliance` | `/compliance` | pendiente | 🕐 Sin spec |
+| `compliance` | `/compliance` | [`src/modules/compliance/specs/`](./frontend/src/modules/compliance/specs/) | ✅ Implementado |
 | `referrals` | `/referrals` | [`src/modules/referrals/specs/`](./frontend/src/modules/referrals/specs/) | ✅ Implementado |
-| `metrics` | `/metrics` | [`src/modules/metrics/specs/`](./frontend/src/modules/metrics/specs/) | 🔧 Captura de reprobación implementada |
-| `tutor-roster` | `/roster` | [`src/modules/tutor-roster/specs/`](./frontend/src/modules/tutor-roster/specs/) | ✅ Implementado |
+| `metrics` | `/metrics` | [`src/modules/metrics/specs/`](./frontend/src/modules/metrics/specs/) | ✅ Implementado |
+| `tutor-roster` | `/roster` | [`src/modules/tutor-roster/specs/`](./frontend/src/modules/tutor-roster/specs/) | ✅ Implementado (incluye `AdminBackupsPanel` y `DigitalSignatureCard`) |
 
 **Patrón por módulo:**
 ```text
@@ -121,7 +122,7 @@ src/modules/<feature>/
 | Estándar Auth | [`docs/architecture/AUTH.md`](./docs/architecture/AUTH.md) | Cookies, JWT, ciclo de vida, proveedores |
 | Spec BD (Tutorías) | [`docs/specs/especificaciones_de_base_de_datos.md`](./docs/specs/especificaciones_de_base_de_datos.md) | ERD, tablas, auditoría, llaves lógicas |
 | Plan Auth | [`docs/plans/01-auth-implementation.md`](./docs/plans/01-auth-implementation.md) | Fases 1-4 de implementación base |
-| DB SQL (init Docker) | [`docs/database/`](./docs/database/) | `01_users.sql` (Auth) · `02_tutoring.sql` (Tutorías autónoma · 16 tablas) · `22..25` (migraciones idempotentes) |
+| DB SQL (init Docker) | [`docs/database/`](./docs/database/) | `01_users.sql` (Auth) · `02_tutoring.sql` (Tutorías autónoma · 18 tablas) · `22..30` (migraciones idempotentes) |
 | AGENTS Backend | [`backend/AGENTS.md`](./backend/AGENTS.md) | Contexto específico .NET para agentes |
 | AGENTS Frontend | [`frontend/AGENTS.md`](./frontend/AGENTS.md) | Contexto específico Vue para agentes |
 
@@ -219,8 +220,10 @@ bash scripts/smoke-auth.sh
 
 | Rol JWT | Acceso |
 | :--- | :--- |
-| `Admin` | Acceso total. Dashboard, reportes, gestión de usuarios. |
-| `User` (Docente/Tutor) | Solo sus propios registros. Compliance y canalizaciones propias. |
+| `Admin` | Acceso total. Coordinación, calendario, autorización/firma de entregables, padrón, reportes y módulo de respaldos. |
+| `Reviewer` | Revisor(a) Trabajo Social. Consulta entregables y emite verificación ("luz verde" con notas), sin emitir firma. |
+| `User` (Docente/Tutor) | Solo sus propios registros: alumnos, asignaturas (máx. 10), firma digital, entregables, canalizaciones y métricas de su grupo. |
+| `Pending` | Usuario nuevo autenticado por SSO en espera de autorización en `/pending-role` (sin acceso a módulos de negocio). |
 
 Filtrado por rol implementado en servicios via LINQ inyectado desde claims JWT. Nunca filtrar en frontend.
 
