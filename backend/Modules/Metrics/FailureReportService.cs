@@ -8,7 +8,7 @@ using TecNM.Api.Modules.AcademicPeriods;
 
 namespace TecNM.Api.Modules.Metrics;
 
-public sealed class FailureReportService(TecNMDbContext tutoring, MainDbContext main, FailureAnalyticsSource failureAnalytics, MetricsGroupScope groupScope)
+public sealed class FailureReportService(TecNMDbContext tutoring, FailureAnalyticsSource failureAnalytics, MetricsGroupScope groupScope)
 {
     private const decimal InterventionThreshold = 30;
 
@@ -88,7 +88,8 @@ public sealed class FailureReportService(TecNMDbContext tutoring, MainDbContext 
 
     private async Task<DateOnly[]> ReadReportMonthsAsync(int periodId, CancellationToken cancellationToken)
     {
-        var label = await main.AcademicPeriods.Where(period => period.Id == periodId)
+        var label = await tutoring.AcademicPeriods.AsNoTracking()
+            .Where(period => !period.IsDeleted && period.Id == periodId)
             .Select(period => period.Label).SingleOrDefaultAsync(cancellationToken);
         return label is null ? [] : AcademicPeriodService.GetReportMonths(periodId, label);
     }
@@ -148,17 +149,18 @@ public sealed class FailureReportService(TecNMDbContext tutoring, MainDbContext 
         if (!MetricsGroupScope.Allows(groups, group))
             return Invalid("Selecciona un grupo asignado a tu tutoría en este periodo.");
 
-        var subject = await main.Subjects.SingleOrDefaultAsync(item => item.Key == subjectKey, cancellationToken);
+        var subject = await tutoring.Subjects.AsNoTracking()
+            .SingleOrDefaultAsync(item => !item.IsDeleted && item.Key == subjectKey, cancellationToken);
         if (subject is null)
         {
-            var matches = await main.Subjects.Where(item => item.OfficialCode == subjectKey)
+            var matches = await tutoring.Subjects.AsNoTracking()
+                .Where(item => !item.IsDeleted && item.OfficialCode == subjectKey)
                 .OrderBy(item => item.Key).Take(2).ToListAsync(cancellationToken);
-            if (matches.Count != 1)
-                return Invalid(matches.Count == 0 ? "La clave no corresponde a una materia del catálogo institucional."
-                    : "La clave oficial corresponde a varias materias. Ingresa la clave interna.");
-            subject = matches[0];
+            if (matches.Count > 1)
+                return Invalid("La clave oficial corresponde a varias materias. Ingresa la clave interna.");
+            subject = matches.FirstOrDefault();
         }
-        var canonicalKey = subject.Key;
+        var canonicalKey = subject?.Key ?? subjectKey;
         var matching = tutoring.FailureReports.AsNoTracking().Where(report => !report.IsDeleted
             && report.TeacherKey == teacherKey && report.SubjectKey == canonicalKey
             && report.Group == group && report.PeriodId == request.PeriodoId && report.ReportingMonth == request.ReportingMonth);
@@ -166,9 +168,9 @@ public sealed class FailureReportService(TecNMDbContext tutoring, MainDbContext 
         if (existing is not null)
             return await ExistingAsync(existing, request, units, actions, cancellationToken);
 
-        if (!await main.AcademicPeriods.AnyAsync(period => period.Id == request.PeriodoId, cancellationToken))
+        if (!await tutoring.AcademicPeriods.AsNoTracking().AnyAsync(period => !period.IsDeleted && period.Id == request.PeriodoId, cancellationToken))
             return Invalid("El periodo seleccionado no existe.");
-        if (!await main.Teachers.AnyAsync(teacher => teacher.Key == teacherKey && teacher.IsActive, cancellationToken))
+        if (!await tutoring.Users.AsNoTracking().AnyAsync(user => user.DocenteClave == teacherKey && user.IsActive, cancellationToken))
             return Invalid("La cuenta no está vinculada a un docente activo.");
 
         var percentage = Math.Round(100m * request.FailedStudents / request.TotalStudents, 2, MidpointRounding.AwayFromZero);
@@ -205,7 +207,7 @@ public sealed class FailureReportService(TecNMDbContext tutoring, MainDbContext 
             .Distinct().ToListAsync(cancellationToken);
         var subjectKeys = keys.Select(item => item.SubjectKey).Distinct().ToArray();
         var teacherKeys = keys.Select(item => item.TeacherKey).Distinct().ToArray();
-        var subjects = await AcademicSubjectCatalog.ResolveAsync(main, subjectKeys, cancellationToken);
+        var subjects = await AcademicSubjectCatalog.ResolveAsync(tutoring, subjectKeys, cancellationToken);
         var teachers = await GetTeachersAsync(teacherKeys, cancellationToken);
 
         var matchingSubjects = subjectKeys.Where(key => Normalize(key).Contains(term, StringComparison.Ordinal)
@@ -228,7 +230,7 @@ public sealed class FailureReportService(TecNMDbContext tutoring, MainDbContext 
 
         var subjectKeys = items.Select(item => item.SubjectKey).Distinct().ToArray();
         var teacherKeys = items.Select(item => item.TeacherKey).Distinct().ToArray();
-        var subjects = await AcademicSubjectCatalog.ResolveAsync(main, subjectKeys, cancellationToken);
+        var subjects = await AcademicSubjectCatalog.ResolveAsync(tutoring, subjectKeys, cancellationToken);
         var teachers = await GetTeachersAsync(teacherKeys, cancellationToken);
         return items.Select(item => new FailureReportResponse(
             item.Id, item.PeriodId, item.TeacherKey, teachers.GetValueOrDefault(item.TeacherKey), item.SubjectKey,
@@ -238,9 +240,10 @@ public sealed class FailureReportService(TecNMDbContext tutoring, MainDbContext 
     }
 
     private Task<Dictionary<string, string>> GetTeachersAsync(string[] keys, CancellationToken cancellationToken) =>
-        main.Teachers.Where(teacher => keys.Contains(teacher.Key))
-            .Select(teacher => new { teacher.Key, Name = teacher.FirstName + " " + teacher.LastNames })
-            .ToDictionaryAsync(teacher => teacher.Key, teacher => teacher.Name, cancellationToken);
+        tutoring.Users.AsNoTracking()
+            .Where(user => user.DocenteClave != null && keys.Contains(user.DocenteClave))
+            .Select(user => new { Key = user.DocenteClave!, user.Name })
+            .ToDictionaryAsync(user => user.Key, user => user.Name, cancellationToken);
 
     private async Task<FailureReportResult> ExistingAsync(TutoringFailureReport item, CreateFailureReportRequest request,
         string? units, string? actions, CancellationToken cancellationToken) =>

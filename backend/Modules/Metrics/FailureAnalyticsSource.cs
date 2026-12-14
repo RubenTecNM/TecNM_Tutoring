@@ -8,7 +8,7 @@ using static TecNM.Api.Modules.Metrics.FailureReportService;
 
 namespace TecNM.Api.Modules.Metrics;
 
-public sealed class FailureAnalyticsSource(TecNMDbContext tutoring, MainDbContext main, MetricsGroupScope groupScope)
+public sealed class FailureAnalyticsSource(TecNMDbContext tutoring, MetricsGroupScope groupScope)
 {
     private const string Metrics = "Metrics";
     private const string MonthlyFollowUp = "MonthlyFollowUp";
@@ -208,7 +208,7 @@ public sealed class FailureAnalyticsSource(TecNMDbContext tutoring, MainDbContex
             .Where(row => MetricsGroupScope.Allows(allowedGroups, row.Group)).ToArray();
         var keys = reports.Select(report => report.SubjectKey).Concat(monthlyRows.Select(row => row.Code.ToUpperInvariant()))
             .Where(key => key.Length > 0).Distinct().ToArray();
-        var subjects = await AcademicSubjectCatalog.ResolveAsync(main, keys, cancellationToken);
+        var subjects = await AcademicSubjectCatalog.ResolveAsync(tutoring, keys, cancellationToken);
         var subjectsByName = await ResolveNamesAsync(monthlyRows, cancellationToken);
         var direct = reports.Select(report =>
         {
@@ -265,7 +265,8 @@ public sealed class FailureAnalyticsSource(TecNMDbContext tutoring, MainDbContex
         if (names.Count == 0)
             return [];
 
-        var catalog = await main.Subjects.ToListAsync(cancellationToken);
+        var catalog = await tutoring.Subjects.AsNoTracking()
+            .Where(subject => !subject.IsDeleted).ToListAsync(cancellationToken);
         return catalog.GroupBy(subject => Normalize(subject.Name))
             .Where(group => names.Contains(group.Key) && group.Count() == 1)
             .ToDictionary(group => group.Key, group => group.Single());
@@ -280,9 +281,10 @@ public sealed class FailureAnalyticsSource(TecNMDbContext tutoring, MainDbContex
             return filtered;
 
         var keys = filtered.Select(row => row.Teacher).Distinct().ToArray();
-        var names = await main.Teachers.Where(teacher => keys.Contains(teacher.Key))
-            .Select(teacher => new { teacher.Key, Name = teacher.FirstName + " " + teacher.LastNames })
-            .ToDictionaryAsync(teacher => teacher.Key, teacher => teacher.Name, cancellationToken);
+        var names = await tutoring.Users.AsNoTracking()
+            .Where(user => user.DocenteClave != null && keys.Contains(user.DocenteClave))
+            .Select(user => new { Key = user.DocenteClave!, user.Name })
+            .ToDictionaryAsync(user => user.Key, user => user.Name, cancellationToken);
         return filtered.Where(row => Matches(row.Teacher) || Matches(names.GetValueOrDefault(row.Teacher))
             || Matches(row.Group) || Matches(row.Name) || Matches(row.Code) || Matches(row.Subject?.Key)
             || Matches(row.Subject?.OfficialCode) || Matches(row.Subject?.Name));

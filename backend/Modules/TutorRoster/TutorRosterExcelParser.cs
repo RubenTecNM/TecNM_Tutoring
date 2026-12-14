@@ -18,8 +18,12 @@ public sealed record ParsedStudentRow(
     int RowNumber,
     int ListNumber,
     string Matricula,
+    string FirstNames,
+    string PaternalLastName,
+    string MaternalLastName,
     string FullName,
     string? Sex,
+    bool IsRepeatingSemester,
     string? Shift,
     string? CareerName,
     short? Semester,
@@ -109,20 +113,25 @@ public static class TutorRosterExcelParser
 
         var headerRowIndex = FindHeaderRow(table, ["matricula", "nombre"]);
         if (headerRowIndex < 0)
-            return ([], [new(0, "No se encontró el encabezado esperado (No., Matricula, Nombre del Alumno, Turno, Carrera, Semestre, Grupo, Sexo(H/M)).")]);
+            return ([], [new(0, "No se encontró el encabezado esperado (Matrícula, Nombre(s), Apellido paterno, Apellido materno o Nombre del Alumno).")]);
 
         var headers = BuildHeaderMap(table[headerRowIndex]);
         var numCol = FindColumn(headers, "no.", "no", "nu", "numero de lista", "numero");
         var matCol = FindColumn(headers, "matricula", "numero de control", "no. control", "control");
+        var firstNamesCol = FindColumn(headers, "nombre(s)", "nombres");
+        var paternalCol = FindColumn(headers, "apellido paterno", "primer apellido", "paterno");
+        var maternalCol = FindColumn(headers, "apellido materno", "segundo apellido", "materno");
         var nameCol = FindColumn(headers, "nombre del alumno", "nombre completo", "alumno", "nombre");
+        var sexCol = FindColumn(headers, "sexo(h/m)", "sexo (h/m)", "sexo", "genero");
+        var repeatingCol = FindColumn(headers, "recursando semestre", "recursando", "recursador", "recursa");
         var shiftCol = FindColumn(headers, "turno");
         var careerCol = FindColumn(headers, "carrera");
         var semesterCol = FindColumn(headers, "semestre");
         var groupCol = FindColumn(headers, "grupo");
-        var sexCol = FindColumn(headers, "sexo(h/m)", "sexo (h/m)", "sexo", "genero");
 
-        if (matCol is null || nameCol is null)
-            return ([], [new(headerRowIndex, "Faltan las columnas obligatorias 'Matricula' y 'Nombre del Alumno'.")]);
+        var hasStructuredName = paternalCol is not null && (firstNamesCol is not null || nameCol is not null);
+        if (matCol is null || (!hasStructuredName && nameCol is null))
+            return ([], [new(headerRowIndex, "Faltan las columnas obligatorias 'Matrícula' y nombre del alumno.")]);
 
         var rows = new List<ParsedStudentRow>();
         var errors = new List<RosterImportRowError>();
@@ -133,13 +142,32 @@ public static class TutorRosterExcelParser
             if (rowNumber <= headerRowIndex) continue;
 
             var numRaw = GetCell(cells, numCol).Trim();
-            var matricula = CollapseSpaces(GetCell(cells, matCol)).ToUpperInvariant();
-            var fullName = CollapseSpaces(GetCell(cells, nameCol));
+            var matricula = string.Concat(GetCell(cells, matCol).Where(c => !char.IsWhiteSpace(c))).ToUpperInvariant();
             var shift = NormalizeShift(GetCell(cells, shiftCol));
             var career = CollapseSpaces(GetCell(cells, careerCol));
             var semesterRaw = GetCell(cells, semesterCol).Trim();
             var group = CollapseSpaces(GetCell(cells, groupCol)).ToUpperInvariant();
             var sexRaw = GetCell(cells, sexCol).Trim();
+            var repeatingRaw = GetCell(cells, repeatingCol).Trim();
+
+            string firstNames;
+            string paternal;
+            string maternal;
+            string fullName;
+
+            if (hasStructuredName)
+            {
+                firstNames = CollapseSpaces(GetCell(cells, firstNamesCol ?? nameCol));
+                paternal = CollapseSpaces(GetCell(cells, paternalCol));
+                maternal = CollapseSpaces(GetCell(cells, maternalCol));
+                fullName = FormatCanonicalName(paternal, maternal, firstNames);
+            }
+            else
+            {
+                var rawFull = CollapseSpaces(GetCell(cells, nameCol));
+                (paternal, maternal, firstNames) = SplitLegacyFullName(rawFull);
+                fullName = FormatCanonicalName(paternal, maternal, firstNames);
+            }
 
             if (string.IsNullOrEmpty(matricula) && string.IsNullOrEmpty(fullName) && string.IsNullOrEmpty(numRaw))
                 continue;
@@ -167,6 +195,8 @@ public static class TutorRosterExcelParser
                 continue;
             }
 
+            var isRepeating = ParseBooleanFlag(repeatingRaw);
+
             short? semester = null;
             if (!string.IsNullOrEmpty(semesterRaw))
                 semester = ParseSemester(semesterRaw);
@@ -175,8 +205,12 @@ public static class TutorRosterExcelParser
                 rowNumber,
                 listNumber,
                 matricula,
+                firstNames.Length > 120 ? firstNames[..120] : firstNames,
+                paternal.Length > 80 ? paternal[..80] : paternal,
+                maternal.Length > 80 ? maternal[..80] : maternal,
                 fullName.Length > 160 ? fullName[..160] : fullName,
                 sex,
+                isRepeating,
                 shift,
                 string.IsNullOrEmpty(career) ? null : career,
                 semester,
@@ -184,6 +218,29 @@ public static class TutorRosterExcelParser
         }
 
         return (rows, errors);
+    }
+
+    public static string FormatCanonicalName(string paternal, string maternal, string firstNames)
+    {
+        var parts = new[] { CollapseSpaces(paternal), CollapseSpaces(maternal), CollapseSpaces(firstNames) }
+            .Where(p => !string.IsNullOrEmpty(p));
+        return string.Join(' ', parts);
+    }
+
+    private static (string Paternal, string Maternal, string FirstNames) SplitLegacyFullName(string fullName)
+    {
+        var parts = CollapseSpaces(fullName).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) return ("", "", "");
+        if (parts.Length == 1) return ("", "", parts[0]);
+        if (parts.Length == 2) return (parts[1], "", parts[0]);
+        return (parts[0], parts[1], string.Join(' ', parts[2..]));
+    }
+
+    private static bool ParseBooleanFlag(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var norm = NormalizeToken(raw);
+        return norm is "si" or "s" or "1" or "true" or "x" or "recursando";
     }
 
     private static Dictionary<int, Dictionary<int, string>> ReadFirstWorksheet(Stream stream)

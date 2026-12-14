@@ -7,6 +7,10 @@ public sealed class TutoringGroupStudent
     public int ListNumber { get; set; }
     public required string Matricula { get; set; }
     public required string FullName { get; set; }
+    public string FirstNames { get; set; } = "";
+    public string PaternalLastName { get; set; } = "";
+    public string MaternalLastName { get; set; } = "";
+    public bool IsRepeatingSemester { get; set; }
     public string? Sex { get; set; }
     public DateTimeOffset CreatedAt { get; init; }
     public required string CreatedBy { get; init; }

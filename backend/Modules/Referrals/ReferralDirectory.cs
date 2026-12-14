@@ -1,11 +1,10 @@
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
-using TecNM.Api.Core.Entities;
 using TecNM.Api.Data;
 
 namespace TecNM.Api.Modules.Referrals;
 
-public sealed partial class ReferralDirectory(MainDbContext main, TecNMDbContext tutoring)
+public sealed partial class ReferralDirectory(TecNMDbContext tutoring)
 {
     [GeneratedRegex(@"^[A-Z]?[0-9]{8}$", RegexOptions.CultureInvariant)]
     private static partial Regex EnrollmentPattern();
@@ -22,54 +21,75 @@ public sealed partial class ReferralDirectory(MainDbContext main, TecNMDbContext
         if (enrollment is null)
             return null;
 
-        var fromMain = await StudentProfiles(main.Students.Where(student => student.IsEnrolled
-            && student.EnrollmentNumber == enrollment)).SingleOrDefaultAsync(cancellationToken);
-        if (fromMain is not null)
-            return fromMain;
+        var master = await (
+            from student in tutoring.Students.AsNoTracking()
+            join career in tutoring.Careers.AsNoTracking() on student.CareerId equals career.Id into careers
+            from career in careers.DefaultIfEmpty()
+            where !student.IsDeleted && student.Matricula == enrollment
+            select new StudentPreview(
+                student.Matricula,
+                string.IsNullOrWhiteSpace(student.LastNames) ? student.FirstName : (student.FirstName + " " + student.LastNames).Trim(),
+                career != null ? career.Name : "",
+                student.Semester ?? 0)
+        ).SingleOrDefaultAsync(cancellationToken);
 
-        // Respaldo autónomo: consultar la lista de alumnos cargada por el tutor en tutoring_group_students
+        if (master is not null)
+            return master;
         return await (
             from student in tutoring.GroupStudents.AsNoTracking()
             join assignment in tutoring.GroupAssignments.AsNoTracking() on student.AssignmentId equals assignment.Id
             where !student.IsDeleted && !assignment.IsDeleted && student.Matricula == enrollment
-            orderby assignment.PeriodId descending
-            select new StudentPreview(student.Matricula, student.FullName, assignment.CareerName, assignment.Semester))
-            .FirstOrDefaultAsync(cancellationToken);
+            orderby assignment.PeriodId descending, student.UpdatedAt descending
+            select new StudentPreview(student.Matricula, student.FullName, assignment.CareerName, assignment.Semester)
+        ).FirstOrDefaultAsync(cancellationToken);
     }
 
-    internal IQueryable<StudentPreview> StudentProfiles(IQueryable<Student> students) =>
-        from student in students
-        join career in main.Careers on student.CareerId equals career.Id
-        select new StudentPreview(student.EnrollmentNumber, student.FirstName + " " + student.LastNames,
-            career.Name, student.Semester);
+    internal async Task<Dictionary<string, StudentPreview>> FindStudentsByEnrollmentsAsync(
+        string[] enrollments, CancellationToken cancellationToken)
+    {
+        if (enrollments.Length == 0)
+            return [];
+
+        var result = await (
+            from student in tutoring.Students.AsNoTracking()
+            join career in tutoring.Careers.AsNoTracking() on student.CareerId equals career.Id into careers
+            from career in careers.DefaultIfEmpty()
+            where !student.IsDeleted && enrollments.Contains(student.Matricula)
+            select new StudentPreview(
+                student.Matricula,
+                string.IsNullOrWhiteSpace(student.LastNames) ? student.FirstName : (student.FirstName + " " + student.LastNames).Trim(),
+                career != null ? career.Name : "",
+                student.Semester ?? 0)
+        ).ToDictionaryAsync(item => item.Matricula, StringComparer.OrdinalIgnoreCase, cancellationToken);
+
+        var missing = enrollments.Where(code => !result.ContainsKey(code)).ToArray();
+        if (missing.Length > 0)
+        {
+            var fallback = await (
+                from student in tutoring.GroupStudents.AsNoTracking()
+                join assignment in tutoring.GroupAssignments.AsNoTracking() on student.AssignmentId equals assignment.Id
+                where !student.IsDeleted && !assignment.IsDeleted && missing.Contains(student.Matricula)
+                orderby assignment.PeriodId descending, student.UpdatedAt descending
+                select new StudentPreview(student.Matricula, student.FullName, assignment.CareerName, assignment.Semester)
+            ).ToListAsync(cancellationToken);
+
+            foreach (var group in fallback.GroupBy(item => item.Matricula, StringComparer.OrdinalIgnoreCase))
+                result.TryAdd(group.Key, group.First());
+        }
+
+        return result;
+    }
 
     public async Task<IReadOnlyList<TeacherDirectoryItem>> SearchTeachersAsync(
         string? query, CancellationToken cancellationToken)
     {
         var term = query?.Trim().ToLowerInvariant() ?? "";
-        var teachers = main.Teachers.Where(teacher => teacher.IsActive
-            && (teacher.Key.ToLower().Contains(term)
-                || (teacher.FirstName + " " + teacher.LastNames).ToLower().Contains(term)));
-
-        var fromMain = await (from teacher in teachers
-                              join department in main.Departments on teacher.DepartmentId equals department.Id into departments
-                              from department in departments.DefaultIfEmpty()
-                              orderby teacher.FirstName, teacher.LastNames, teacher.Key
-                              select new TeacherDirectoryItem(teacher.Key, teacher.FirstName + " " + teacher.LastNames,
-                                  department == null ? null : department.Name))
-            .Take(8).ToListAsync(cancellationToken);
-
-        if (fromMain.Count > 0)
-            return fromMain;
-
-        // Respaldo autónomo: consultar tutores autorizados en users cuando docentes de tecnm_main está vacío
         return await tutoring.Users.AsNoTracking()
-            .Where(u => u.IsActive && u.DocenteClave != null
-                && (u.DocenteClave.ToLower().Contains(term) || u.Name.ToLower().Contains(term)))
-            .OrderBy(u => u.Name)
-            .ThenBy(u => u.DocenteClave)
+            .Where(user => user.IsActive && user.DocenteClave != null
+                && (user.DocenteClave.ToLower().Contains(term) || user.Name.ToLower().Contains(term)))
+            .OrderBy(user => user.Name).ThenBy(user => user.DocenteClave)
+            .Select(user => new TeacherDirectoryItem(user.DocenteClave!, user.Name, null))
             .Take(8)
-            .Select(u => new TeacherDirectoryItem(u.DocenteClave!, u.Name, null))
             .ToListAsync(cancellationToken);
     }
 }

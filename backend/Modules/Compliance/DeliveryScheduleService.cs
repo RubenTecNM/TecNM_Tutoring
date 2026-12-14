@@ -26,7 +26,7 @@ public sealed record TutorDeliveryGroup(int? Number, int? ReportingMonth, Delive
 
 internal sealed record DeliveryCompletion(int TotalTutors, int Expected, int Completed);
 
-public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext tutoring)
+public sealed class DeliveryScheduleService(TecNMDbContext tutoring)
 {
     private sealed record Document(int Report, int Order, string Key, string FormatKey, string Title, bool Optional = false, string? TabKey = null)
     {
@@ -235,8 +235,9 @@ public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext t
         var byTutor = tasks.Select(task => (Task: task, Report: FindReport(period, task.FormatKey, task.ReportingMonth)))
             .Where(item => item.Report > 0).ToLookup(item => item.Task.DocenteClave);
         var keys = byTutor.Select(tutor => tutor.Key).ToArray();
-        var activeTutors = await main.Teachers.Where(teacher => teacher.IsActive && keys.Contains(teacher.Key))
-            .Select(teacher => teacher.Key).ToListAsync(cancellationToken);
+        var activeTutors = await tutoring.Users.AsNoTracking()
+            .Where(user => user.IsActive && user.DocenteClave != null && keys.Contains(user.DocenteClave))
+            .Select(user => user.DocenteClave!).ToListAsync(cancellationToken);
 
         var expected = 0;
         var completed = 0;
@@ -404,7 +405,8 @@ public sealed class DeliveryScheduleService(MainDbContext main, TecNMDbContext t
         if (periodId <= 0)
             return null;
 
-        var label = await main.AcademicPeriods.Where(item => item.Id == periodId)
+        var label = await tutoring.AcademicPeriods.AsNoTracking()
+            .Where(item => !item.IsDeleted && item.Id == periodId)
             .Select(item => item.Label).SingleOrDefaultAsync(cancellationToken);
         if (string.IsNullOrWhiteSpace(label))
             return null;

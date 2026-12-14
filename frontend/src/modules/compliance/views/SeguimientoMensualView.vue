@@ -305,6 +305,7 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoMens
     : structuredClone(fallback)
 
   const groupRoster = loadedTask.groupStudents ?? []
+  const groupSubjects = loadedTask.groupSubjects ?? []
 
   if (tabKey === 'anexo_14_trayectoria_academica') {
     const realTab14 = groupRoster.map((s, idx) => ({
@@ -317,15 +318,32 @@ function hydrateTabFromTask(loadedTask: DeliverableTask, tabKey: SeguimientoMens
     tab14Rows.value = readRows(realTab14)
     tab14Observations.value = toText(saved.observations as string)
   } else if (tabKey === 'anexo_15_desempeno_acad') {
-    tab15Rows.value = readRows(buildEmptyTab15Rows()).map((row, idx) => ({
+    const prefilledTab15 = groupSubjects.length > 0
+      ? groupSubjects.map((s, idx) => ({
+          rowNumber: idx + 1,
+          subjectName: s.subjectName,
+          topics: ['', '', '', '', '', '', '', ''],
+          observations: '',
+        }))
+      : buildEmptyTab15Rows()
+    tab15Rows.value = readRows(prefilledTab15).map((row, idx) => ({
       rowNumber: idx + 1,
       subjectName: toText(row.subjectName),
       topics: Array.from({ length: 8 }, (_, i) => toText(row.topics?.[i])),
       observations: toText(row.observations),
     }))
   } else if (tabKey === 'seguimiento_ind_reprob') {
-    const emptyReprob = [{ claveMateria: '', subjectName: '', enrolled: '0', failed: '0', failedUnits: '', preventiveAction: '' }]
-    tabReprobRows.value = readRows(emptyReprob)
+    const prefilledReprob = groupSubjects.length > 0
+      ? groupSubjects.map((s) => ({
+          claveMateria: s.subjectCode,
+          subjectName: s.subjectName,
+          enrolled: String(groupRoster.length),
+          failed: '0',
+          failedUnits: '',
+          preventiveAction: '',
+        }))
+      : [{ claveMateria: '', subjectName: '', enrolled: '0', failed: '0', failedUnits: '', preventiveAction: '' }]
+    tabReprobRows.value = readRows(prefilledReprob)
   } else if (tabKey === 'anexo_19a_mensual_tutor') {
     const realTab19A = groupRoster.map((s, idx) => ({
       listNumber: idx + 1,

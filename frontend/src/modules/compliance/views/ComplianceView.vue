@@ -23,6 +23,7 @@ import {
 import { normalizeApiError } from '../../../shared/api/apiErrors'
 import { useUnsavedChangesGuard } from '../../../shared/composables/useUnsavedChangesGuard'
 import { me } from '../../auth/api/authApi'
+import { getCachedAuthUser } from '../../auth/composables/useAuthSession'
 import type { UserResponse } from '../../auth/types/auth'
 import { complianceApi, isPersistedTask, type AssignableFormatKey } from '../api/complianceApi'
 import {
@@ -74,11 +75,13 @@ const successMessage = ref('')
 const academicPeriods = ref<AcademicPeriod[]>([])
 const filters = ref<ComplianceFilters>({
   periodoId: 0,
+  entregaNumero: undefined,
   month: undefined,
   formatKey: undefined,
   status: undefined,
   search: undefined,
 })
+const hasSelectedPeriod = computed(() => filters.value.periodoId > 0)
 
 const page = ref(1)
 const limit = ref(10)
@@ -223,16 +226,21 @@ const prefilledLabels: Record<string, string> = {
 }
 
 const tableSummaryRows = computed<SummaryRow[]>(() =>
-  docenteSummaries.value.map((s) => {
-    const pendingOpt = s.pendingOptional ?? Math.max(0, s.pending - s.pendingRequired)
-    return {
-      ...s,
-      pendingOptional: pendingOpt,
-      requiredTotal: s.requiredTotal ?? Math.max(0, s.totalDeliverables - pendingOpt),
-      id: s.docenteClave,
-      actions: '',
-    }
-  }),
+  [...docenteSummaries.value]
+    .sort((a, b) =>
+      a.docenteName.localeCompare(b.docenteName, 'es', { sensitivity: 'base' })
+      || a.docenteClave.localeCompare(b.docenteClave, 'es', { sensitivity: 'base' }),
+    )
+    .map((s) => {
+      const pendingOpt = s.pendingOptional ?? Math.max(0, s.pending - s.pendingRequired)
+      return {
+        ...s,
+        pendingOptional: pendingOpt,
+        requiredTotal: s.requiredTotal ?? Math.max(0, s.totalDeliverables - pendingOpt),
+        id: s.docenteClave,
+        actions: '',
+      }
+    }),
 )
 
 const adminOptionalPending = computed(
@@ -365,6 +373,8 @@ async function loadData(): Promise<void> {
   } catch (error) {
     if (version !== loadVersion) return
     deliveryGroups.value = []
+    docenteSummaries.value = []
+    totalItems.value = 0
     errorMessage.value = normalizeApiError(error).message
   } finally {
     if (version === loadVersion) isLoading.value = false
@@ -713,10 +723,20 @@ async function handleAssignDeliverable(formatKey: AssignableFormatKey): Promise<
   }
 }
 
+function handleScheduleSaved(): void {
+  formatRefreshVersion.value++
+  void loadData()
+}
+
 onMounted(async () => {
   try {
-    academicPeriods.value = await getAcademicPeriods()
-    filters.value.periodoId = selectAcademicPeriod(academicPeriods.value).id
+    const [user, periods] = await Promise.all([
+      getCachedAuthUser() ? Promise.resolve(getCachedAuthUser()!) : me(),
+      getAcademicPeriods(),
+    ])
+    currentUser.value = user
+    academicPeriods.value = periods
+    filters.value.periodoId = selectAcademicPeriod(periods).id
   } catch (error) {
     errorMessage.value = academicPeriodErrorMessage(error)
     isLoading.value = false
@@ -754,11 +774,12 @@ onMounted(async () => {
     </div>
 
     <CoordinatorDeliverySchedulePanel
-      v-if="currentUser"
+      v-if="currentUser && hasSelectedPeriod"
       :key="filters.periodoId"
       class="compliance-block"
       :periodo-id="filters.periodoId"
       :can-edit="isAdmin"
+      @saved="handleScheduleSaved"
     />
 
     <!-- Bloque 2: Tarjetas KPI -->
@@ -786,7 +807,7 @@ onMounted(async () => {
     </div>
 
     <FormatCompliancePanel
-      v-if="isAdmin"
+      v-if="isAdmin && hasSelectedPeriod"
       :key="filters.periodoId"
       :periodo-id="filters.periodoId"
       :busy="isLoadingFormatAction"
@@ -796,7 +817,7 @@ onMounted(async () => {
     />
 
     <DeliveryProgressPanel
-      v-if="currentUser && !isAdmin"
+      v-if="currentUser && !isAdmin && hasSelectedPeriod"
       class="compliance-block"
       :groups="deliveryGroups"
       :loading="isLoading"

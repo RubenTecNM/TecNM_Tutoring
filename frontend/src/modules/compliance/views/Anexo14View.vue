@@ -199,10 +199,11 @@ function hydrateForm(loadedTask: DeliverableTask, user: UserResponse | null): vo
   classroom.value = saved.classroom || String(pre.aula ?? '')
   partialEvaluation.value = saved.partialEvaluation || '1ra Evaluación Parcial'
 
+  const prefilledSubjects = (loadedTask.groupSubjects ?? []).slice(0, 6).map((s) => s.subjectName)
   subjects.value =
     Array.isArray(saved.subjects) && saved.subjects.length === 6
       ? [...saved.subjects]
-      : [...EMPTY_SUBJECTS]
+      : Array.from({ length: 6 }, (_, idx) => prefilledSubjects[idx] ?? '')
 
   const rosterFallback: Anexo14StudentRow[] = (loadedTask.groupStudents ?? []).map((s, idx) => ({
     listNumber: idx + 1,

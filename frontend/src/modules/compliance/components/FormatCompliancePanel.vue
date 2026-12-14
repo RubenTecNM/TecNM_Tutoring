@@ -17,6 +17,7 @@ interface TutorRow extends FormatTutorEntry {
   actions?: string
 }
 
+const PAGE_SIZE = 10
 const report = ref('1')
 const formatKey = ref('')
 const selectedTab = ref('')
@@ -25,6 +26,7 @@ const tutors = ref<FormatTutorEntry[]>([])
 const search = ref('')
 const status = ref('')
 const updates = ref('')
+const page = ref(1)
 const isLoadingFormats = ref(false)
 const isLoadingTutors = ref(false)
 const reviewingTask = ref('')
@@ -125,12 +127,35 @@ const rows = computed<TutorRow[]>(() => {
     && (updates.value === ''
       || (updates.value === 'updated' ? row.effectiveHasUpdates : !row.effectiveHasUpdates))
     && (!query || `${row.docenteClave} ${row.docenteName}`.toLocaleLowerCase('es-MX').includes(query)),
+  ).sort((a, b) =>
+    a.docenteName.localeCompare(b.docenteName, 'es', { sensitivity: 'base' })
+    || a.docenteClave.localeCompare(b.docenteClave, 'es', { sensitivity: 'base' }),
   )
 })
+
+const totalRows = computed(() => rows.value.length)
+const totalPages = computed(() => Math.max(1, Math.ceil(totalRows.value / PAGE_SIZE)))
+const paginatedRows = computed(() =>
+  rows.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE),
+)
+
+watch([report, formatKey, selectedTab, status, updates, search], () => {
+  page.value = 1
+})
+
+watch(totalPages, nextTotal => {
+  if (page.value > nextTotal) page.value = nextTotal
+})
+
+function goToPage(nextPage: number): void {
+  if (nextPage < 1 || nextPage > totalPages.value || nextPage === page.value) return
+  page.value = nextPage
+}
 
 const refresh = () => props.refreshVersion
 
 watch([report, refresh], async ([selected], [previousReport], onCleanup) => {
+  if (!props.periodoId) return
   let active = true
   onCleanup(() => { active = false })
   isLoadingFormats.value = true
@@ -158,8 +183,8 @@ watch([formatKey, refresh], async ([selected], _, onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
   tutors.value = []
-  isLoadingTutors.value = Boolean(selected)
-  if (!selected) return
+  isLoadingTutors.value = Boolean(selected && props.periodoId)
+  if (!selected || !props.periodoId) return
 
   errorMessage.value = ''
   successMessage.value = ''
@@ -270,7 +295,7 @@ async function reviewTask(taskId: string): Promise<void> {
     </div>
     <UiAlert v-if="isLoadingFormats || isLoadingTutors" tone="info" title="Consultando entregas…" />
     <UiText v-else-if="selectedFormat && !rows.length && !errorMessage">No se encontraron docentes con estos filtros.</UiText>
-    <UiTable v-else-if="rows.length" :columns="columns" :rows="rows" label="Docentes por formato">
+    <UiTable v-else-if="paginatedRows.length" :columns="columns" :rows="paginatedRows" label="Docentes por formato">
       <template #cell-docenteName="{ row }">
         <strong>{{ row.docenteName }}</strong>
         <div>{{ row.docenteClave }}</div>
@@ -314,6 +339,20 @@ async function reviewTask(taskId: string): Promise<void> {
         </div>
       </template>
     </UiTable>
+
+    <div v-if="!isLoadingFormats && !isLoadingTutors && totalRows > 0" class="pagination-bar">
+      <span class="pagination-info">
+        Página {{ page }} de {{ totalPages }} ({{ totalRows }} docentes)
+      </span>
+      <div class="pagination-actions">
+        <UiButton variant="secondary" class="btn-sm" :disabled="page <= 1" @click="goToPage(page - 1)">
+          Anterior
+        </UiButton>
+        <UiButton variant="secondary" class="btn-sm" :disabled="page >= totalPages" @click="goToPage(page + 1)">
+          Siguiente
+        </UiButton>
+      </div>
+    </div>
   </UiCard>
 </template>
 
@@ -405,5 +444,31 @@ async function reviewTask(taskId: string): Promise<void> {
 .workbook-summary {
   color: var(--color-text-secondary);
   font-size: 0.8rem;
+}
+
+.pagination-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--color-border, #e2e8f0);
+}
+
+.pagination-info {
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary, #64748b);
+}
+
+.pagination-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.btn-sm {
+  padding: 0.25rem 0.625rem;
+  font-size: 0.8125rem;
 }
 </style>

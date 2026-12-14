@@ -20,6 +20,7 @@ public sealed record ComplianceSummaryPage(
 public sealed record ScheduledWorkbookTab(string TabKey, string Label);
 public sealed record DeliverableReportContext(int Number, int Month, int Year, bool Optional);
 public sealed record GroupStudentItem(int ListNumber, string ControlNumber, string FullName);
+public sealed record GroupSubjectItem(int Order, string SubjectCode, string SubjectName, string TeacherName);
 
 public sealed record DeliverableListItem(
     Guid Id, string DocenteClave, int PeriodoId, string FormatKey, short ReportingMonth,
@@ -44,6 +45,7 @@ public sealed record DeliverableFormTask(
     public DeliveryBlockingReport? BlockingReport { get; init; }
     public DeliverableReportContext? DeliveryReport { get; init; }
     public IReadOnlyList<GroupStudentItem> GroupStudents { get; init; } = [];
+    public IReadOnlyList<GroupSubjectItem> GroupSubjects { get; init; } = [];
 
     public string Title => FormatKey switch
     {

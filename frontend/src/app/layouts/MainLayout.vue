@@ -171,6 +171,9 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 0.75rem;
   margin-bottom: 1rem;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .session-topbar.only-user {
@@ -188,6 +191,9 @@ onUnmounted(() => {
   border-radius: 10px;
   box-shadow: var(--card-shadow);
   line-height: 1.35;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .period-pill.closing {

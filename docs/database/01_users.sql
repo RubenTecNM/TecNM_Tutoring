@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS users (
     CONSTRAINT ck_users_role CHECK (role IN ('Admin', 'User', 'Pending'))
 );
 
--- Llave lógica -> tecnm_main.docentes.clave (sin FK: BD distinta). NULL = no es docente.
+-- Clave interna de docente/tutor (NULL = cuenta administrativa/coordinación).
 ALTER TABLE users ADD COLUMN IF NOT EXISTS external_id uuid NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS docente_clave varchar(5) NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_users_external_id ON users (external_id) WHERE external_id IS NOT NULL;

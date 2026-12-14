@@ -9,6 +9,7 @@ import { complianceApi } from '../api/complianceApi'
 import type { DeliverySchedule, DeliveryScheduleDocument } from '../types/compliance'
 
 const props = defineProps<{ periodoId: number; canEdit: boolean }>()
+const emit = defineEmits<{ saved: [] }>()
 
 const REPORT_TITLES: Record<number, string> = {
   1: 'Primer informe (Arranque)',
@@ -20,6 +21,7 @@ const REPORT_TITLES: Record<number, string> = {
 
 const schedule = ref<DeliverySchedule>()
 const draft = ref<Record<string, string>>({})
+const activeReportNumber = ref(1)
 const isLoading = ref(true)
 const isSaving = ref(false)
 const hasConflict = ref(false)
@@ -46,9 +48,22 @@ const groups = computed(() => {
       title: REPORT_TITLES[number] ?? `Informe ${number}`,
       coordinatorOnly: number === 5,
       docs,
+      hasChanges: docs.some(doc => draftDay(doc) !== storedDay(doc)),
+      hasInvalid: props.canEdit && docs.some(doc => isDayInvalid(doc)),
     }
   }).filter(group => group.docs.length > 0)
 })
+
+const activeGroup = computed(() =>
+  groups.value.find(group => group.number === activeReportNumber.value) ?? groups.value[0],
+)
+
+watch(groups, nextGroups => {
+  if (!nextGroups.length) return
+  if (!nextGroups.some(group => group.number === activeReportNumber.value)) {
+    activeReportNumber.value = nextGroups[0]!.number
+  }
+}, { immediate: true })
 
 useUnsavedChangesGuard(isDirty)
 
@@ -143,6 +158,7 @@ async function saveSchedule(): Promise<void> {
     }))
     hydrate(await complianceApi.saveDeliverySchedule(props.periodoId, schedule.value.version, payload))
     successMessage.value = `Días de entrega guardados para ${schedule.value.periodLabel}.`
+    emit('saved')
   } catch (error) {
     errorMessage.value = normalizeApiError(error).message
     hasConflict.value = isAxiosError(error) && error.response?.status === 409
@@ -214,28 +230,67 @@ onMounted(loadSchedule)
       Recargar calendario
     </UiButton>
 
-    <div v-if="schedule && !isLoading" class="reports-schedule-grid">
+    <div v-if="schedule && !isLoading && groups.length" class="reports-schedule-tabs-shell">
+      <div
+        class="report-tabs-bar"
+        role="tablist"
+        aria-label="Informes del calendario de entregas"
+      >
+        <button
+          v-for="group in groups"
+          :key="group.number"
+          type="button"
+          role="tab"
+          :id="`schedule-tab-${group.number}`"
+          :aria-selected="activeGroup?.number === group.number"
+          :aria-controls="`schedule-panel-${group.number}`"
+          class="report-tab-btn"
+          :class="{
+            active: activeGroup?.number === group.number,
+            'is-coordinator-only': group.coordinatorOnly,
+            'has-invalid': group.hasInvalid,
+          }"
+          @click="activeReportNumber = group.number"
+        >
+          <span>Informe {{ group.number }}</span>
+          <span
+            v-if="group.hasInvalid"
+            class="tab-indicator tab-indicator-invalid"
+            title="Contiene días fuera de rango"
+            aria-label="Con errores"
+          >!</span>
+          <span
+            v-else-if="group.hasChanges"
+            class="tab-indicator tab-indicator-dirty"
+            title="Cambios sin guardar"
+            aria-label="Con cambios sin guardar"
+          >●</span>
+        </button>
+      </div>
+
       <section
-        v-for="group in groups"
-        :key="group.number"
+        v-if="activeGroup"
+        :id="`schedule-panel-${activeGroup.number}`"
+        role="tabpanel"
+        :aria-labelledby="`schedule-tab-${activeGroup.number}`"
         class="report-schedule-block"
-        :class="{ 'is-coordinator-only': group.coordinatorOnly }"
+        :class="{ 'is-coordinator-only': activeGroup.coordinatorOnly }"
       >
         <header class="report-block-head">
           <div class="report-block-title">
-            <UiBadge :tone="group.coordinatorOnly ? 'purple' : 'info'">
-              Informe {{ group.number }}
+            <UiBadge :tone="activeGroup.coordinatorOnly ? 'purple' : 'info'">
+              Informe {{ activeGroup.number }}
             </UiBadge>
-            <h3>{{ group.title }}</h3>
-            <UiBadge v-if="group.coordinatorOnly" tone="purple">Solo coordinación</UiBadge>
+            <h3>{{ activeGroup.title }}</h3>
+            <UiBadge v-if="activeGroup.coordinatorOnly" tone="purple">Solo coordinación</UiBadge>
           </div>
           <div class="report-block-month">
             <span class="fixed-month-pill">
-              Mes fijo: <strong>{{ formatMonth(group.docs[0]!) }}</strong>
-              (1–{{ group.docs[0]!.maxDay }})
+              Mes fijo: <strong>{{ formatMonth(activeGroup.docs[0]!) }}</strong>
+              (1–{{ activeGroup.docs[0]!.maxDay }})
             </span>
             <RouterLink
-              v-if="group.coordinatorOnly && canEdit"
+              v-if="activeGroup.coordinatorOnly && canEdit"
               class="coordinator-report-link"
               :to="{ name: 'metrics-reporte-semestral', params: { periodoId } }"
             >
@@ -256,7 +311,7 @@ onMounted(loadSchedule)
               </tr>
             </thead>
             <tbody>
-              <tr v-for="doc in group.docs" :key="documentKey(doc)">
+              <tr v-for="doc in activeGroup.docs" :key="documentKey(doc)">
                 <td class="col-order">{{ doc.orderInDelivery }}</td>
                 <td class="col-doc">
                   <span>{{ doc.title }}</span>
@@ -305,11 +360,78 @@ onMounted(loadSchedule)
   gap: 0.5rem;
 }
 
-.reports-schedule-grid {
+.reports-schedule-tabs-shell {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 0.75rem;
   margin-top: 0.75rem;
+}
+
+.report-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--color-border, #e2e8f0);
+  padding-bottom: 0.6rem;
+}
+
+.report-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.9rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--color-text-secondary, #475569);
+  background-color: var(--color-bg-light, #f8fafc);
+  border: 1px solid var(--color-border, #e2e8f0);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.report-tab-btn:hover {
+  border-color: var(--color-primary, #1b396a);
+  color: var(--color-text-primary, #1e293b);
+}
+
+.report-tab-btn.active {
+  color: var(--color-white, #ffffff);
+  background-color: var(--color-primary, #1b396a);
+  border-color: var(--color-primary, #1b396a);
+}
+
+.report-tab-btn.is-coordinator-only.active {
+  background-color: var(--color-purple, #8b5cf6);
+  border-color: var(--color-purple, #8b5cf6);
+}
+
+.report-tab-btn.has-invalid {
+  border-color: var(--color-danger-strong, #dc2626);
+}
+
+.tab-indicator {
+  font-size: 0.72rem;
+  line-height: 1;
+}
+
+.tab-indicator-dirty {
+  color: var(--color-warning-strong, #d97706);
+}
+
+.report-tab-btn.active .tab-indicator-dirty {
+  color: #fde68a;
+}
+
+.tab-indicator-invalid {
+  display: inline-grid;
+  place-items: center;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 999px;
+  background-color: var(--color-danger-strong, #dc2626);
+  color: #ffffff;
+  font-weight: 700;
 }
 
 .report-schedule-block {

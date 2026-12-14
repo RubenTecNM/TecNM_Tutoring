@@ -2,12 +2,18 @@ import { http } from '../../../shared/api/http'
 import type {
   CoordinatorTutorRosterResponse,
   GroupStudentRow,
+  GroupSubjectRow,
+  PendingUserRejectionItem,
+  PeriodResetResult,
   RosterImportResponse,
   TutorOwnRosterResponse,
   TutorRosterItem,
   UpdateTutorGroupRequest,
   UpsertCoordinatorTutorRequest,
   UpsertGroupStudentRequest,
+  UpsertGroupSubjectRequest,
+  CopyGroupSubjectsRequest,
+  CopyGroupSubjectsResponse,
 } from '../types/tutorRoster'
 
 function triggerBlobDownload(blob: Blob, fileName: string): void {
@@ -45,8 +51,35 @@ export const tutorRosterApi = {
     return data
   },
 
+  async releaseTutorGroup(assignmentId: string): Promise<void> {
+    await http.post(`/tutor-roster/tutors/${assignmentId}/release-group`)
+  },
+
   async removeTutor(assignmentId: string): Promise<void> {
     await http.delete(`/tutor-roster/tutors/${assignmentId}`)
+  },
+
+  async authorizePendingUser(userId: string, periodId: number): Promise<TutorRosterItem> {
+    const { data } = await http.post<TutorRosterItem>(`/tutor-roster/pending/${userId}/authorize`, null, {
+      params: { periodoId: periodId },
+    })
+    return data
+  },
+
+  async rejectPendingUser(userId: string, reason?: string): Promise<PendingUserRejectionItem> {
+    const { data } = await http.post<PendingUserRejectionItem>(`/tutor-roster/pending/${userId}/reject`, {
+      reason: reason?.trim() || null,
+    })
+    return data
+  },
+
+  async removePendingUser(userId: string): Promise<void> {
+    await http.delete(`/tutor-roster/pending/${userId}`)
+  },
+
+  async resetPeriodAssignments(periodId: number): Promise<PeriodResetResult> {
+    const { data } = await http.post<PeriodResetResult>(`/tutor-roster/periods/${periodId}/reset`)
+    return data
   },
 
   async downloadTutorsTemplate(): Promise<void> {
@@ -84,6 +117,20 @@ export const tutorRosterApi = {
 
   async removeStudent(studentId: string): Promise<void> {
     await http.delete(`/tutor-roster/students/${studentId}`)
+  },
+
+  async upsertSubject(payload: UpsertGroupSubjectRequest): Promise<GroupSubjectRow> {
+    const { data } = await http.put<GroupSubjectRow>('/tutor-roster/subjects', payload)
+    return data
+  },
+
+  async copySubjects(payload: CopyGroupSubjectsRequest): Promise<CopyGroupSubjectsResponse> {
+    const { data } = await http.post<CopyGroupSubjectsResponse>('/tutor-roster/subjects/copy', payload)
+    return data
+  },
+
+  async removeSubject(subjectId: string): Promise<void> {
+    await http.delete(`/tutor-roster/subjects/${subjectId}`)
   },
 
   async downloadStudentsTemplate(): Promise<void> {

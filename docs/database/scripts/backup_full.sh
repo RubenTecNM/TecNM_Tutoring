@@ -3,8 +3,7 @@
 # TecNM Tutorías — Respaldo Lógico Completo (pg_dump -Fc -Z 6)
 #
 # - Por defecto (servidor Debian): usa pg_dump/pg_restore nativos del host
-#   (/usr/lib/postgresql/{19,18,17,16}/bin o PATH) contra tecnm_tutoring.
-# - Con --include-main: respalda también tecnm_main (solo lectura).
+#   (/usr/lib/postgresql/{19,18,17,16,15}/bin o PATH) contra tecnm_tutoring.
 # - Con --docker: usa docker exec sobre DB_CONTAINER (desarrollo local).
 # - Verifica integridad con pg_restore --list y rota respaldos antiguos.
 # ==============================================================================
@@ -15,7 +14,6 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 ENV_FILE="${ENV_FILE:-$REPO_ROOT/.env}"
 
 USE_DOCKER=0
-INCLUDE_MAIN=0
 
 usage() {
   cat <<'EOF'
@@ -23,7 +21,6 @@ Uso: bash docs/database/scripts/backup_full.sh [opciones]
 
 Opciones:
   --env-file <ruta>   Archivo .env a cargar (por defecto: .env en la raíz).
-  --include-main      Respalda también la BD escolar tecnm_main (solo lectura).
   --docker            Ejecuta pg_dump/pg_restore dentro del contenedor DB_CONTAINER.
   -h, --help          Muestra esta ayuda.
 EOF
@@ -34,7 +31,6 @@ while [[ $# -gt 0 ]]; do
     --env-file)
       [[ $# -ge 2 ]] || { echo "[ERROR] --env-file requiere una ruta." >&2; exit 2; }
       ENV_FILE="$2"; shift 2 ;;
-    --include-main) INCLUDE_MAIN=1; shift ;;
     --docker) USE_DOCKER=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *)
@@ -55,7 +51,6 @@ DB_CONTAINER="${DB_CONTAINER:-tecnm-db}"
 PG_USER="${POSTGRES_USER:-tecnm_app}"
 PG_PORT="${POSTGRES_PORT:-5432}"
 TUTORING_DB="${POSTGRES_DB:-tecnm_tutoring}"
-MAIN_DB_NAME="${MAIN_DB:-tecnm_main}"
 BACKUP_DIR="${BACKUP_DIR:-$REPO_ROOT/backups/full}"
 RETENTION_DAYS="${RETENTION_DAYS:-7}"
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
@@ -84,7 +79,6 @@ find_pg_bin() {
 }
 
 DBS=("$TUTORING_DB")
-[[ "$INCLUDE_MAIN" -eq 1 ]] && DBS+=("$MAIN_DB_NAME")
 
 mkdir -p "$BACKUP_DIR"
 

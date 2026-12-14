@@ -49,6 +49,13 @@ export interface GroupStudentItem {
   fullName: string
 }
 
+export interface GroupSubjectItem {
+  order: number
+  subjectCode: string
+  subjectName: string
+  teacherName: string
+}
+
 export interface DeliverableTask {
   id: string
   docenteClave: string
@@ -61,6 +68,7 @@ export interface DeliverableTask {
   scheduledTabs?: ScheduledWorkbookTab[]
   deliveryReport?: DeliverableReportContext | null
   groupStudents?: GroupStudentItem[]
+  groupSubjects?: GroupSubjectItem[]
   activeTabKey?: string
   reportingMonth?: number
   status: DeliverableStatus
