@@ -244,15 +244,8 @@ echo "[3/6] Evaluando estado del esquema (guardia anti-destrucción)..."
 CORE_COUNT="$(psql_exec "$POSTGRES_DB" -tAc \
   "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name='tutoring_deliverables';" | tr -d '[:space:]')"
 
-MIGRATION_FILES=(
-  "$DB_DIR/20_single_tutor_group_per_period.sql"
-  "$DB_DIR/21_audit_log_triggers.sql"
-  "$DB_DIR/22_external_identity_users.sql"
-  "$DB_DIR/23_tutor_group_students.sql"
-  "$DB_DIR/24_standalone_tutoring_db.sql"
-  "$DB_DIR/25_tutoring_students_master.sql"
-  "$DB_DIR/26_allow_pending_user_role.sql"
-)
+# Autodescubrimiento ordenado de migraciones incrementales idempotentes (20_*.sql .. 99_*.sql)
+mapfile -t MIGRATION_FILES < <(find "$DB_DIR" -maxdepth 1 -type f -name '[2-9][0-9]_*.sql' | LC_ALL=C sort)
 
 if [[ "$CORE_COUNT" == "0" ]]; then
   echo "  [INFO] Base vacía detectada. Aplicando estructura de users (sin usuarios demo) y 02_tutoring.sql..."
@@ -262,13 +255,16 @@ if [[ "$CORE_COUNT" == "0" ]]; then
   ensure_migrations_table
   record_migration "$DB_DIR/22_external_identity_users.sql"
   record_migration "$DB_DIR/02_tutoring.sql"
-  record_migration "$DB_DIR/20_single_tutor_group_per_period.sql"
-  record_migration "$DB_DIR/21_audit_log_triggers.sql"
-  record_migration "$DB_DIR/23_tutor_group_students.sql"
-  record_migration "$DB_DIR/24_standalone_tutoring_db.sql"
-  record_migration "$DB_DIR/25_tutoring_students_master.sql"
-  record_migration "$DB_DIR/26_allow_pending_user_role.sql"
-  echo "  [OK] Esquema base aplicado y registrado en schema_migrations."
+
+  for mig in "${MIGRATION_FILES[@]}"; do
+    [[ -f "$mig" ]] || continue
+    fname="$(basename "$mig")"
+    [[ "$fname" == "22_external_identity_users.sql" ]] && continue
+    echo "  [INFO] Aplicando migración idempotente: $fname..."
+    psql_exec "$POSTGRES_DB" -q -f "$mig"
+    record_migration "$mig"
+  done
+  echo "  [OK] Esquema base y migraciones (${#MIGRATION_FILES[@]} detectadas) aplicados y registrados en schema_migrations."
 else
   echo "  [OK] Esquema existente detectado (guardia anti-destrucción activa; no se re-aplica 02_tutoring.sql)."
   if [[ "$APPLY_MIGRATIONS" == "1" ]]; then
