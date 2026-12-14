@@ -82,8 +82,10 @@ echo "  [INFO] Rama: $TARGET_BRANCH | Commit actual: $BEFORE_SHA"
 
 if [[ "$RUN_BACKUP" -eq 1 ]]; then
   echo "[1.5/4] Generando respaldo lógico previo de PostgreSQL..."
-  if [[ -x "$REPO_ROOT/docs/database/scripts/backup_full.sh" ]]; then
-    bash "$REPO_ROOT/docs/database/scripts/backup_full.sh"
+  if [[ -f "$REPO_ROOT/docs/database/scripts/backup_full.sh" ]]; then
+    BACKUP_ARGS=(--env-file "$ENV_FILE")
+    [[ "$LOCAL_DB" -eq 1 ]] && BACKUP_ARGS+=(--docker)
+    bash "$REPO_ROOT/docs/database/scripts/backup_full.sh" "${BACKUP_ARGS[@]}"
   else
     echo "[WARN] No se encontró docs/database/scripts/backup_full.sh; continuando sin respaldo automático." >&2
   fi

@@ -35,7 +35,6 @@ public sealed partial class ReferralDirectory(TecNMDbContext tutoring)
 
         if (master is not null)
             return master;
-
         return await (
             from student in tutoring.GroupStudents.AsNoTracking()
             join assignment in tutoring.GroupAssignments.AsNoTracking() on student.AssignmentId equals assignment.Id
